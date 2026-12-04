@@ -180,6 +180,11 @@ _AUTH_PROTECTED_PREFIXES = (
     "/api/",
     "/docs/",   # FastAPI 子路径如 /docs/oauth2-redirect
     "/redoc/",
+    # The Human Coach helper also has a route on this app. It carries its own
+    # one-time coach token, but the page and its state endpoint must not be
+    # reachable over the LAN without the app token as well: two locks, because
+    # the payload behind it is someone's live transcript.
+    "/coach",
 )
 
 

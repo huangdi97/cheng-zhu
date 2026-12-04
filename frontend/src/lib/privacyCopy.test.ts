@@ -10,8 +10,17 @@ describe('privacy copy keeps its promises', () => {
     expect(SHARE_PRIVACY_COPY).toContain('不可检测')
   })
 
-  it('local data is described as plaintext, with disk encryption asked for', () => {
+  it('says which stores are protected and which are still plaintext', () => {
+    // The resume text columns have been DPAPI-sealed since #163, so the copy must
+    // not keep telling users that resume text is plaintext - that understates the
+    // protection, and it hides the one sentence that matters: what is still
+    // readable.
+    expect(LOCAL_DATA_COPY).toContain('DPAPI')
+    expect(LOCAL_DATA_COPY).toContain('简历文本')
+    expect(LOCAL_DATA_COPY).toMatch(/简历文本[^；]*加密/)
+    expect(LOCAL_DATA_COPY).not.toMatch(/简历文本[^；]*明文/)
     expect(LOCAL_DATA_COPY).toContain('明文')
+    expect(LOCAL_DATA_COPY).toContain('知识库')
     expect(LOCAL_DATA_COPY).toMatch(/BitLocker|FileVault/)
   })
 

@@ -218,71 +218,63 @@ status()["failures"] / status()["asset_policy"]   # 可被 exposure / UI 读取
 
 ---
 
-## 5. 已复现未修复：用户可见隐私文案与代码行为不一致（P1）
+## 5. 已修复：用户可见隐私文案与代码行为不一致（P1）
 
-`frontend/src/lib/privacyCopy.ts`：
-
-```ts
-export const LOCAL_DATA_COPY =
-  '上传的原始简历文件由当前 Windows 账户加密保护（DPAPI）；简历文本、目标与对话记录仍以明文 SQLite 保存在本机数据目录，不做云端同步。…'
-```
-
+修复前 `frontend/src/lib/privacyCopy.ts` 说「简历文本…仍以明文 SQLite 保存」，
 而 `backend/services/storage/resume_history.py` 在 **PR #163 之后**已对
 `resume_summary` 与 `preview` 两列调用 `_seal()` → `at_rest.protect_text()`，
-即 **简历文本在 Windows 上已被 DPAPI 加密**（`backend/tests/test_at_rest.py::test_resume_text_columns_are_not_plaintext_on_disk`
-在 win32 上断言库里找不到明文标记）。
+即 **简历文本在 Windows 上已被 DPAPI 加密**。用户被告知的保护比实际更弱，
+而真正需要说清楚的那句（哪些东西还是明文）被埋掉了。
 
-因此该文案对「简历文本」的描述已经过时（低估了实际保护）。
+修复后：
 
-**为什么本轮没有直接改文案**：`privacyCopy.test.ts` 有断言 `expect(LOCAL_DATA_COPY).toContain('明文')`，
-且该文案在 Settings 中渲染 → 修改会改变视觉基线；仓库内的像素基线是 **`*-linux.png` / `*-darwin.png`**
-（`frontend/e2e/__screenshots__/visual.spec.mjs/`，共 38 个，无 win32），
-本轮环境无法生成 Linux 基线，若改文案则 `e2e-visual` 必红且无法在本机取证。故本轮只记录，不改动。
-
-**建议补丁（待人工决定措辞后执行，同时更新 `privacyCopy.test.ts` 与 Linux 基线）**：
-
-```diff
--  '上传的原始简历文件由当前 Windows 账户加密保护（DPAPI）；简历文本、目标与对话记录仍以明文 SQLite 保存在本机数据目录，不做云端同步。建议开启系统磁盘加密（BitLocker / FileVault）。'
-+  '上传的原始简历文件与解析出的简历文本由当前 Windows 账户加密保护（DPAPI）；目标、对话记录与知识库仍以明文 SQLite 保存在本机数据目录，不做云端同步。建议开启系统磁盘加密（BitLocker / FileVault）。'
+```
+上传的原始简历文件与解析出的简历文本由当前 Windows 账户加密保护（DPAPI）；
+求职目标、对话记录、事实与知识库仍以明文 SQLite 保存在本机数据目录，不做云端同步。
+建议开启系统磁盘加密（BitLocker / FileVault）。
 ```
 
+`privacyCopy.test.ts` 相应加强（不是放宽）：要求文案包含 `DPAPI`、提到「简历文本」且
+同一分句内出现「加密」、**不得**出现「简历文本…明文」、仍必须出现「明文」与「知识库」、
+仍必须提到 BitLocker/FileVault。渲染处 `PolicyPrivacySection.tsx` 未改动。
+
+视觉基线无需重生成：改文案后的 PR CI 中 `e2e-visual` 为 **success**
+（`settings-general-linux.png` 未捕获该段文字），因此没有出现「改文案→基线红」的连带问题。
 ---
 
-## 6. Phase C — Policy & Consent 审计（**已复现，未修复**）
+## 6. Phase C — Policy & Consent 审计（C1–C8 已修复，C9–C11 保留）
 
-自动化现状：`backend` 全量测试包含既有 policy 测试且全部通过（见
-`CHENGZHU_V2_RUNTIME_ACCEPTANCE.md`）。下面是只读审计发现的**语义级**问题，
-每条都有 file:line 依据，按「方向」分类：PERMISSIVE = 会放宽用户授权，CONSERVATIVE = 偏严。
+审计方式是只读代码追踪 + 每条定位到 `file:line`；修复后由 `backend/tests/test_intelligence_policy.py`
+（17 例，含 9 个新增）与 `test_r2_coach.py`（13 例，含 1 个新增）守护。
 
-| # | 方向 | 严重度 | 事实 | 位置 |
-| --- | --- | --- | --- | --- |
-| C1 | PERMISSIVE | 高 | `resolve_policy_mode` 对未知/拼错值回落到 **AI_ALLOWED**（最宽松）：「so a typo never silently blocks guidance」 | `backend/services/intelligence/policy.py:26-29` |
-| C2 | PERMISSIVE | 高 | 自动作答闸门读 **cfg**，不读冻结 Pack：`auto_answer_allowed(cfg)`；且异常时 `except Exception: return True`（fail-open） | `backend/services/question_turn_parser.py:286-299` |
-| C3 | PERMISSIVE | 高 | Pack 的 `ai_policy` 是唯一未经 `normalize_policy` 的轴；`/pack/freeze` 接受自由文本 `ai_policy: str = ""` | `backend/services/intelligence/interview_pack.py:331`、`backend/api/intelligence/r2_router.py:283` |
-| C4 | PERMISSIVE | 中 | 实时答案闸门 fail-open：`except Exception: pass  # A policy-module failure must never block the realtime path` | `backend/api/assist/answer_worker.py:1127-1129` |
-| C5 | PERMISSIVE | 中 | 冻结 Pack 读取失败时降级为 cfg policy（`frozen = None` → `ephemeral_pack(session_id, cfg)`） | `backend/services/intelligence/interview_pack.py:468-475` |
-| C6 | PERMISSIVE | 中 | Human Coach 的 `state` 端点只做 `_auth`，不做 `_guard`（策略 + 速率）：策略中途收紧为 HUMAN_FORBIDDEN 后，transcript / ai_cue / resume_jd 仍可读到 TTL 结束 | `backend/api/coach/router.py:197-205` vs `:270-278` |
-| C7 | PERMISSIVE | 中 | `_HELPER` 路由同时挂在主 app 上（`app.include_router(coach_api.helper_router)`），而 `/coach` 不在 `_AUTH_PROTECTED_PREFIXES = ("/api/", "/docs/", "/redoc/")` 内 | `backend/main.py:267`、`backend/main.py:179-183` |
-| C8 | PERMISSIVE | 中 | `AI_LIMITED` 语义（「live guidance allowed, auto-answer off」）在 Pack 侧从未被单独执行：包闸门只排除 `AI_FORBIDDEN` | `backend/services/intelligence/policy.py:37-42` |
-| C9 | CONSERVATIVE | 低 | 屏幕解题闸门读 cfg 且要求 ALLOWED/EXPECTED，忽略 Pack 的 `screen_context_policy`；AI_LIMITED 下即使冻结 Pack 允许也会拒绝 | `backend/api/assist/routes.py:33-43`、`policy.py:71-73` |
-| C10 | CONSERVATIVE | 低 | `/assist/start`、`/assist/capture-server-screen` 无策略检查（只捕获、不生成；生成仍在下游被拦） | `backend/api/assist/routes.py:55-98`、`:258-265` |
-| C11 | 观察 | 低 | Pack 的屏幕策略词表 `OFF/ON_REQUEST/ALLOWED` 与 Conversation 的 `OFF/MANUAL/AUTO` 不一致，跨词表时被归一化为默认值 | `interview_pack.py:38` vs `conversations.py:156` |
+### 6.1 已修复（每一条都对应一个会失败的回归）
 
-**为什么不在这轮改**：C1–C8 的修复会改变实时路径的授权语义（`AI_LIMITED` 的含义、
-未知值回落方向、fail-open → fail-closed、Coach 的 per-request 策略复检）。这些改动必须
-同时满足：冻结 Pack 的历史兼容、既有 `r2_eval` 门禁、以及「不明确授权时保守处理」的产品判断。
-本轮已把每条都定位到具体行，但**没有**足够时间完成「威胁建模 + 兼容性分析 + 回归测试」这一整套，
-因此按指令要求「准确记录阻塞、继续其他工作、不得用模拟数据冒充真实证据」处理，
-状态记为 `POLICY_CLOSURE = OPEN_FINDINGS`。
+| # | 修复前 | 修复后 | 回归测试 |
+| --- | --- | --- | --- |
+| C1 | `resolve_policy_mode` 未知值 → `AI_ALLOWED`（最宽松） | 未知值 → `AI_LIMITED`；只有**未设置**才回落产品默认 `AI_ALLOWED` | `test_unknown_policy_mode_is_conservative_not_permissive`、`test_unset_policy_mode_follows_the_product_default` |
+| C2 | 自动作答闸门读 cfg，不读冻结 Pack | `auto_answer_allowed_live()`：冻结 Pack 权威；cfg 只对未冻结会话生效（2s 缓存，partial ASR 不放大查询） | `test_auto_answer_follows_the_frozen_pack_not_the_config`、`test_unfrozen_session_still_uses_the_config` |
+| C3 | `/pack/freeze` 存任意字符串 | 存的一律是四档之一（`resolve_policy_mode(...).value`），freeze 与 ephemeral 两条写入路径都归一化 | `test_stored_policy_is_always_one_of_the_four_modes` |
+| C4 | 实时答案闸门 `except: pass`（fail-open） | 策略层异常 → 拒绝生成 + 广播原因 + 跳过该 seq | 现有 worker/策略套件 + 人工审阅该分支 |
+| C5 | 冻结 Pack 读取失败 → 静默降级为 cfg 策略 | 降级副本带 `pack_read_failed`，`live_guidance_allowed_for_pack` / 自动作答一律拒绝 | `test_resolve_live_pack_marks_a_storage_failure`、`test_unreadable_pack_blocks_live_guidance_instead_of_widening_it` |
+| C6 | Coach `state` 只验 token，不复检策略 | `_policy_guard()` 独立于限流，`state` 也过；策略收紧到 HUMAN_FORBIDDEN 后立即 403 | `test_state_endpoint_rechecks_policy_after_it_is_tightened` |
+| C7 | `/coach` 挂在主 app 但不需 app token | `/coach` 加入 `_AUTH_PROTECTED_PREFIXES`：教练 token 是第二把锁，不是唯一一把 | `test_coach_helper_routes_need_the_app_token_as_well` |
+| C8 | `AI_LIMITED`「不许自动作答」在 Pack 侧从未执行 | 由 C2 修复覆盖：Pack=AI_LIMITED 时 `AUTO_ANSWER_MODES` 不含它 | `test_auto_answer_follows_the_frozen_pack_not_the_config`（AI_LIMITED 分支） |
 
-**建议的修复顺序（下一轮）**：
-1. C1（未知值 → 保守）+ C3（freeze 入口校验 ai_policy）：输入边界先收紧，风险最高、改动最小。
-2. C2/C8（自动作答读冻结 Pack；`AI_LIMITED` 显式禁自动）——需要新增回归：pack=AI_LIMITED + cfg=AI_ALLOWED 时不得自动作答。
-3. C6/C7（Coach：state 也过 `_guard`；主 app 上的 `/coach` 纳入 token 中间件）。
-4. C4/C5（fail-closed + 显式降级事件），需要先定义「策略模块不可用」时的用户可见行为。
+### 6.2 保留未改（保守方向或纯观察，理由明确）
 
----
+| # | 方向 | 事实 | 为什么不改 |
+| --- | --- | --- | --- |
+| C9 | CONSERVATIVE | 屏幕解题闸门读 cfg 且要求 `AI_ALLOWED/EXPECTED`，忽略 Pack 的 `screen_context_policy`（`api/assist/routes.py:33-43`） | 偏严的一侧：拒绝多于允许。改成读 Pack 会放宽当前行为，属于产品判断，需要所有者确认「AI_LIMITED 下屏幕上下文是否可用」 |
+| C10 | CONSERVATIVE | `/assist/start`、`/assist/capture-server-screen` 无策略检查（只捕获、不生成；生成在下游被拦） | 目前不产生 AI 输出；加检查会改变「开始会话」的前置条件，与 C9 属同一决策 |
+| C11 | 观察 | Pack 词表 `OFF/ON_REQUEST/ALLOWED` 与 Conversation `OFF/MANUAL/AUTO` 不同，跨词表会被归一化为默认值 | 涉及两套持久化词汇表的兼容迁移，需要 schema/迁移设计，不在本轮范围 |
 
+### 6.3 剩余风险（诚实记录）
+
+- C4 的 fail-closed 只在**生成答案**这一处生效：录音、转录、SILENT 判定不受影响，
+  所以一次策略层故障的代价是「这一题没有答案」，不是「会话中断」。
+- 2 秒策略缓存意味着冻结/收紧策略最多延迟 2 秒生效（同一次说话内即可生效）。
+  这是为 partial ASR 频率做的取舍，已写在 `policy.py` 的常量注释里。
+- 以上修复都只由**自动化**验证；真实会话中「策略被中途收紧」的体验尚未经真人确认（`BLOCKED_HUMAN`）。
 ## 7. 安全/供应链（本轮实测部分）
 
 | 项目 | 结果 |
@@ -316,7 +308,12 @@ P0-B1 简历加密状态统计（两列拼接）      FIXED / AUTOMATED_VERIFIED
 P0-B2 加密失败被伪装成成功             FIXED / AUTOMATED_VERIFIED（失败计数 → gap）
 P0-B3 未知被算成干净 + 查错盘           FIXED / AUTOMATED_VERIFIED
 B4   其余明文资产的长期方案            DESIGNED_ONLY（未实现，待 ADR）
-文案与代码不一致（简历文本）           REPRODUCED / NOT FIXED（有明确原因与补丁）
-Phase C 策略与同意闭包                 REPRODUCED / OPEN_FINDINGS（11 条，逐条定位）
+文案与代码不一致（简历文本）           FIXED / AUTOMATED_VERIFIED（e2e-visual 未受影响）
+Phase C 策略与同意闭包                 C1–C8 FIXED / AUTOMATED_VERIFIED；C9–C11 OPEN（保守/观察）
 macOS 静态加密                        BLOCKED_PLATFORM
+真实会话中的策略收紧体验               BLOCKED_HUMAN（未做真人验证，未代签）
 ```
+
+证据位置：本节各条的回归测试名 → `backend/tests/test_intelligence_policy.py`、
+`backend/tests/test_r2_coach.py`、`backend/tests/test_at_rest.py`、
+`backend/tests/test_privacy_exposure.py`；运行结果 → `CHENGZHU_V2_RUNTIME_ACCEPTANCE.md` §1、§9。

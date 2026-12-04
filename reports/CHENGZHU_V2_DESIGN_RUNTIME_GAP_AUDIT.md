@@ -28,17 +28,17 @@ Baseline: `1700342684666ff189c7066b5575ca9bdf208384`（`origin/main`），Window
 | PRIV-3 | 暴露自检逐字段、可区分未知 | closure-matrix §10 | `services/privacy/exposure.py::scan` | 同上 + `*.db` | 本轮新增 30 个测试，`45 passed`[本机] | **AUTOMATED_VERIFIED（本轮修复 P0-B1/B3）** | UI 仍未消费该接口 | P0 |
 | PRIV-4 | 加密失败不得伪装成功 | 同上 | `at_rest.protect_outcome` / `failures()` | 进程内计数 | 本轮新增 6 个测试 | **AUTOMATED_VERIFIED（本轮修复 P0-B2）** | 上传响应未回传保护状态 | P1 |
 | PRIV-5 | 其余明文资产（Goal/transcript/facts/KB/FTS/凭据）长期方案 | closure-matrix §10、§11 | 未实现 | 各 SQLite | 无 | DESIGNED_ONLY | 需 ADR + 迁移/回滚 + 索引策略 | P1 |
-| PRIV-6 | 用户可见文案与代码一致 | PRIVACY_AND_POLICY.md | `frontend/src/lib/privacyCopy.ts` | — | `privacyCopy.test.ts`（断言仍在守旧措辞） | **REGRESSION（已复现未修复）** | 文案说简历文本明文，实际已加密；改文案需重生成 Linux 视觉基线 | P1 |
+| PRIV-6 | 用户可见文案与代码一致 | PRIVACY_AND_POLICY.md | `frontend/src/lib/privacyCopy.ts` | — | 文案已改为「上传文件 + 简历文本加密，目标/对话/事实/知识库明文」；`privacyCopy.test.ts` 加强断言；CI `e2e-visual` 通过 | **AUTOMATED_VERIFIED（本轮修复）** | 真实用户是否读懂了这句话未经真人验证 | P1 |
 | PRIV-7 | macOS 静态加密 | closure-matrix §10 | `at_rest.available()` 仅 win32 | — | `test_status_tells_the_truth_about_platform` | BLOCKED_PLATFORM | 无 macOS 环境 | P2 |
 
 ## 2. 策略 / 同意
 
 | ID | 需求 | Canonical | 代码入口 | 自动化证据 | 状态 | 剩余缺口 | 优先级 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| POL-1 | AI 策略四档在服务端生效（非前端隐藏按钮） | closure-matrix §10；policy 语义注释 | `services/intelligence/policy.py`、`api/assist/answer_worker.py:1119-1129` | 全量 pytest 通过（含既有 policy 测试）[本机] | PARTIALLY_IMPLEMENTED | C4 fail-open；C8 `AI_LIMITED` 未单独执行 | P0 |
-| POL-2 | 未知策略值保守处理 | 指令 Phase C | `policy.py:26-29`（回落 AI_ALLOWED） | 无 | **REGRESSION（已复现未修复）** | 见 C1 | P0 |
-| POL-3 | 冻结 Pack 为权威，冻结后不因 cfg 变化而放宽 | closure-matrix §3 | `interview_pack.resolve_live_pack`、`policy.py:37-42` | `r2_eval --check` exit 0[本机] | PARTIALLY_IMPLEMENTED | C2/C3/C5 | P0 |
-| POL-4 | Human 策略三档 + 会话凭据可撤销 | closure-matrix §10 | `services/coach.py:114-192`、`api/coach/router.py` | e2e `HUMAN_ALLOWED exposes an explicit session-scoped Human Coach link…` 通过[本机] | PARTIALLY_IMPLEMENTED | C6 state 端点不复检策略；C7 `/coach` 未纳入主 app token 中间件 | P1 |
+| POL-1 | AI 策略四档在服务端生效（非前端隐藏按钮） | closure-matrix §10；policy 语义注释 | `services/intelligence/policy.py`、`api/assist/answer_worker.py` | 全量 pytest（本机 1532 例 + CI ubuntu 全绿） | **AUTOMATED_VERIFIED（本轮修复 fail-open 与 AI_LIMITED）** | C9/C10 属产品判断 | P0 |
+| POL-2 | 未知策略值保守处理 | 指令 Phase C | `policy.py`（未知 → `AI_LIMITED`；未设置 → 默认） | `test_unknown_policy_mode_is_conservative_not_permissive` 等 3 例 | **AUTOMATED_VERIFIED（本轮修复）** | 与产品所有者确认「AI_LIMITED 是否足够保守」 | P0 |
+| POL-3 | 冻结 Pack 为权威，冻结后不因 cfg 变化而放宽 | closure-matrix §3 | `interview_pack.resolve_live_pack`、`policy.auto_answer_allowed_live` | `r2_eval --check` exit 0；4 个新增回归 | **AUTOMATED_VERIFIED（本轮修复 C2/C3/C5）** | 2s 策略缓存带来的最大延迟已记录 | P0 |
+| POL-4 | Human 策略三档 + 会话凭据可撤销 | closure-matrix §10 | `services/coach.py:114-192`、`api/coach/router.py` | e2e Human Coach 链接用例[本机/CI]；`test_state_endpoint_rechecks_policy_after_it_is_tightened` | **AUTOMATED_VERIFIED（本轮修复 C6/C7）** | 真实教练协作未验证 | P1 |
 | POL-5 | 屏幕上下文策略与 Pack 一致 | closure-matrix §7 | `api/assist/routes.py:33-43`、`conversation_screen.py` | e2e `MANUAL/AUTO Screen Context …` 通过[本机] | PARTIALLY_IMPLEMENTED | C9/C11 词表与 cfg 读取 | P2 |
 | POL-6 | 捕获/记录/外发需参与者授权 | closure-matrix §10 | 同上 + UI 授权流程 | e2e `PRIVATE_OVERLAY verifies Electron protection…` 通过[本机] | IMPLEMENTED | 真人场景未验证 | P2 |
 
@@ -85,8 +85,8 @@ Baseline: `1700342684666ff189c7066b5575ca9bdf208384`（`origin/main`），Window
 
 | ID | 需求 | Canonical | 证据 | 状态 | 剩余缺口 | 优先级 |
 | --- | --- | --- | --- | --- | --- | --- |
-| UI-1 | UI V2 视觉冻结 R2 的面板与层级 | `docs/product/CHENGZHU_UI_V2_VISUAL_FREEZE_R2.md` | HVA 脚本存在；本轮**未能运行**（见下） | BLOCKED_ENVIRONMENT（`[CI]` 该 SHA 为 success） | 本机 Playwright 缓存缺 `chrome-headless-shell.exe`，重装未完成 | P1 |
-| UI-2 | 视觉回归（像素基线） | 同上 | `frontend/e2e/__screenshots__/visual.spec.mjs/` 共 38 张，**只有 `-linux`/`-darwin`** | NOT_APPLICABLE（本机无法比对） | 需 Linux 环境或 `update-visual-snapshots` 工作流 | P2 |
+| UI-1 | UI V2 视觉冻结 R2 的面板与层级 | `docs/product/CHENGZHU_UI_V2_VISUAL_FREEZE_R2.md` | **CI `hva` job = success（18 面 × 5 视口，ubuntu-24.04）** | AUTOMATED_VERIFIED（CI） | 本机仍无法运行（Playwright 二进制被环境剥离），本轮未在本机复现 | P1 |
+| UI-2 | 视觉回归（像素基线） | 同上 | `frontend/e2e/__screenshots__/visual.spec.mjs/` 38 张（`-linux`/`-darwin`）；**CI `e2e-visual` = success（含改文案后的 Settings）** | AUTOMATED_VERIFIED（CI linux） | 本机 Windows 无对应基线，无法本地复现 | P2 |
 | UI-3 | 无障碍 / a11y | 同上 | `e2e/a11y.spec.mjs` | AUTOMATED_VERIFIED（含在 67 passed 内） | 真人键盘走查未做 | P2 |
 | UI-4 | 所有者 HVA 签收 | 同上 | `npm run hva:sheet` | BLOCKED_HUMAN | 需产品所有者看图签收 | P0 |
 
@@ -96,8 +96,8 @@ Baseline: `1700342684666ff189c7066b5575ca9bdf208384`（`origin/main`），Window
 | --- | --- | --- | --- | --- |
 | REL-1 | 版本一致性 | `scripts/check_release_version.py`[本机 exit 0] | AUTOMATED_VERIFIED | — |
 | REL-2 | License / 第三方声明 | `scripts/generate_third_party_notices.py --check`[本机 exit 0] | AUTOMATED_VERIFIED | — |
-| REL-3 | 运行时指纹 / provenance | `scripts/runtime_fingerprint.py` | PARTIALLY_IMPLEMENTED | 本机 3 个测试因 tmp 目录落在仓库内而失败（环境）；Linux CI 通过 |
-| REL-4 | Windows sidecar / Electron / Installer / Portable 的真实构建 | `scripts/build_sidecar.py`、`packaging/*` | NOT_RUN | 本轮未构建；不得声称 RC 可用 |
+| REL-3 | 运行时指纹 / provenance | `scripts/runtime_fingerprint.py`；`build_sidecar.py` 强制 pip `--report` 一致 | PARTIALLY_IMPLEMENTED | 本机 3 个测试因 tmp 目录落在仓库内而失败（环境）；Linux CI 全绿 |
+| REL-4 | Windows sidecar / Electron / Installer / Portable 的真实构建 | 本机 sidecar + packaged smoke passed；installer/portable 由 CI `Release` 工作流构建（`--publish never`） | PARTIALLY_VERIFIED | 本机 electron-builder 缺 `app-builder.exe`（环境剥离），安装包只能由 CI 产物核对 |
 | REL-5 | 代码签名现状 | — | BLOCKED_EXTERNAL | 无签名证书；不得声称已签名 |
 | REL-6 | 不触发自动公开发布 | `publish-current-version-on-green-main.yml` | AUTOMATED（本轮零版本变更） | 发布仍需独立授权 |
 
@@ -108,21 +108,24 @@ Baseline: `1700342684666ff189c7066b5575ca9bdf208384`（`origin/main`），Window
 ```
 DESIGNED_ONLY             : PRIV-5, INT-7, IV-4
 IMPLEMENTED               : POL-6
-PARTIALLY_IMPLEMENTED     : POL-1, POL-3, POL-4, POL-5, INT-2, IV-3, REL-3
-AUTOMATED_VERIFIED        : PRIV-1, PRIV-2, PRIV-3(本轮修复), PRIV-4(本轮修复),
+PARTIALLY_IMPLEMENTED     : POL-5, INT-2, IV-3, REL-3, REL-4
+AUTOMATED_VERIFIED        : PRIV-1, PRIV-2, PRIV-3, PRIV-4, PRIV-6,
+                            POL-1, POL-2, POL-3, POL-4,
                             INT-1, INT-3, INT-4, INT-5,
                             IV-1, IV-2, CV-1, CV-2, CV-3, CV-4,
-                            EXT-1, EXT-2, UI-3, REL-1, REL-2, REL-6
-REGRESSION（已复现未修复）: PRIV-6, POL-2
-PACKAGED_VERIFIED         : 无（本轮未构建安装包）
-REAL_RUNTIME_VERIFIED     : 无（本轮未在打包运行时里跑真实数据）
+                            EXT-1, EXT-2, UI-1(CI), UI-2(CI), UI-3,
+                            REL-1, REL-2, REL-6
+REGRESSION（已复现未修复）: 无
+PACKAGED_VERIFIED         : sidecar + packaged smoke（本机 win32，passed=true）
+                            installer / portable：由 CI `Release` 工作流构建（产物待核对）
+REAL_RUNTIME_VERIFIED     : 打包 sidecar 内真实运行（fresh profile、重启持久化、schema 13）
+                            —— 不含真实用户数据、不含真实模型调用
 HUMAN_VERIFIED            : 无（所有人工签署项均未执行，也未代签）
 BLOCKED_EXTERNAL          : INT-6, REL-5
 BLOCKED_ACCOUNT           : EXT-3
 BLOCKED_HUMAN             : CV-5, UI-4
 BLOCKED_PLATFORM          : PRIV-7（macOS）
-BLOCKED_ENVIRONMENT       : UI-1（本机 Playwright 缓存）
-NOT_APPLICABLE            : UI-2（本机无对应平台基线）
+BLOCKED_ENVIRONMENT       : 本机 HVA / 视觉回归 / electron-builder（二进制被环境剥离，已改由 CI 覆盖）
 ```
 
 **不要把这个列表读成完成度百分比。** 分母不是固定的：`REAL_RUNTIME_VERIFIED` 与

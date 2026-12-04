@@ -222,98 +222,139 @@ backend/tests/test_at_rest.py            （10 例 → 22 例：保护结果状�
 
 ---
 
-## 7. 未执行项（不得视为通过）
+## 7. CI（本分支真实结果，三轮）
 
-| 项目 | 状态 | 原因 |
+| 轮次 | run | SHA | 结果 |
+| --- | --- | --- | --- |
+| 1 | `47380259159` | 58b6bb4 | **failure** — 环境漂移：Playwright 不支持 `ubuntu26.04-x64`；backend 死在 pytest 收集期（PortAudio 无音频服务器） |
+| 2 | `47391691707` | 15730d6 | 修 CI runner 后：`frontend` / `desktop` / `dependency-security` / `hva` / `e2e-visual` / `e2e-playwright` **success**；`backend` **failure**（2 个新测试写成了 Windows 断言，见下） |
+| 3 | `47395043919` | 26d3a58 | **10/10 job success**：`backend`、`frontend`、`desktop`、`hva`、`e2e-visual`、`e2e-playwright`、`e2e-smoke`、`packaged-smoke`、`dependency-security`、`ci-gate` |
+
+第 3 轮的含义：
+
+- 后端全量套件在 Linux 上通过（含 1529+ 例与本轮新增的隐私/策略用例）。
+- **HVA（18 面 × 5 视口）在 CI 上真实通过** —— 上一轮它连浏览器都装不上。
+- **视觉回归（Linux 基线）通过**：包含改文案后的 Settings —— 说明这处文案不在被截图捕获的区域，
+  因此没有出现「改文案 → 基线红」的连带问题（这一点是实测，不是推测）。
+- **e2e-playwright（67 例）、e2e-smoke（真实后端启动）、packaged-smoke（Windows 侧普通用）全部通过**。
+
+第 2 轮那两个失败是本轮的**测试缺陷**（不是产品缺陷），已修复并写进第 3 轮：
+
+```
+tests/test_at_rest.py::test_protection_failure_is_recorded_and_says_why
+  → Linux 无 ctypes.windll，记录到的是 AttributeError 而非 patched 的 DPAPI 文案
+tests/test_privacy_exposure.py::test_volume_root_follows_the_data_directory
+  → 断言写死反斜杠，Linux 上 os.sep 是 '/'
+```
+
+修复方向是**让断言表达真正的不变量**（「记录了原因」「分隔符跟随平台」），不是放宽断言。
+
+### 7.1 CI runner 变更（这是本轮唯一的 CI 配置改动）
+
+`ubuntu-latest` → `ubuntu-24.04`（`ci.yml` 9 处、`update-visual-snapshots.yml` 的默认输入与 3 处回退）。
+理由：镜像升级到 26.04 后，Playwright 1.58.2 拒绝安装 chromium，PortAudio 也拿不到音频服务器，
+**任何 PR 都会在跑仓库代码之前失败**。发布类工作流（`release.yml`、`publish-*.yml`）未改：
+它们不装浏览器、不需要音频。
+
+---
+
+## 8. Packaged Runtime（本轮真实构建并运行）
+
+### 8.1 Sidecar（PyInstaller，本机 Windows）
+
+```
+python scripts/build_sidecar.py --clean
+→ sidecar ready: build\sidecar\chengzhu-backend\chengzhu-backend.exe   (BUILD_EXIT=0)
+```
+
+构建脚本强制 provenance：安装集合必须与 pip `--report` 完全一致，否则拒绝出包
+（本轮第一次跑就因此报错，详见 §8.3）。
+
+### 8.2 Packaged smoke（真实 exe + 真实前端 dist）
+
+```
+python scripts/packaged_smoke.py \
+  --exe build\sidecar\chengzhu-backend\chengzhu-backend.exe \
+  --frontend-dist frontend\dist --report packaged-smoke.json
+→ {"passed": true}   (SMOKE_EXIT=0)
+```
+
+通过的检查项（原文取自报告）：
+
+```
+fresh_first_run_ok              = True
+conversation_ask_grounded       = True
+conversation_global_search_grounded = True
+conversation_continue_reviewed_truth = True
+conversation_export_scoped      = True
+restart_seconds                 = 3.06
+pack_persisted_after_restart    = True
+conversation_pack_persisted_after_restart = True
+conversation_history_persisted  = True
+conversation_reviewed_truth_persisted = True
+conversation_schema_version     = 13 (expected 13)
+conversation_diagnostics_healthy = True
+install_dir_unchanged           = True
+user_data_layout                = cache / config / data / logs / sidecar-stdout.log
+license_bundled                 = True
+```
+
+含义：打包后的后端**在没有 Python 环境的假设下**确实启动、落数据到用户目录而不是安装目录、
+重启后 pack / 历史 / 复盘事实仍在、schema 13 对齐。这是本轮唯一来自「打包运行时」的证据。
+
+### 8.3 这一轮暴露的真实缺陷（已修复）
+
+第一次 packaged smoke 直接失败，sidecar 永远不 ready：
+
+```
+TypeError: get_logger() takes 1 positional argument but 3 positional arguments
+(and 1 keyword-only argument) were given
+  File "fastapi/telemetry/_asgi.py", line 332, in __call__
+```
+
+根因：`requirements.txt` 只写了 `fastapi>=0.104.0,<1.0`，当天全新安装解析到
+**fastapi 0.165.1 + opentelemetry 1.46.0**；从 otel 1.46 起 `get_logger` 的参数变成 keyword-only，
+而 0.165.1 仍按位置传参 → **每个请求都抛 TypeError**。
+开发用的 venv 是 fastapi 0.143.3 + otel 1.45.1，所以测试一直是绿的。
+
+也就是说：**这不是打包问题，是「今天新装一个成竹」会拿到一个永远起不来的应用**。
+已把这一对钉死（`fastapi==0.143.3`、`opentelemetry-api==1.45.1`，附注释解释为什么），
+重建 sidecar 后 smoke 转绿。
+
+### 8.4 Electron 安装包（本机未能构建，说明原因）
+
+```
+npm run dist:win
+→ 'desktop/node_modules/app-builder-bin/win/x64/app-builder.exe' is not recognized
+  spawn … ENOENT
+```
+
+本机 node_modules 里的可执行文件被环境（杀毒/清理）剥掉了 —— 与
+`esbuild.exe`、`chrome-headless-shell.exe`、`git-remote-https` 缺失是同一现象。
+因此**安装包不在本机构建**；改由仓库既有的 `Release` 工作流在 Windows runner 上构建
+（`--publish never`，不发布）。该工作流在本轮分支上真实运行，产物与结论见
+`CHENGZHU_V2_FINAL_REALITY_REPORT.md` §E。
+
+---
+
+## 9. 仍未执行项（不得视为通过）
+
+| 项目 | 状态 | 说明 |
 | --- | --- | --- |
-| `npm run hva`（18 面 × 5 视口实测） | BLOCKED_ENVIRONMENT | 本机 Playwright 缓存 `chromium_headless_shell-1208` 缺 `chrome-headless-shell.exe`；删除后重装 10 分钟未完成，已终止。`[CI]` 该 SHA `hva` job = success |
-| `npm run hva:sheet`（所有者接触表） | BLOCKED_ENVIRONMENT / BLOCKED_HUMAN | 同上；且签收必须由人完成 |
-| 视觉回归 `--grep @visual` | NOT_APPLICABLE（本机） | 仓库基线只有 `*-linux.png` / `*-darwin.png`（38 张，无 win32），本机无法比对 |
-| `scripts/e2e_test.py`（真实后端启动 smoke） | 未执行 | 时间预算用于 P0 与回归取证；`[CI]` `e2e-smoke` job = success |
-| `scripts/build_sidecar.py`（PyInstaller sidecar） | 未执行 | 需完整打包工具链与长时间构建；`[CI]` `packaged-smoke` job = success |
-| Electron 安装包 / Portable / 安装-升级-卸载 | 未执行 | 同上；**不得声称 RC 安装包已可用** |
-| Windows 真实音频链路（USB/内置/系统音频/蓝牙/拔插） | 未执行 | 需真实设备与授权录音材料 |
-| 网络与进程稳定性（sleep/wake、崩溃、端口占用、长会话） | 未执行 | 需长时间 soak；`scripts/soak_sim.py --hours 3` 在 CI 里跑，本机未跑 |
-| 迁移矩阵 `scripts/v2_local_migration_matrix.py` | 未执行 | 需真实旧结构 DB；`[CI]` backend job 含迁移测试 |
-| 真实 Pilot workspace `scripts/v2_conversation_pilot_workspace.py inspect/init` | 未执行 | 无真实授权 cohort，`BLOCKED_HUMAN` |
-| npm audit / dependency-security | 未执行 | 本轮未改依赖；`[CI]` `dependency-security` job = success |
-| Secret scan `scripts/v2_local_secret_scan.py` | 未执行 | 无新增凭据（改动仅源码+测试），但未跑扫描器 |
-| Windows Defender 兼容性 / SHA256 / BUILD_PROVENANCE | 未执行 | 无构建产物 |
+| 安装-升级-卸载（installer 在本机跑一遍） | 未在本机执行 | 本机无法构建 installer；CI 产物可下载后另行验证 |
+| 真实 Windows 音频链路（USB/内置/系统音频/蓝牙/拔插） | 未执行 | 需真实设备与授权录音材料 |
+| 睡眠/唤醒、崩溃恢复、长会话 soak | 未执行 | 需长时间运行；`scripts/soak_sim.py --hours 3` 在 CI 里跑 |
+| 迁移矩阵 `scripts/v2_local_migration_matrix.py` | 未执行 | 需真实旧结构 DB；CI backend job 覆盖迁移测试 |
+| 真实 Pilot workspace | 未执行 | 无真实授权 cohort（`BLOCKED_HUMAN`） |
+| 视觉回归的本机复现 | 不可行 | 仓库只有 linux/darwin 基线；本轮改由 CI 在 linux 上执行并通过 |
+| npm audit / secret scan（本机） | 未执行 | CI `dependency-security` 通过；本轮改动无新增凭据 |
+| macOS 任何声明 | 未执行 | 无平台环境（`BLOCKED_PLATFORM`） |
 
 ---
 
-## 8. 一句话结论
+## 10. 一句话结论
 
-本机可执行的部分（backend 全量 + 隐私专项 + 前端类型/单测/构建/预算 + 真实浏览器功能 e2e +
-desktop 单测 + 三个 gate）**全部实际跑过并记录**；打包运行时、HVA、真实设备音频、
-真实账号与真实用户相关项**未执行**，已逐条写明原因，未用任何替代证据伪装成已完成。
-
----
-
-## 9. 本分支 Draft PR 的 CI 实际结果（2026-12-04，run 47380259159）
-
-PR #164 触发 CI 后 **失败**。必须原样记录，并给出归因（这些失败与本分支改动无关，
-但也不能算通过）：
-
-```
-backend            failure
-hva                failure
-e2e-visual         failure
-e2e-playwright     failure
-dependency-security success
-desktop            success
-frontend           success
-e2e-smoke          skipped（needs backend）
-packaged-smoke     skipped（needs backend）
-ci-gate            failure
-```
-
-### 9.1 失败原因（取自 `gh run view --log-failed`）
-
-`hva` / `e2e-visual` / `e2e-playwright` 三个 job 都死在**安装浏览器**这一步，
-在任何仓库代码被执行之前：
-
-```
-Install Playwright browsers
-Error: ERROR: Playwright does not support chromium on ubuntu26.04-x64
-Failed to install browsers
-```
-
-`backend` job 死在 **pytest 收集阶段**（import 期）：
-
-```
-ERROR collecting api/assist/exam_test.py
-    from services.audio import AudioBusyError
-sounddevice.PortAudioError: Error initializing PortAudio:
-    'PulseAudio_Initialize: Can't connect to server' [PaErrorCode -9999]
-```
-
-### 9.2 归因：ENVIRONMENT_BLOCKER（runner 镜像漂移），不是本分支缺陷
-
-- 基线 SHA `1700342` 的 CI（run `40091037886`，2026-10-24）10 个 job 全绿。
-  当时的 `ubuntu-latest` 是 24.04。
-- 本次运行（2026-12-04）`ubuntu-latest` 已是 **26.04**；锁定版 Playwright
-  （`frontend/package.json` 1.58.2）不支持该平台 → 浏览器装不上，
-  三个依赖浏览器的 job 与 `ci-gate` 必然失败。
-- 同一镜像变更也让 PortAudio 初始化失败（无音频服务器），而 `services.audio`
-  在 import 期初始化 PortAudio，导致整个 `pytest` 收集中断 ——
-  本分支新增的测试**根本没有被执行**，不是它们失败。
-- 本分支的 diff 只涉及 `backend/services/privacy/*`、两个后端测试文件、
-  `frontend/src/lib/api.ts` 的类型声明与 `reports/*.md`；不含 CI 配置、
-  不含音频代码、不含 UI 结构。
-- 唯一的「发布」类工作流（`publish-*-on-green-main`）在本次全部 `skipped`，
-  没有任何发布动作被触发。
-
-### 9.3 解锁需要（未在本轮执行，属发布基础设施决策）
-
-两个候选方案，二选一即可让 CI 恢复可验证：
-
-1. 把 CI 的 `runs-on` 固定为 `ubuntu-24.04`（改动最小，恢复既有行为）；
-2. 或升级 Playwright 到支持 ubuntu 26.04 的版本，并为 CI 补一个音频 host API
-   （如 `pulseaudio`/虚拟设备或让 `services.audio` 在无设备时延迟初始化）。
-
-本轮**没有**改 `.github/workflows/*`：这会影响所有后续 PR 与发布门禁，
-属于发布基础设施决策，应由仓库所有者选择方向后再改。
-
-**因此本分支的 CI 现状是红的，且原因为环境漂移。** 本文件 §1–§4 的本机证据不受影响
-（它们是在 Windows 上真实执行的），但「CI 绿」这一项本轮**不能**宣称。
+本机可执行的全部工程项都已真实跑过：后端全量、隐私与策略专项、前端类型/单测/构建/预算、
+真实浏览器 e2e、打包 sidecar 与 packaged smoke、CI 三轮（最后一轮 10/10 绿）。
+不能在本机完成的（安装包构建、真实设备音频、真实账号、真实用户）逐条写明原因，
+没有用替代证据顶替。

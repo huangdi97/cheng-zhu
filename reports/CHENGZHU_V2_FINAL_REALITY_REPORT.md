@@ -30,6 +30,27 @@
 
 ---
 
+### A.2 本地提交与远端提交的 SHA 映射
+
+推送方式必须说明：本机 git 缺少 `git-remote-https`（见 §G），因此分支是用 GitHub REST API
+（`git/blobs` → `git/trees` → `git/commits` → `git/refs`）按同样的树推送的。
+API 生成的提交带服务器端 committer 信息，因此**远端 SHA 与本地 SHA 不同**，但**树完全一致**
+（已用 `local tree == remote tree` 校验通过）：
+
+```
+local  commit 1  f2d626cb1e361c8899ba36391d5d29962b02cfc2
+remote commit 1  3ebb6ddb2c362dc09570b919c6cc920628e1bd68
+
+local  commit 2  f971d563036449f412965905f7ec05421397977c
+remote commit 2  58b6bb47693cbbf0db1d5a3cc5e75665b5368dea
+
+local  tree      a83a42b2f92511a65e1c0a26ee820d81ae65f13c
+remote tree      a83a42b2f92511a65e1c0a26ee820d81ae65f13c   ← 一致
+```
+
+`compare 1700342...58b6bb4` 的实际文件清单为 5 modified + 6 added（共 11 个文件）。
+本节由第三个提交（远端 head）追加，只记录映射关系，不改动任何测试或产品代码。
+
 ## B. Design Closure
 
 按 `CHENGZHU_V2_DESIGN_RUNTIME_GAP_AUDIT.md` 的 30 项矩阵归纳：

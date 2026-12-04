@@ -1,4 +1,5 @@
 import base64
+import os
 import sqlite3
 import sys
 
@@ -470,8 +471,10 @@ def test_bitlocker_asks_about_the_volume_that_holds_the_data(monkeypatch, tmp_pa
 
 
 def test_volume_root_follows_the_data_directory(monkeypatch):
+    # The drive comes from the data path; the separator is the platform's, so the
+    # expectation follows os.sep instead of hard-coding a Windows backslash.
     monkeypatch.setattr(exposure.os.path, "splitdrive", lambda p: ("Z:", "\\data"))
-    assert exposure._volume_root(r"Z:\data") == "Z:\\"
+    assert exposure._volume_root(r"Z:\data") == "Z:" + os.sep
 
 
 def test_filevault_parser(monkeypatch):

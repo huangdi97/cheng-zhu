@@ -113,16 +113,14 @@ Conversation truth
 connected account = 0
 ```
 
-GitHub、Google Calendar 与 Google Drive adapter 代码可随应用发布，但都必须显式 opt-in：
+GitHub 与 Google Calendar adapter 代码可随应用发布，但都必须显式 opt-in：
 
 ```text
 CHENGZHU_GITHUB_CONNECTOR_ENABLE=1
 CHENGZHU_GOOGLE_CALENDAR_CONNECTOR_ENABLE=1
-CHENGZHU_GOOGLE_DRIVE_CONNECTOR_ENABLE=1
-CHENGZHU_GOOGLE_MAIL_CONNECTOR_ENABLE=1
 ```
 
-才注册为 `adapter_available=true`。Google Mail 当前只注册 `email.send`，不注册 `mail.read`。Microsoft / MCP 当前仍不能仅凭 catalog 条目冒充真实 adapter。
+才注册为 `adapter_available=true`。Gmail / Drive / Microsoft / MCP 当前仍不能仅凭 catalog 条目冒充真实 adapter。
 
 ---
 
@@ -134,8 +132,8 @@ Catalog provider 的 scope 必须由 granted capability 推导，并保存为最
 
 ```text
 calendar.read → Google calendar.events.readonly
-email.send    → openid + email + Gmail send
-mail.read     → 未实现；不因 email.send 偷加 Gmail readonly
+mail.read     → Gmail readonly
+email.send    → Gmail send
 
 task.create   → Microsoft Tasks.ReadWrite
 decision_log.write → local.filesystem.markdown.write
@@ -187,95 +185,6 @@ calendar.read
 
 实现说明：
 [Google Calendar Conversation Connector](../architecture/GOOGLE_CALENDAR_CONVERSATION_CONNECTOR.md)
-
----
-
-## 5.2 Google Drive / Docs target-scoped read contract
-
-当前 `GOOGLE_DRIVE` concrete adapter 只实现：
-
-```text
-docs.read
-→ explicit folder FULL_TARGET_REFRESH
-→ DOCUMENT immutable snapshots
-```
-
-关键约束：
-
-- access token 只通过 `provider:google-drive:env:<ENV_VAR>` 解析；
-- Verify 只做 account read probe，不把账号认证冒充 folder 可读；
-- 每次 Sync 必须显式指定 `root` 或具体 folder id；
-- Sync 先读取 folder metadata，证明 target 存在、是 folder、且未在 trash；
-- folder direct children 必须完整分页后才能向 integration boundary 返回结果；
-- direct children 超过 500 时整次失败，不保存“前 500 个”再假装完整；
-- v1 provider 采用 user-triggered `FULL_TARGET_REFRESH`，不做 account-wide background mirror；
-- Google Docs / Slides → `text/plain`，完整读取用于本地 full-content digest，但 snapshot retrieval 仅冻结前 20k 字符（`TEXT_EXPORT_EXCERPT_20K`）；
-- Google Sheets → `text/csv`，并冻结 `partial_content=true / FIRST_SHEET_CSV_EXCERPT_20K`；
-- 可文本化 blob 同样以完整读取内容计算 revision digest，但当前 retrieval scope = `FIRST_20000_CHARS`；
-- full-content digest 进入 canonical snapshot hash metadata，使“前 20k 相同、尾部变化”的文档仍形成新 revision；
-- 常见小型文本 blob → `files.get?alt=media`；
-- PDF / image / binary / unsupported → metadata-only DOCUMENT，`content_available=false`；
-- 超过 2MB 的文本不做静默截断后冒充完整正文；
-- Drive snapshot 仍是 `REFERENCE_SOURCE`，不自动升级 Decision / Commitment / Deadline；
-- user 必须显式勾选 snapshot 后它才进入 Space / Session Pack；
-- 后续再次 Sync 生成新 immutable revision，不静默改写已开始 Session Pack；
-- provider 没有任何 Drive write capability。
-
-实现说明：
-[Google Drive Conversation Connector](../architecture/GOOGLE_DRIVE_CONVERSATION_CONNECTOR.md)
-
----
-
-## 5.3 Gmail reviewed send-only contract
-
-当前 `GOOGLE_MAIL` concrete adapter 只实现：
-
-```text
-APPROVED FOLLOWUP_EMAIL_DRAFT
-→ exact Gmail account
-→ exact single recipient
-→ Execution Request
-→ second explicit Execute
-→ users.messages.send
-→ provider result / UNKNOWN_OUTCOME audit
-```
-
-最小权限冻结为：
-
-```text
-openid
-email
-https://www.googleapis.com/auth/gmail.send
-```
-
-其中 `openid + email` 只用于 OIDC UserInfo 身份校验，不授予 mailbox/message read。当前 provider **不实现**：
-
-- `gmail.readonly`；
-- `mail.read`；
-- inbox/thread/message sync；
-- Gmail snapshot；
-- background polling；
-- mailbox search。
-
-关键约束：
-
-- adapter 只有在 `CHENGZHU_GOOGLE_MAIL_CONNECTOR_ENABLE=1` 时注册；
-- access token 只通过 `provider:google-mail:env:<ENV_VAR>` 解析；
-- Verify 调 Google OIDC UserInfo，确认 `email_verified=true` 的账号 identity；
-- Verify 不调用 Gmail `users.getProfile`，因为 send-only scope 不应为了展示账号而扩大到 mailbox read；
-- Verify 只证明账号 identity / credential health，不证明 send 成功；
-- 真正 `email.send` 只有第二次显式 Execute 得到 Gmail `messages.send` 成功返回后才成立；
-- v1 一次 execution 只允许一个明确裸邮箱地址作为 recipient；
-- MIME 由标准库构造，拒绝 CR/LF header injection 与多收件人字符串；
-- provider 没有可依赖的 server-side idempotency key；审计 header 不是幂等保证；
-- 4xx 明确拒绝可记录 FAILED；timeout / 5xx / 其他不确定传输进入 `UNKNOWN_OUTCOME`，禁止自动重试；
-- 如果外发安全层检测到 secret 并改写 reviewed Draft，Gmail adapter 拒绝发送，要求用户回到 Draft 重新审核；
-- Gmail provider 不会静默截断已审核 Subject/Body；超过 provider v1 安全上限时拒绝执行并要求修改/重新审核；
-- 当前没有真实 Google account/runtime replay，因此不得声明真实邮件已成功发出。
-- Google 官方将 `gmail.send` 归类为 **Sensitive scope**；公共/稳定 provider 还需要适用的 OAuth consent / app verification。CI/adapter 存在不能替代该外部发布门槛。
-
-实现说明：
-[Google Mail Conversation Connector](../architecture/GOOGLE_MAIL_CONVERSATION_CONNECTOR.md)
 
 ---
 
@@ -681,7 +590,7 @@ CREATE_ISSUE_DRAFT
 
 ## 20. 当前 repo truth
 
-截至 2026-10-11，repo engineering truth 允许声明：
+PR #61 + GitHub provider + Calendar provider 合并后，repo engineering truth 允许声明：
 
 ```text
 CONNECTOR_CAPABILITY_CONTRACT = IMPLEMENTED
@@ -691,18 +600,14 @@ IMMUTABLE_EXTERNAL_SNAPSHOT_PATH = IMPLEMENTED
 REVIEWED_TWO_STEP_EXECUTION_BOUNDARY = IMPLEMENTED
 AMBIGUOUS_EXTERNAL_OUTCOME_GUARD = IMPLEMENTED
 GITHUB_PROVIDER_ADAPTER = RUNTIME_AVAILABLE_OPT_IN
-GITHUB_REAL_TEST_ACCOUNT_REPLAY = PASS
-GITHUB_REAL_ISSUE_CREATE_EVIDENCE = PASS
 GOOGLE_CALENDAR_PROVIDER_ADAPTER = RUNTIME_AVAILABLE_OPT_IN
-GOOGLE_DRIVE_PROVIDER_ADAPTER = RUNTIME_AVAILABLE_OPT_IN
 ```
 
 仍禁止在缺少真实 adapter/account/runtime evidence 时声明：
 
 ```text
 MAIL_CONNECTOR_AVAILABLE = TRUE
-DRIVE_ACCOUNT_CONNECTED = TRUE
-REAL_DRIVE_DOCUMENT_SYNC_PROVEN = TRUE
+DOCS_CONNECTOR_AVAILABLE = TRUE
 CALENDAR_ACCOUNT_CONNECTED = TRUE
 PROJECT_TRACKER_ACCOUNT_CONNECTED = TRUE
 GOOGLE_ACCOUNT_CONNECTED = TRUE

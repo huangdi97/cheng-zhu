@@ -711,10 +711,7 @@ def sync_connection(
     try:
         for capability in requested:
             cursor = str(cursors.get(capability) or (legacy_cursor if len(requested) == 1 else ""))
-            effective_limit = 500 if (
-                (provider == "GOOGLE_CALENDAR" and capability == "calendar.read")
-                or (provider == "GOOGLE_DRIVE" and capability == "docs.read")
-            ) else max(1, min(int(limit), 500))
+            effective_limit = 500 if provider == "GOOGLE_CALENDAR" and capability == "calendar.read" else max(1, min(int(limit), 500))
             result = adapter.read_context(
                 connection=connection,
                 capability=capability,

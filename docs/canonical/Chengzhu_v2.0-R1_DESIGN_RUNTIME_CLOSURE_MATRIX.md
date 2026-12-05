@@ -648,10 +648,8 @@ reviewed output evidence
 | External Integration Boundary | RUNTIME_AVAILABLE | PR #61 已合入 main：schema v9、opaque credential ref、CONNECTED account、Space-scoped immutable snapshot、canonical hash、per-capability cursor、exact grant、retention/export、Execution Request / audit、UNKNOWN_OUTCOME reconciliation |
 | GitHub project tracker / issue provider | RUNTIME_AVAILABLE_OPT_IN · REAL ACCOUNT EVIDENCE PENDING | 首个真实 REST adapter：project.read + issue.create；默认不注册，需 CHENGZHU_GITHUB_CONNECTOR_ENABLE=1；token 仅经 env credential reference 解析；没有真实账户连接/外部 action evidence 前不得宣称 GITHUB_ACCOUNT_CONNECTED |
 | Google Calendar provider | RUNTIME_AVAILABLE_OPT_IN · REAL ACCOUNT EVIDENCE PENDING | read-only `calendar.read` concrete adapter；native sync token + 410 reset；immutable revision audit；latest-revision import；upstream drift 可见；默认关闭；没有真实 Google account replay 前不得声明 account connected |
-| Google Drive / Docs provider | RUNTIME_AVAILABLE_OPT_IN · REAL ACCOUNT EVIDENCE PENDING | read-only `docs.read` concrete adapter；显式 folder FULL_TARGET_REFRESH；Docs/Slides text export、Sheets first-sheet CSV partial truth、binary metadata-only truth；默认关闭；没有真实 Google account replay 前不得声明 account connected |
-| Gmail send-only provider | RUNTIME_AVAILABLE_OPT_IN · REAL ACCOUNT / OAUTH VERIFICATION EVIDENCE PENDING | 只实现 reviewed `email.send`；OIDC identity = `openid + email`，mailbox scope = `gmail.send`；不实现 mail.read/inbox sync；`gmail.send` 属 Google Sensitive scope，公共/稳定 provider 仍需适用的 OAuth app verification；没有真实 Gmail account replay 前不得声明邮件已发出 |
-| Microsoft / MCP provider | NOT CONFIGURED | catalog/contract 已定义；没有真实 adapter/auth/account/runtime evidence 就不能宣称可用 |
-| External task/email/issue write-back execution boundary | RUNTIME_AVAILABLE | reviewed Draft → exact account → Execution Request → second Execute → provider result；UNKNOWN_OUTCOME 只能经 provider-side reconciliation；GitHub `issue.create` 与 Gmail `email.send` 已有 opt-in real adapter，Task / Decision Log provider 仍 fail-closed |
+| Mail / Docs / Microsoft / MCP provider | NOT CONFIGURED | catalog/contract 已定义；没有真实 adapter/auth/account/runtime evidence 就不能宣称可用 |
+| External task/email/issue write-back execution boundary | RUNTIME_AVAILABLE | reviewed Draft → exact account → Execution Request → second Execute → provider result；UNKNOWN_OUTCOME 只能经 provider-side reconciliation；GitHub issue.create 已有 opt-in real adapter，其他 provider 仍 fail-closed |
 | Real external action evidence | NOT AVAILABLE | 只有 provider 真连接并返回 SUCCEEDED 后才能形成；mock/FakeAdapter 只证明边界逻辑 |
 | 自动 participant chat notice / watermark | NOT WIRED | 当前只记录 user transparency plan |
 | Organization / shared team truth registry | FUTURE | 必须在个人 v2 真实验证后再做 |
@@ -907,65 +905,23 @@ stable packaged/release/security/public-truth review 仍是独立门禁。
 - README 不夸大 release / validation；
 - CI 全绿。
 
-这之后的下一阶段是 **Conversation Beta productization / dogfood / real-user evidence**，不是继续靠文档把成熟度写高。
+这之后的下一阶段已经从“是否有 packaged evidence”推进为 **Conversation Beta public prerelease / dogfood / real-user evidence**。packaged evidence 与 human-eval tooling 已进入 main；剩余成熟度只能由公开 prerelease provenance、真实 dogfood 和真实用户研究继续推进，不能继续靠文档把状态写高。
 
----
+## Google Calendar read-only provider closure · 2026-10-10
 
-# 19. Conversation Beta Productization Evidence
-
-主线对象/runtime 闭环完成后，productization 证据必须继续分层。
-
-## 19.1 Deterministic engineering evidence
-
-脚本：
-
-```bash
-python scripts/v2_conversation_evidence.py --out-dir artifacts/v2-conversation-validation
-```
-
-输出：
-- `v2-conversation-engineering-evidence.json`
-- `V2_CONVERSATION_ENGINEERING_EVIDENCE.md`
-
-## Google Drive read-only provider closure · 2026-10-10
-
-当前 branch 新增第三个 concrete Conversation provider：
+当前 branch 新增第二个 concrete Conversation provider：
 
 ```text
-GOOGLE_DRIVE_ADAPTER_CODE = TRUE
-DOCS_READ_ONLY = TRUE
-EXPLICIT_FOLDER_TARGET = TRUE
-FULL_TARGET_REFRESH = TRUE
-COMPLETE_PAGINATION = TRUE
-IMMUTABLE_DOCUMENT_SNAPSHOT = TRUE
-DOCS_SLIDES_TEXT_EXPORT = TRUE
-SHEETS_FIRST_SHEET_PARTIAL_TRUTH = TRUE
-BINARY_METADATA_ONLY_TRUTH = TRUE
-DRIVE_WRITE = FALSE
-REAL_GOOGLE_DRIVE_ACCOUNT_EVIDENCE_PENDING = TRUE
+GOOGLE_CALENDAR_ADAPTER_CODE = TRUE
+CALENDAR_READ_ONLY = TRUE
+NATIVE_SYNC_TOKEN = TRUE
+SYNC_TOKEN_410_RESET = TRUE
+CALENDAR_TARGET_BOUND_CURSOR = TRUE
+CALENDAR_EVENT_SNAPSHOT = TRUE
+EXPLICIT_EVENT_TO_NEXT_SESSION = TRUE
+CALENDAR_WRITE = FALSE
+REAL_GOOGLE_ACCOUNT_EVIDENCE_PENDING = TRUE
 ```
 
-工程证据只证明 adapter / fake transport / folder target / pagination / export semantics / immutable snapshot / product flow；没有真实 Google OAuth/account replay 时不得声明真实 Drive 已连接或真实文档已同步。
-
-## Gmail send-only provider closure · 2026-10-10
-
-当前 branch 新增第四个 concrete Conversation provider，也是第二个真实 write adapter：
-
-```text
-GOOGLE_MAIL_ADAPTER_CODE = TRUE
-EMAIL_SEND_ONLY = TRUE
-OIDC_IDENTITY_SCOPES = openid + email
-GMAIL_SCOPE = gmail.send
-MAIL_READ = FALSE
-INBOX_SYNC = FALSE
-SINGLE_EXPLICIT_RECIPIENT = TRUE
-REVIEWED_TWO_STEP_EXECUTION = TRUE
-PROVIDER_SIDE_IDEMPOTENCY = FALSE
-AMBIGUOUS_OUTCOME = UNKNOWN_OUTCOME
-REAL_GMAIL_ACCOUNT_EVIDENCE_PENDING = TRUE
-```
-
-工程证据只证明 adapter / fake transport / OIDC identity contract / RFC message construction / reviewed execution / failure ambiguity / product flow。没有真实 Google OAuth/account replay 时不得声明真实 Gmail 已连接或真实邮件已发出。
-
-另外，`gmail.send` 的 Google Sensitive-scope OAuth verification 是独立 public-release gate；本 PR 不伪造该审批状态。
+工程证据允许证明 adapter / fake transport / pagination / cursor / immutable snapshot / product flow；没有真实 Google OAuth/account 时不得声明真实 Calendar 已连接或真实 event 已同步。
 

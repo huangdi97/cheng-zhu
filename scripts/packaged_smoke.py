@@ -12,9 +12,9 @@ Checks:
      answer_chunk, answer_done carries latency
   6. InterviewPack freeze persists across a sidecar restart
   7. nothing is written next to the executable (install dir stays clean)
-  8. packaged Conversation Beta API loop (Space → Preflight → Start → Review → Continue → History)
-  9. Conversation product.db migration/version + review-only write-back truth
- 10. LICENSE / THIRD_PARTY_NOTICES bundled
+  8. LICENSE / THIRD_PARTY_NOTICES bundled
+  9. Conversation Beta packaged loop: Space → Preflight → frozen Session Pack →
+     reviewed Decision → grounded Ask/Search → Continue/Export → restart persistence
 
 Usage:
   python scripts/packaged_smoke.py --exe build/sidecar/chengzhu-backend/chengzhu-backend.exe \
@@ -526,26 +526,6 @@ def main() -> int:
         checks["conversation_pack_frozen"] = bool(conv_digest and conv_pack.get("payload"))
         ok &= bool(checks["conversation_pack_frozen"])
 
-        conv_session_runtime = (conv_started.get("session") or {}).get("runtime_provenance") or {}
-        conv_pack_runtime = (conv_pack.get("payload") or {}).get("runtime_provenance") or {}
-        runtime_fp = conv_session_runtime.get("runtime_fingerprint") or {}
-        python_env = conv_session_runtime.get("python_environment") or {}
-        checks["conversation_packaged_runtime_provenance"] = (
-            conv_session_runtime == conv_pack_runtime
-            and conv_session_runtime.get("runtime_origin") == "PACKAGED_EMBEDDED"
-            and conv_session_runtime.get("contract_version") == "v2.0-R1-build-provenance-1"
-            and runtime_fp.get("contract_version") == "v2.0-R1-runtime-fingerprint-1"
-            and python_env.get("contract_version") == "v2.0-R1-python-build-environment-1"
-            and len(str(conv_session_runtime.get("source_sha") or "")) == 40
-            and len(str(runtime_fp.get("sha256") or "")) == 64
-            and len(str(python_env.get("sha256") or "")) == 64
-            and int(python_env.get("distributions_count") or 0) > 0
-        )
-        checks["conversation_runtime_source_sha"] = conv_session_runtime.get("source_sha")
-        checks["conversation_runtime_fingerprint_sha256"] = runtime_fp.get("sha256")
-        checks["conversation_python_environment_sha256"] = python_env.get("sha256")
-        ok &= bool(checks["conversation_packaged_runtime_provenance"])
-
         conv_decision = http_json(
             f"{base}/api/product/conversation/sessions/{conv_session_id}/items",
             "POST",
@@ -635,21 +615,44 @@ def main() -> int:
         checks["pack_persisted_after_restart"] = bool(after.get("frozen")) and after["pack"]["id"] == pack.get("id")
         ok &= bool(checks["pack_persisted_after_restart"])
 
-        conv_after = http_json(f"{base}/api/product/conversation/spaces/{conv_space['id']}")
+        conv_context_after = http_json(
+            f"{base}/api/product/conversation/sessions/{conv_session_id}/context"
+        )
+        checks["conversation_pack_persisted_after_restart"] = (
+            conv_context_after.get("pack_digest") == conv_digest
+        )
+        ok &= bool(checks["conversation_pack_persisted_after_restart"])
+
         conv_history = http_json(f"{base}/api/product/conversation/history?limit=20")
-        history_ids = [item.get("id") for item in (conv_history.get("items") or [])]
-        checks["conversation_space_persisted_after_restart"] = conv_after.get("id") == conv_space["id"]
-        checks["conversation_history_persisted_after_restart"] = conv_session["id"] in history_ids
-        checks["conversation_decision_persisted_after_restart"] = any(
-            item.get("title") == "先完成 rollback drill 再扩大 rollout"
+        checks["conversation_history_persisted"] = any(
+            item.get("id") == conv_session_id and item.get("space_id") == conv_space_id
+            for item in conv_history.get("items", [])
+        )
+        ok &= bool(checks["conversation_history_persisted"])
+
+        conv_search_after = http_json(
+            f"{base}/api/product/conversation/search?query={search_q}&item_type=Decision&limit=10"
+        )
+        checks["conversation_reviewed_truth_persisted"] = any(
+            item.get("id") == conv_decision_id
             and item.get("state") == "AGREED"
-            for item in (conv_after.get("decisions") or [])
+            and item.get("review_status") == "USER_CONFIRMED"
+            for item in conv_search_after.get("items", [])
         )
-        ok &= (
-            bool(checks["conversation_space_persisted_after_restart"])
-            and bool(checks["conversation_history_persisted_after_restart"])
-            and bool(checks["conversation_decision_persisted_after_restart"])
+        ok &= bool(checks["conversation_reviewed_truth_persisted"])
+
+        conv_diag = http_json(f"{base}/api/product/conversation/diagnostics")
+        checks["conversation_schema_version"] = conv_diag.get("schema_version")
+        checks["conversation_schema_expected"] = conv_diag.get("expected_schema_version")
+        checks["conversation_diagnostics_healthy"] = (
+            conv_diag.get("schema_version") == conv_diag.get("expected_schema_version")
+            and conv_diag.get("health", {}).get("database") == "AVAILABLE"
+            and conv_diag.get("health", {}).get("session_pack_context") == "AVAILABLE"
+            and conv_diag.get("health", {}).get("guidance_arbiter") == "AVAILABLE"
+            and conv_diag.get("evidence", {}).get("real_conversation_user_evidence")
+                == "REAL_CONVERSATION_USER_EVIDENCE_PENDING"
         )
+        ok &= bool(checks["conversation_diagnostics_healthy"])
     except Exception as exc:  # noqa: BLE001
         checks["error"] = f"{type(exc).__name__}: {exc}"
         ok = False

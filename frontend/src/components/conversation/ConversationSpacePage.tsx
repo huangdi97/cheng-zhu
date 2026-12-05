@@ -1166,7 +1166,7 @@ export default function ConversationSpacePage({ spaceId, tab }: { spaceId: strin
           {space.sessions.length ? <div className="space-y-2">{space.sessions.map((s) => (
             <div key={s.id} className="rounded-xl border border-bg-tertiary/70 p-3">
               <div className="flex flex-wrap items-center justify-between gap-2"><div><div className="text-sm font-medium text-text-primary">{s.title}</div><div className="text-[11px] text-text-muted">{s.status} · {s.assistance_mode} · {s.capture_mode}</div></div>
-                <div className="flex gap-2">{s.status !== 'ENDED' ? <SecondaryButton testId={`conversation-enter-${s.id}`} onClick={() => navigate(paths.conversationLive(s.id))}>进入</SecondaryButton> : <><SecondaryButton testId={`conversation-continue-${s.id}`} onClick={async () => setContinueData(await conversationApi.continue(s.id))}>Continue</SecondaryButton><SecondaryButton disabled={sessionBusy} onClick={() => removeSession(s.id)} icon={<Trash2 className="h-3.5 w-3.5" />}>删除</SecondaryButton></>}</div>
+                <div className="flex gap-2">{s.status !== 'ENDED' ? <SecondaryButton onClick={() => navigate(paths.conversationLive(s.id))}>进入</SecondaryButton> : <><span data-testid={`conversation-continue-${s.id}`}><SecondaryButton onClick={async () => setContinueData(await conversationApi.continue(s.id))}>Continue</SecondaryButton></span><SecondaryButton disabled={sessionBusy} onClick={() => removeSession(s.id)} icon={<Trash2 className="h-3.5 w-3.5" />}>删除</SecondaryButton></>}</div>
               </div>
             </div>
           ))}</div> : <EmptyState title="还没有会话" body="从“准备”创建本场 Preflight。" />}

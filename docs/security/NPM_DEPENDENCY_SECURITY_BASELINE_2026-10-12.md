@@ -54,9 +54,9 @@ postcss-nested
 postcss-selector-parser
 ```
 
-The current production graph was clean.
+The production frontend graph was clean.
 
-Tailwind `3.4.19` remains the v3 LTS line, while npm's automatic remediation proposes a Tailwind 4 major upgrade. Chengzhu does not perform that migration merely to reduce an audit counter; it requires a separate UI/build migration and visual-regression decision.
+Tailwind `3.4.19` remains the v3 line used by Chengzhu, while npm's automatic remediation proposes a Tailwind 4 major upgrade. Chengzhu does not perform that migration merely to reduce an audit counter; it requires a separate UI/build migration and visual-regression decision.
 
 ### Desktop full-graph findings
 
@@ -75,41 +75,77 @@ make-fetch-happen
 electron-publish
 ```
 
-The most severe observed transitive finding was `tar` critical. npm identified the electron-builder v26.15+ line as the remediation path.
+The most severe observed transitive finding was `tar` critical. npm identified the maintained electron-builder v26 line as the remediation path.
 
 Electron itself had no high/critical advisory in the measured npm audit.
 
-## Selected upgrades
+## Current hardening state
 
-This branch uses npm itself to regenerate the lockfiles for:
+The post-beta.4 hardening is intentionally split so lockfiles generated against different dependency roots are not merged over one another.
+
+### Desktop — already on main
+
+Current main contains:
 
 ```text
-frontend:
-  vite 6.4.3 → 6.4.4
-
-desktop:
-  electron-builder 25.1.8 → 26.16.1
+electron-builder 25.1.8 → 26.17.0
 ```
 
-Reasons:
+That upgrade was resolved and committed directly on top of the current main dependency graph. Scope-aware CI reported the desktop full graph dropping from `12 high + 1 critical` to no high/critical findings; remaining findings are non-blocking moderate build-tool findings. Electron runtime high/critical remains zero.
 
-- Vite 6.4.4 is a patch within the existing 6.4 line and closes the October 2026 dev-server advisories affecting 6.4.3.
-- electron-builder 26.16.1 stays on the stable v26 line and contains the post-26.15 security fixes for the builder-util-runtime / app-builder-lib generation while avoiding the larger v27 migration.
-- Chengzhu's Windows release target is x64 NSIS + zip; it does not build AppImage and does not integrate `electron-updater` / `autoUpdater`.
-- Windows x64 packaged smoke remains mandatory because target applicability does not replace real packaging validation.
+### Frontend — this replacement PR
 
-The normal scope-aware CI audit on the committed upgraded lockfiles confirmed the desktop graph dropping from `12 high + 1 critical` to `8 moderate`, with `high=0`, `critical=0`, and no Electron-runtime blocking advisory. The frontend production graph remains at `0` vulnerabilities; the remaining frontend `2 moderate + 6 high` findings are confined to the documented Tailwind 3 dev/build graph.
+This branch carries only:
+
+```text
+vite 6.4.3 → 6.4.4
+```
+
+The exact `frontend/package-lock.json` is the npm-resolved lockfile produced during the original security-upgrade work. Vite 6.4.4 stays within the existing 6.4 line and closes the October 2026 dev-server advisories affecting 6.4.3.
+
+The frontend production graph remains the release-relevant runtime gate and must stay at zero high/critical findings. Remaining Tailwind 3 dev/build findings are tracked separately and do not get silently reclassified as packaged-runtime vulnerabilities.
+
+## Why PR #82 is superseded
+
+PR #82 originally contained both:
+
+```text
+vite 6.4.4
+electron-builder 26.16.1
+```
+
+While it was under validation, main independently advanced desktop to the newer `electron-builder 26.17.0`. PR #82 therefore became structurally stale and diverged on `desktop/package-lock.json`.
+
+Merging it directly would risk downgrading the already-hardened Desktop dependency graph. The safe replacement is:
+
+```text
+current main (electron-builder 26.17.0)
++ frontend Vite 6.4.4 exact npm lock
++ regenerated notices from both current graphs
+```
+
+No desktop dependency or lockfile is changed by the replacement PR.
+
+## Third-party notice truth
+
+`THIRD_PARTY_NOTICES.md` is regenerated logically from the two exact lockfile surfaces:
+
+- Frontend npm section: upgraded Vite 6.4.4 lock;
+- Desktop npm section: current main electron-builder 26.17.0 lock;
+- Backend/Python section: unchanged current main truth.
+
+The license gate remains mandatory. Security upgrades do not bypass dependency-license review.
 
 ## Release truth boundary
 
 These dependency changes are **not** part of the already-published `v2.0.0-beta.4`.
 
 ```text
-v2.0.0-beta.4 tag/source remains:
+v2.0.0-beta.4 tag/source =
 0e1d89ad381a93c1dcd9725418d9cbd5b3c71fcc
 ```
 
-If this hardening is later distributed to users, it requires a new version/tag and the normal exact-SHA Windows release cycle. Do not rewrite beta.4 provenance to include it.
+Current post-beta.4 main already contains Desktop hardening, while this replacement PR adds the frontend Vite patch. If these hardening changes are distributed to users, they require a new version/tag and the normal exact-SHA Windows release cycle. Do not rewrite beta.4 provenance to include them.
 
 This security work does not change:
 

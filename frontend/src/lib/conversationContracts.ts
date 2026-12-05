@@ -153,6 +153,17 @@ export interface ConversationItem {
   confidence: number
   epistemic_status: EpistemicStatus
   review_status: ReviewStatus
+  prediction?: {
+    type?: string
+    state?: string
+    title?: string
+    owner_id?: string
+    due_at?: string
+    time_semantics?: ConversationTimeSemantics
+    source_refs?: SourceRef[]
+    confidence?: number
+    captured_at?: number
+  }
   supersedes_id: string
   visibility: string
   created_at: number
@@ -175,62 +186,41 @@ export interface ConversationGuidance {
   created_at: number
 }
 
-export type ConversationGuidanceFeedbackLabel =
-  | 'USEFUL'
-  | 'NOT_USEFUL'
-  | 'WRONG'
-  | 'SOURCE_WRONG'
-  | 'INTERRUPTING'
-  | 'TOO_EARLY'
-  | 'TOO_LATE'
-  | 'ALREADY_KNEW'
-
-export type ConversationMissedMomentLabel =
-  | 'SHOULD_HAVE_RECALLED'
-  | 'SHOULD_HAVE_WARNED_RISK'
-  | 'SHOULD_HAVE_ASKED'
-  | 'SHOULD_HAVE_SURFACED_SOURCE'
-  | 'OTHER'
-
-export type ConversationSessionFeedbackLabel =
-  | 'CONTINUE_HELPED_NEXT_PREP'
-  | 'CONTINUE_PARTLY_HELPED'
-  | 'CONTINUE_DID_NOT_HELP'
-  | 'WOULD_REUSE_SPACE'
-  | 'WOULD_NOT_REUSE_SPACE'
-
-export interface ConversationFeedbackEvent {
+export interface ConversationHumanFeedback {
   id: string
   space_id: string
   session_id: string
-  guidance_id: string | null
-  kind: 'GUIDANCE_QUALITY' | 'MISSED_MOMENT' | 'SESSION_OUTCOME'
-  label: string
-  detail: string
-  context: Record<string, unknown>
-  source_refs: SourceRef[]
+  kind: 'GUIDANCE' | 'SILENCE' | 'CONTINUE' | 'SESSION_OUTCOME'
+  target_id: string
+  reviewer_kind: 'SELF_USER' | string
+  labels: {
+    useful?: boolean | null
+    interruption_regret?: boolean | null
+    source_correct?: boolean | null
+    recall_correct?: boolean | null
+    silence_correct?: boolean | null
+    writeback_accurate?: boolean | null
+    cognitive_load_delta?: number | null
+    would_reuse_space?: boolean | null
+  }
+  note: string
   created_at: number
+  updated_at: number
 }
 
-export interface ConversationEvaluationExport {
-  kind: 'CONVERSATION_BETA_EVALUATION_EXPORT'
-  contract: 'v2.1-R1'
-  scope: { space_id: string }
-  evidence_boundary: {
-    storage: 'LOCAL_PRODUCT_DB'
-    remote_telemetry: false
-    human_labels: true
-    synthetic_or_dogfood_labels_are_not_pmf: true
-    interpretation: string
-  }
-  summary: {
-    feedback_events: number
-    guidance_quality_labels: number
-    missed_moments: number
-    session_outcome_labels: number
-    label_counts: Record<string, number>
-  }
-  events: ConversationFeedbackEvent[]
+export interface ConversationFeedbackReview {
+  session_id: string
+  space_id: string
+  session_status: string
+  reviewer_kind: 'SELF_USER'
+  evidence_boundary: 'LOCAL_EXPLICIT_SELF_REPORT_NOT_REAL_USER_IDENTITY_PROOF' | string
+  guidance: Array<{ event: Pick<ConversationGuidance, 'id' | 'session_id' | 'kind' | 'expression_action' | 'text' | 'source_refs' | 'status' | 'reason' | 'score' | 'user_action' | 'rendered_at' | 'created_at'>; feedback: ConversationHumanFeedback | null }>
+  silence: Array<{ event: Pick<ConversationGuidance, 'id' | 'session_id' | 'kind' | 'expression_action' | 'text' | 'source_refs' | 'status' | 'reason' | 'score' | 'user_action' | 'rendered_at' | 'created_at'>; feedback: ConversationHumanFeedback | null }>
+  continue_feedback: ConversationHumanFeedback | null
+  session_outcome: ConversationHumanFeedback | null
+  remote_telemetry: 'OFF' | string
+  real_user_validated: false
+  pmf_proven: false
 }
 
 export interface ConversationOpenThread {
@@ -517,6 +507,7 @@ export interface ConversationSessionExport {
   confirmed_items: ConversationItem[]
   unconfirmed_candidates: ConversationItem[]
   guidance: ConversationGuidance[]
+  human_feedback: ConversationHumanFeedback[]
   draft_actions: ConversationDraftAction[]
   source_manifest: Array<Record<string, unknown>>
   session_packs: Array<Record<string, unknown>>

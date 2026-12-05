@@ -363,8 +363,76 @@ function mocks() {
     }
     if (pathname === `/api/product/conversation/sessions/${SESSION.id}/continue`) return {
       session: { ...session, status: 'ENDED', ended_at: 3 },
-      decisions: [DECISION], commitments: [], open_questions: [OPEN], candidates: [OPEN],
-      next_focus: { kind: 'OPEN_QUESTION', title: OPEN.title, source_ref: OPEN.id }, review_required: 1,
+      profile_outcome: {
+        profile: 'DESIGN_REVIEW',
+        closing_objective: DESIGN_REVIEW_PLAYBOOK.closing_objective,
+        priority_truth_types: DESIGN_REVIEW_PLAYBOOK.priority_truth_types,
+        reviewed_counts: { Decision: 1, Proposal: 0, Objection: 0, Risk: 0, Assumption: 0, OpenQuestion: 1, Metric: 0 },
+        reviewed_outputs: [DECISION, REVIEWED_OPEN].map((item) => ({ id: item.id, type: item.type, state: item.state, title: item.title, review_status: item.review_status })),
+        interpretation: 'Reviewed output evidence only; not a meeting-quality or success score.',
+      }, 
+      decisions: [DECISION], commitments: [], open_questions: [REVIEWED_OPEN], candidates: [OPEN],
+      what_changed: [DECISION], pins: [],
+      next_focus: { kind: 'OPEN_QUESTION', title: REVIEWED_OPEN.title, source_ref: REVIEWED_OPEN.id }, review_required: 1,
+    }
+    if (pathname === `/api/product/conversation/sessions/${SESSION.id}/feedback-review`) return {
+      session_id: SESSION.id,
+      space_id: SPACE.id,
+      session_status: 'ENDED',
+      reviewer_kind: 'SELF_USER',
+      evidence_boundary: 'LOCAL_EXPLICIT_SELF_REPORT_NOT_REAL_USER_IDENTITY_PROOF',
+      guidance: [],
+      silence: [],
+      continue_feedback: null,
+      session_outcome: null,
+      remote_telemetry: 'OFF',
+      real_user_validated: false,
+      pmf_proven: false,
+    }
+    if (pathname === `/api/product/conversation/sessions/${SESSION.id}/feedback` && method === 'POST') {
+      const body = request.postDataJSON()
+      return {
+        id: 'hf-e2e',
+        space_id: SPACE.id,
+        session_id: SESSION.id,
+        kind: body.kind,
+        target_id: body.target_id || '',
+        reviewer_kind: 'SELF_USER',
+        labels: body.labels || {},
+        note: body.note || '',
+        created_at: 3,
+        updated_at: 3,
+      }
+    }
+    if (pathname === `/api/product/conversation/sessions/${SESSION.id}/derived-draft` && method === 'POST') {
+      const kind = request.postDataJSON().kind
+      const title = kind === 'UPDATE_DECISION_LOG_DRAFT' ? 'Architecture Review · Decision Log Draft'
+        : kind === 'CREATE_ISSUE_DRAFT' ? 'Architecture Review · Issue Draft'
+          : 'Architecture Review · Task Draft'
+      draftAction = {
+        id: 'cda-derived',
+        space_id: SPACE.id,
+        session_id: SESSION.id,
+        kind,
+        title,
+        content: kind === 'UPDATE_DECISION_LOG_DRAFT' ? '- offline migration 采用 v2 · state=AGREED' : '- draft item',
+        target: '',
+        payload: { derived_item_ids: [DECISION.id], execution: 'LOCAL_REVIEW_ONLY', external_execution: false },
+        source_refs: DECISION.source_refs,
+        status: 'DRAFT',
+        created_at: 3,
+        updated_at: 3,
+      }
+      return draftAction
+    }
+    if (pathname === '/api/product/conversation/draft-actions/cda-derived/review' && method === 'POST') {
+      if (!draftAction) throw new Error('review called before derived draft exists')
+      draftAction = {
+        ...draftAction,
+        status: request.postDataJSON().action === 'APPROVE' ? 'APPROVED' : 'DISMISSED',
+        updated_at: 4,
+      }
+      return draftAction
     }
     if (pathname.startsWith('/api/product/conversation/items/') && pathname.endsWith('/review')) return { ...OPEN, review_status: 'USER_CONFIRMED' }
     if (pathname === '/api/product/conversation/guidance/ge-1/feedback' && method === 'POST') {
@@ -624,6 +692,300 @@ test.describe('v2.0 Conversation Profile', () => {
     await page.getByRole('button', { name: '停止转写' }).click()
     await expect(page.getByText('OFF', { exact: true })).toBeVisible()
   })
+
+  test('HUMAN_ALLOWED exposes an explicit session-scoped Human Coach link with minimum default permissions', async ({ context, page }) => {
+    const base = mocks()
+    let createBody = null
+    const humanSession = {
+      ...SESSION,
+      policy: {
+        ...SESSION.policy,
+        human_assistance: 'HUMAN_ALLOWED',
+        participant_transparency_plan: 'USER_WILL_NOTIFY_VERBALLY',
+      },
+    }
+
+    await installMocks(context, {
+      messages: COMMON_WS_BOOTSTRAP,
+      localStorage: { 'ia-color-scheme': 'vscode-light-plus', 'chengzhu-product-profile': 'conversation' },
+      apiOverrides: async (pathname, method, request) => {
+        if (pathname === `/api/product/conversation/sessions/${SESSION.id}` && method === 'GET') return humanSession
+        if (pathname === `/api/product/conversation/sessions/${SESSION.id}/context` && method === 'GET') {
+          const original = await base(pathname, method, request)
+          return { ...original, policy: humanSession.policy }
+        }
+        if (pathname === '/api/coach/sessions' && method === 'GET') {
+          return { sessions: [], public_relay: 'BLOCKED-EXTERNAL' }
+        }
+        if (pathname === '/api/coach/sessions' && method === 'POST') {
+          createBody = request.postDataJSON()
+          return {
+            id: 'coach-conversation',
+            urls: {
+              local: 'http://127.0.0.1:8000/coach#t=one-time-token',
+              lan: '',
+              public: '',
+            },
+            public_relay: 'BLOCKED-EXTERNAL',
+          }
+        }
+        return base(pathname, method, request)
+      },
+    })
+
+    await page.goto(`/#/conversation/live/${SESSION.id}`)
+    await expect(page.getByRole('heading', { name: '人工教练（Conversation）' })).toBeVisible()
+    const panel = page.getByTestId('coach-panel')
+    await expect(panel.getByText(/链接只绑定当前 Conversation Session/)).toBeVisible()
+    await expect(panel.getByLabel('冻结 Session Context')).toBeChecked()
+    await expect(panel.getByLabel('本场转写')).not.toBeChecked()
+    await expect(panel.getByLabel('当前 AI Guidance')).not.toBeChecked()
+    await expect(panel.getByLabel('局域网链接')).not.toBeChecked()
+
+    await panel.getByRole('button', { name: '生成教练链接' }).click()
+    await expect(panel.getByText('链接只显示这一次（含一次性令牌）：')).toBeVisible()
+    expect(createBody).toMatchObject({
+      session_kind: 'conversation',
+      target_session_id: SESSION.id,
+      permissions: {
+        transcript: false,
+        ai_cue: false,
+        session_context: true,
+      },
+      lan: false,
+    })
+  })
+
+
+  test('PRIVATE_OVERLAY verifies Electron protection before start and restores baseline after end', async ({ context, page }) => {
+    const base = mocks()
+    let startBody = null
+    let privateSession = {
+      ...SESSION,
+      status: 'UPCOMING',
+      started_at: null,
+      pack_id: '',
+      policy: { ...SESSION.policy, share_privacy: 'PRIVATE_OVERLAY' },
+    }
+    const pendingRuntime = {
+      requested: 'PRIVATE_OVERLAY',
+      available: true,
+      requires_desktop: true,
+      proof_required: true,
+      verified: false,
+      runtime: 'ELECTRON_SET_CONTENT_PROTECTION',
+      proof_kind: 'ELECTRON_CONTENT_PROTECTION_ACTIVE',
+      note: 'best effort only',
+    }
+    const verifiedRuntime = { ...pendingRuntime, verified: true }
+
+    await installMocks(context, {
+      messages: COMMON_WS_BOOTSTRAP,
+      localStorage: { 'ia-color-scheme': 'vscode-light-plus', 'chengzhu-product-profile': 'conversation' },
+      apiOverrides: async (pathname, method, request) => {
+        if (pathname === `/api/product/conversation/spaces/${SPACE.id}/sessions` && method === 'POST') {
+          const body = request.postDataJSON()
+          privateSession = {
+            ...privateSession,
+            title: body.title || privateSession.title,
+            capture_mode: body.capture_mode,
+            processing_mode: body.processing_mode,
+            assistance_mode: body.assistance_mode,
+            consent_ack: body.consent_ack,
+            policy: { ...privateSession.policy, ...body.policy, share_privacy: 'PRIVATE_OVERLAY' },
+          }
+          return privateSession
+        }
+        if (pathname === `/api/product/conversation/sessions/${SESSION.id}/preflight`) {
+          const original = await base(pathname, method, request)
+          return {
+            ...original,
+            session: privateSession,
+            policy: privateSession.policy,
+            warnings: [{
+              key: 'share_privacy_verify_at_start',
+              label: '屏幕共享保护',
+              message: '本场将在桌面端点击“开始会话”时临时启用并验证 Electron content protection。',
+            }],
+            share_privacy_runtime: pendingRuntime,
+            pack_preview: {
+              ...original.pack_preview,
+              share_privacy_runtime: pendingRuntime,
+              policy: { ...original.pack_preview.policy, share_privacy: 'PRIVATE_OVERLAY' },
+            },
+          }
+        }
+        if (pathname === `/api/product/conversation/sessions/${SESSION.id}/start` && method === 'POST') {
+          startBody = request.postDataJSON()
+          privateSession = { ...privateSession, status: 'ACTIVE', started_at: 2, pack_id: 'cpack-private' }
+          return { session: privateSession, pack: { id: 'cpack-private', digest: 'private-pack' } }
+        }
+        if (pathname === `/api/product/conversation/sessions/${SESSION.id}` && method === 'GET') return privateSession
+        if (pathname === `/api/product/conversation/sessions/${SESSION.id}/context` && method === 'GET') {
+          const original = await base(pathname, method, request)
+          return {
+            ...original,
+            policy: privateSession.policy,
+            share_privacy_runtime: verifiedRuntime,
+            pack_digest: 'private-pack',
+          }
+        }
+        if (pathname === `/api/product/conversation/sessions/${SESSION.id}/end` && method === 'POST') {
+          const original = await base(pathname, method, request)
+          privateSession = { ...privateSession, status: 'ENDED', ended_at: 3 }
+          return { ...original, session: privateSession }
+        }
+        return base(pathname, method, request)
+      },
+    })
+
+    await context.addInitScript(() => {
+      window.__sharePrivacyMode = 'OFF'
+      window.__sharePrivacyCalls = []
+      window.electronAPI = {
+        hideWindow: async () => {},
+        minimizeWindow: async () => {},
+        quitApp: async () => {},
+        showWindow: async () => {},
+        getShortcuts: async () => ({}),
+        updateShortcuts: async () => ({ ok: true, shortcuts: {} }),
+        resetShortcuts: async () => ({ ok: true, shortcuts: {} }),
+        toggleAlwaysOnTop: async () => false,
+        toggleContentProtection: async () => false,
+        getWindowState: async () => ({ alwaysOnTop: false, contentProtection: window.__sharePrivacyMode === 'PRIVATE_OVERLAY', visible: true }),
+        setSharePrivacy: async (mode) => {
+          window.__sharePrivacyMode = mode === 'PRIVATE_OVERLAY' ? 'PRIVATE_OVERLAY' : 'OFF'
+          window.__sharePrivacyCalls.push(window.__sharePrivacyMode)
+          return window.__sharePrivacyMode
+        },
+        getSharePrivacy: async () => ({
+          mode: window.__sharePrivacyMode,
+          protected: window.__sharePrivacyMode === 'PRIVATE_OVERLAY',
+          note: 'best effort only',
+        }),
+      }
+    })
+
+    await page.goto(`/#/conversation/spaces/${SPACE.id}/prepare`)
+    await page.getByLabel('屏幕共享保护').selectOption('PRIVATE_OVERLAY')
+    await page.getByRole('button', { name: '生成本场并检查' }).click()
+    await expect(page.getByText(/桌面端点击“开始会话”时临时启用并验证/)).toBeVisible()
+    await page.getByRole('button', { name: '开始会话' }).click()
+
+    await expect(page).toHaveURL(new RegExp(`#/conversation/live/${SESSION.id}`))
+    await expect(page.getByTestId('conversation-share-privacy-status')).toContainText('ACTIVE')
+    expect(startBody?.share_privacy_runtime_proof).toBe('ELECTRON_CONTENT_PROTECTION_ACTIVE')
+    expect(await page.evaluate(() => window.__sharePrivacyMode)).toBe('PRIVATE_OVERLAY')
+
+    // Simulate tray/other-runtime drift. The ACTIVE Session policy must
+    // reassert protection instead of leaving a stale ACTIVE badge.
+    await page.evaluate(() => { window.__sharePrivacyMode = 'OFF' })
+    await expect.poll(async () => page.evaluate(() => window.__sharePrivacyMode)).toBe('PRIVATE_OVERLAY')
+    await expect(page.getByTestId('conversation-share-privacy-status')).toContainText('ACTIVE')
+
+    await page.getByRole('button', { name: '结束并 Continue' }).click()
+    await expect(page.getByText('这场之后')).toBeVisible()
+    await expect.poll(async () => page.evaluate(() => window.__sharePrivacyMode)).toBe('OFF')
+    expect(await page.evaluate(() => window.__sharePrivacyCalls)).toEqual(['PRIVATE_OVERLAY', 'PRIVATE_OVERLAY', 'OFF'])
+  })
+
+
+  test('Continue collects explicit local pilot self-report without claiming real-user validation', async ({ context, page }) => {
+    const base = mocks()
+    let continueFeedback = null
+    let outcomeLabels = {}
+    const posts = []
+    await installMocks(context, {
+      messages: COMMON_WS_BOOTSTRAP,
+      localStorage: { 'ia-color-scheme': 'vscode-light-plus', 'chengzhu-product-profile': 'conversation' },
+      apiOverrides: async (pathname, method, request) => {
+        if (pathname === `/api/product/conversation/sessions/${SESSION.id}/feedback-review`) {
+          return {
+            session_id: SESSION.id,
+            space_id: SPACE.id,
+            session_status: 'ENDED',
+            reviewer_kind: 'SELF_USER',
+            evidence_boundary: 'LOCAL_EXPLICIT_SELF_REPORT_NOT_REAL_USER_IDENTITY_PROOF',
+            guidance: [],
+            silence: [],
+            continue_feedback: continueFeedback,
+            session_outcome: Object.keys(outcomeLabels).length ? {
+              id: 'hf-outcome',
+              space_id: SPACE.id,
+              session_id: SESSION.id,
+              kind: 'SESSION_OUTCOME',
+              target_id: '',
+              reviewer_kind: 'SELF_USER',
+              labels: outcomeLabels,
+              note: '',
+              created_at: 3,
+              updated_at: 4,
+            } : null,
+            remote_telemetry: 'OFF',
+            real_user_validated: false,
+            pmf_proven: false,
+          }
+        }
+        if (pathname === `/api/product/conversation/sessions/${SESSION.id}/feedback` && method === 'POST') {
+          const body = request.postDataJSON()
+          posts.push(body)
+          if (body.kind === 'CONTINUE') {
+            continueFeedback = {
+              id: 'hf-continue',
+              space_id: SPACE.id,
+              session_id: SESSION.id,
+              kind: 'CONTINUE',
+              target_id: '',
+              reviewer_kind: 'SELF_USER',
+              labels: { ...(continueFeedback?.labels || {}), ...(body.labels || {}) },
+              note: '',
+              created_at: 3,
+              updated_at: 4,
+            }
+            return continueFeedback
+          }
+          if (body.kind === 'SESSION_OUTCOME') {
+            outcomeLabels = { ...outcomeLabels, ...(body.labels || {}) }
+            return {
+              id: 'hf-outcome',
+              space_id: SPACE.id,
+              session_id: SESSION.id,
+              kind: 'SESSION_OUTCOME',
+              target_id: '',
+              reviewer_kind: 'SELF_USER',
+              labels: outcomeLabels,
+              note: '',
+              created_at: 3,
+              updated_at: 4,
+            }
+          }
+        }
+        return base(pathname, method, request)
+      },
+    })
+
+    await page.goto(`/#/conversation/spaces/${SPACE.id}/sessions`)
+    await page.getByRole('button', { name: 'Continue' }).click()
+    const panel = page.getByTestId('conversation-pilot-feedback')
+    await expect(panel).toBeVisible()
+    await panel.locator('summary').click()
+    await expect(panel.getByText('LOCAL ONLY')).toBeVisible()
+    await expect(panel.getByText(/不会自动证明“真实外部用户已验证”/)).toBeVisible()
+
+    await panel.getByRole('button', { name: '准确', exact: true }).click()
+    await panel.getByRole('button', { name: '愿意', exact: true }).click()
+    await panel.getByRole('button', { name: '-1', exact: true }).click()
+
+    await expect.poll(() => posts.length).toBe(3)
+    expect(posts[0]).toMatchObject({ kind: 'CONTINUE', labels: { writeback_accurate: true } })
+    expect(posts[1]).toMatchObject({ kind: 'SESSION_OUTCOME', labels: { would_reuse_space: true } })
+    expect(posts[2]).toMatchObject({ kind: 'SESSION_OUTCOME', labels: { cognitive_load_delta: -1 } })
+    expect(posts.some((row) => row.reviewer_kind)).toBe(false)
+    await expect(panel.getByRole('button', { name: '准确 ✓', exact: true })).toBeVisible()
+    await expect(panel.getByRole('button', { name: '愿意 ✓', exact: true })).toBeVisible()
+    await expect(panel.getByRole('button', { name: '-1 ✓', exact: true })).toBeVisible()
+  })
+
 
   test('Review Queue never silently assigns unknown commitment owner to me', async ({ context, page }) => {
     const base = mocks()

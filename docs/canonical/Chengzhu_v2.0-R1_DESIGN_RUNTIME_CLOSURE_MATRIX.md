@@ -926,3 +926,104 @@ REAL_MICROSOFT_ACCOUNT_EVIDENCE_PENDING = TRUE
 
 工程证据只证明 adapter / fake transport / least-privilege scope / list target resolution / reviewed execution / failure ambiguity / product flow。没有真实 Microsoft delegated token/account replay 时不得声明真实 Microsoft To Do 已连接或真实 Task 已创建。
 
+
+
+## Local Markdown Decision Log provider closure · 2026-10-11
+
+当前新增第六个 concrete Conversation provider，并关闭最后一种 DraftAction 的 provider execution 空洞：
+
+```text
+LOCAL_MARKDOWN_DECISION_LOG_ADAPTER_CODE = TRUE
+DECISION_LOG_WRITE_ONLY = TRUE
+LOCAL_ROOT_FROM_ENV_REFERENCE = TRUE
+ROOT_PATH_NOT_PERSISTED = TRUE
+RELATIVE_MD_TARGET_ONLY = TRUE
+SYMLINK_AND_ROOT_ESCAPE_GUARD = TRUE
+ATOMIC_REPLACE = TRUE
+PROVIDER_LEVEL_MARKER_IDEMPOTENCY = TRUE
+VAULT_READ = FALSE
+GENERIC_FILESYSTEM_ACCESS = FALSE
+```
+
+该 provider 不需要云账号，因此不存在“真实账号 OAuth replay”门槛；但它仍要求用户本机显式 opt-in、真实可写 root、APPROVED Decision Log Draft 与第二次显式 Execute。工程测试只证明 provider/runtime 边界，不提升 v2 stable / real-user / PMF 状态。
+
+---
+
+## 2026-10-11 本地全量收口结论（Local Full Closure）
+
+完整事实见 [`docs/evidence/V2_LOCAL_FULL_CLOSURE_2026-10-11.md`](../evidence/V2_LOCAL_FULL_CLOSURE_2026-10-11.md)。
+基线 = `origin/main c581c0d764cf6dd4f59a254957b90dd7eb409f45`，分支
+`chore/v2-local-full-closure-2026-10-11`，在隔离 worktree 中执行（原 checkout 未被改动）。
+
+```text
+V2_DESIGN_COMPLETE      = TRUE
+V2_CONTRACT_COMPLETE    = TRUE
+V2_RUNTIME_AVAILABLE    = TRUE
+V2_ENGINEERING_EVIDENCE = TRUE   (backend 1337 passed · frontend 428 passed · desktop 38 passed ·
+                                  Playwright 65 + visual + a11y · e2e smoke · packaged smoke ·
+                                  migration matrix additive · secret scan 0 blocking)
+V2_PACKAGED_WINDOWS     = TRUE   (installer + portable 重新构建 + SHA256SUMS +
+                                  clean-install replay，PATH 中无 Python/Node)
+V2_CONNECTOR_RUNTIME    = PARTIAL (GitHub 真实账号 replay PASS；Google Calendar / Drive /
+                                  Gmail / Microsoft To Do = BLOCKED_ACCOUNT，本机无凭据)
+V2_PUBLIC_BETA           = v2.0.0-beta.3 @ b0cbfb628a5fc224c571288b92576992fa25dc77
+V2_PRODUCTIZED_RELEASE  = FALSE  (只有 prerelease；stable promotion 需要真实用户证据)
+REAL_USER_VALIDATED     = FALSE  (BLOCKED_HUMAN_EVIDENCE · PMF_PROVEN = FALSE)
+```
+
+收口期间发现并修复三个真实缺陷：打包版 Windows 应用因 `build.files` 漏掉 `overlayLayout.js`
+而完全无法启动（已修复 + packaging 回归测试）；grounded retrieval 把 `3 days` 错误命中到
+`30 days`（已修复 + 4 组判别 token 回归测试）；一个负载相关的单元测试假红（按真实契约修正同步条件）。
+
+公开 Beta 已推进到 `v2.0.0-beta.3` prerelease；下一阶段不再通过继续堆 Beta 功能冒充验证，而应优先获取 Project Sync / Design Review 真实用户证据与 Google / Microsoft real-account evidence。仍不声明 stable。
+
+---
+
+## Pilot Evidence Bridge closure · 2026-10-11
+
+beta.3 公开后，下一阶段工程目标从“继续增加 Conversation 功能”切换为“可信地采集真实 pilot 证据”。当前源码 runtime 已新增以下闭环；它们尚未进入已发布 beta.3 二进制：
+
+```text
+PRODUCT_SCHEMA_VERSION = 10
+IMMUTABLE_AI_PREDICTION_SNAPSHOT = TRUE
+POST_REVIEW_LABEL_LEAKAGE_GUARD = TRUE
+LOCAL_EXPLICIT_SELF_REPORT = TRUE
+REMOTE_PILOT_TELEMETRY = OFF
+PIN_USED_DISMISS_AS_QUALITY_LABEL = FORBIDDEN
+MULTI_SOURCE_HUMAN_EVAL = TRUE
+LABEL_SOURCE_AWARE_STABLE_GATE = TRUE
+REAL_USER_VALIDATED = FALSE
+PMF_PROVEN = FALSE
+```
+
+### Prediction truth
+
+AI_EXTRACTED Conversation Item 创建时冻结 `prediction_json`；后续 Continue CONFIRM / EDIT / REJECT / DONE / SUPERSEDE 只能改变当前 truth row，不能改写原始 prediction。pre-v10 已审核 row 若没有可恢复 prediction，则 label seed 输出 `prediction_unavailable=true`，不允许拿审核后的 type/state 冒充预测。
+
+### Explicit feedback truth
+
+Continue 会后面板可显式记录：
+
+- Guidance usefulness / interruption regret / source correctness / Recall correctness；
+- SILENT / suppression correctness；
+- Continue write-back accuracy；
+- cognitive-load delta；
+- same-Space reuse intent。
+
+这些 row 只写本机 `conversation_human_feedback`，Product API 固定 reviewer provenance 为 `SELF_USER`。它们不会从 Pin / Used / Dismissed 推断，不会自动上传，也不会自动改变 release maturity。
+
+### Stable evidence-source truth
+
+Stable Promotion Policy v2 对每个指标冻结可接受 `allowed_label_sources`。用户感知指标允许 `LOCAL_IN_PRODUCT_EXPLICIT_SELF_REPORT`；Recall / Source Attribution / Direct Question / Decision-State / Continue Accuracy 等客观质量指标要求 `INDEPENDENT_HUMAN_REVIEW`。聚合总分、`UNSPECIFIED` labels 或大量 self-report 不能替代需要独立复核的指标。
+
+因此当前状态仍为：
+
+```text
+V2_PUBLIC_BETA = v2.0.0-beta.3
+PILOT_EVIDENCE_CAPTURE_RUNTIME = SOURCE_READY_PENDING_RELEASE
+PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW = FALSE
+V2_STABLE_RELEASE = FALSE
+REAL_USER_VALIDATED = FALSE
+PMF_PROVEN = FALSE
+```
+

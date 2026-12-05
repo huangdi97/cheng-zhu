@@ -235,12 +235,67 @@ def test_init_workspace_is_selected_session_only_and_fail_closed(product_env, tm
     assert snapshot_meta["sessions"] == 2
     assert snapshot_meta["sha256"]
     assert snapshot_meta["logical_sha256"]
-    assert json.loads((workspace / "stable-promotion-policy.json").read_text(encoding="utf-8"))[
-        "policy_version"
-    ] == "v2.0-R1-stable-promotion-6"
+    frozen_policy = json.loads(
+        (workspace / "stable-promotion-policy.json").read_text(encoding="utf-8")
+    )
+    assert frozen_policy["policy_version"] == "v2.0-R1-stable-promotion-8"
+    assert frozen_policy["stable_metric_coverage_policy"] == "COMPLETE_FROZEN_ELIGIBLE_POPULATION"
+    assert result["policy"]["cross_session_space_user_binding"] == "SINGLE_PSEUDONYMOUS_USER_REF"
+    assert result["runtime_baseline"]["contract_version"] == mod.RUNTIME_BASELINE_CONTRACT
+    assert result["runtime_baseline"]["runtime_origin"] == "PACKAGED_EMBEDDED"
+    assert result["runtime_baseline"]["runtime_fingerprint"]["sha256"] == "b" * 64
+    assert result["runtime_baseline"]["python_environment"]["sha256"] == _python_env()["sha256"]
+    assert result["runtime_baseline"]["python_environment"]["artifact_provenance"]["sha256"] == _python_env()["artifact_provenance"]["sha256"]
+    assert result["runtime_baseline"]["sessions"] == 2
+    assert result["toolchain"]["contract_version"] == mod.TOOLCHAIN_FINGERPRINT_CONTRACT
+    assert result["toolchain"]["workspace_contract"] == mod.WORKSPACE_CONTRACT
+    assert result["toolchain"]["human_eval_report_contract"] == mod.human_eval.REPORT_CONTRACT_VERSION
+    assert {row["path"] for row in result["toolchain"]["files"]} == set(mod.TOOLCHAIN_RELATIVE_PATHS)
+    assert all(len(row["sha256"]) == 64 for row in result["toolchain"]["files"])
 
     with pytest.raises(FileExistsError, match="workspace already exists"):
         mod.init_workspace(Path(store.DB_PATH), data["assignments"], workspace)
+
+
+def test_workspace_toolchain_fingerprint_fails_closed_on_drift(product_env, tmp_path):
+    mod = _load()
+    data = _workspace_fixture(product_env, tmp_path)
+    workspace = data["workspace"]
+    result = mod.init_workspace(Path(store.DB_PATH), data["assignments"], workspace)
+    frozen = result["toolchain"]
+    assert frozen == mod._toolchain_fingerprint()
+
+    workspace_path = workspace / "workspace.json"
+    metadata = json.loads(workspace_path.read_text(encoding="utf-8"))
+    original = json.loads(json.dumps(metadata))
+    metadata["toolchain"]["files"][0]["sha256"] = "0" * 64
+    workspace_path.write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="toolchain drift"):
+        mod.finalize_workspace(
+            Path(store.DB_PATH),
+            workspace,
+            attestations=mod.pilot_manifest.REQUIRED_ATTESTATIONS,
+            critical_incidents=0,
+        )
+    assert not (workspace / "pilot-manifest.final.json").exists()
+
+    workspace_path.write_text(json.dumps(original, ensure_ascii=False, indent=2), encoding="utf-8")
+    finalization = mod.finalize_workspace(
+        Path(store.DB_PATH),
+        workspace,
+        attestations=mod.pilot_manifest.REQUIRED_ATTESTATIONS,
+        critical_incidents=0,
+    )
+    assert finalization["toolchain"] == frozen
+
+    # Evaluation re-checks the same frozen toolchain instead of trusting only
+    # the finalization file.
+    metadata = json.loads(workspace_path.read_text(encoding="utf-8"))
+    metadata["toolchain"]["files"][-1]["sha256"] = "f" * 64
+    workspace_path.write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
+    with pytest.raises(ValueError, match="toolchain drift"):
+        mod.evaluate_workspace(workspace, [])
 
 
 def test_workspace_rejects_policy_that_allows_annotation_count_inflation(product_env, tmp_path):
@@ -270,6 +325,18 @@ def test_workspace_rejects_policy_that_allows_annotation_count_inflation(product
             data["assignments"],
             tmp_path / "weak-duplicate-workspace",
             policy_path=weak_duplicate_path,
+        )
+
+    weak_binding = dict(policy)
+    weak_binding["cross_session_space_user_binding"] = "ALLOW_MIXED_USERS"
+    weak_binding_path = tmp_path / "weak-space-user-policy.json"
+    weak_binding_path.write_text(json.dumps(weak_binding), encoding="utf-8")
+    with pytest.raises(ValueError, match="user binding"):
+        mod.init_workspace(
+            Path(store.DB_PATH),
+            data["assignments"],
+            tmp_path / "weak-space-user-workspace",
+            policy_path=weak_binding_path,
         )
 
 
@@ -423,6 +490,57 @@ def test_workspace_finalize_fails_closed_on_selected_session_or_pack_drift(produ
         )
     store.update("conversation_session_pack", pack_id, {"payload": original_payload})
 
+    finalization = mod.finalize_workspace(
+        Path(store.DB_PATH),
+        workspace,
+        attestations=mod.pilot_manifest.REQUIRED_ATTESTATIONS,
+        critical_incidents=0,
+    )
+    assert finalization["selected_cohort_snapshot_sha256"]
+
+
+def test_finalize_rechecks_selected_cohort_after_final_manifest_live_db_read(product_env, tmp_path, monkeypatch):
+    mod = _load()
+    data = _workspace_fixture(product_env, tmp_path)
+    workspace = data["workspace"]
+    mod.init_workspace(Path(store.DB_PATH), data["assignments"], workspace)
+
+    selected_id = data["project_session"]["id"]
+    original = conversations.require_session(selected_id)
+    original_ended_at = original["ended_at"]
+    real_build = mod.pilot_manifest.build_manifest
+
+    def build_then_drift(*args, **kwargs):
+        manifest, summary = real_build(*args, **kwargs)
+        # Simulate a selected-cohort mutation after build_manifest has consumed
+        # its independent live DB read but before finalize persists evidence.
+        store.update(
+            "conversation_session",
+            selected_id,
+            {"ended_at": float(original_ended_at) + 1.0},
+        )
+        return manifest, summary
+
+    monkeypatch.setattr(mod.pilot_manifest, "build_manifest", build_then_drift)
+    with pytest.raises(ValueError, match="during final manifest build"):
+        mod.finalize_workspace(
+            Path(store.DB_PATH),
+            workspace,
+            attestations=mod.pilot_manifest.REQUIRED_ATTESTATIONS,
+            critical_incidents=0,
+        )
+
+    assert not (workspace / "pilot-manifest.final.json").exists()
+    assert not (workspace / "finalization.json").exists()
+
+    # Restore the selected cohort and the canonical builder; a clean retry can
+    # then finalize the exact frozen workspace.
+    store.update(
+        "conversation_session",
+        selected_id,
+        {"ended_at": original_ended_at},
+    )
+    monkeypatch.setattr(mod.pilot_manifest, "build_manifest", real_build)
     finalization = mod.finalize_workspace(
         Path(store.DB_PATH),
         workspace,
@@ -697,6 +815,7 @@ def test_evaluate_workspace_rejects_seed_and_preserves_no_go(product_env, tmp_pa
     manifest = json.loads((evaluation / "evaluation-manifest.json").read_text(encoding="utf-8"))
     assert manifest["status"] == "NO_GO"
     assert manifest["contract_version"] == mod.WORKSPACE_CONTRACT
+    assert manifest["toolchain"] == mod._toolchain_fingerprint()
     assert manifest["inputs"]["independent_review_seed_sha256"] == mod._sha256(seed)
     assert manifest["inputs"]["independent_review_seed_rows"] > 0
     assert manifest["inputs"]["verified_independent_review_rows"] == 1

@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 
-BUILD_PROVENANCE_CONTRACT = "v2.0-R1-build-provenance-2"
+BUILD_PROVENANCE_CONTRACT = "v2.0-R1-build-provenance-1"
 RUNTIME_FINGERPRINT_CONTRACT = "v2.0-R1-runtime-fingerprint-1"
 PYTHON_ENVIRONMENT_CONTRACT = "v2.0-R1-python-build-environment-1"
 PYTHON_ARTIFACT_PROVENANCE_CONTRACT = "v2.0-R1-python-artifact-provenance-1"
@@ -166,7 +166,6 @@ def _validate(value: dict[str, Any], *, origin: str) -> dict[str, Any]:
             "sha256": env_sha,
             **({"artifact_provenance": validated_artifact} if validated_artifact else {}),
         },
-        "node_environment": normalized_node_env,
         "runtime_origin": origin,
         "claim_boundary": "SOURCE_BUILD_PROVENANCE_NOT_REAL_USER_OR_BEHAVIORAL_EQUIVALENCE_PROOF",
     }
@@ -214,18 +213,9 @@ def _source_checkout_provenance() -> dict[str, Any]:
         raise RuntimeError("cannot load runtime fingerprint tool")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    node_env = None
-    try:
-        node_env = module.node_environment()
-    except Exception:
-        # Source checkout usage must not require Node merely to run the backend.
-        # Missing Node provenance keeps this runtime ineligible for packaged
-        # Stable pilot evidence; packaged builds fail closed above.
-        node_env = None
     return module.build_provenance(
         repo,
         python_environment_value=module.python_environment(Path(sys.executable)),
-        node_environment_value=node_env,
     )
 
 

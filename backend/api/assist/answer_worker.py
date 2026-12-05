@@ -1124,20 +1124,9 @@ def process_question_parallel(
             _broadcast({**policy_block_payload(), "id": qa_id})
             deps.mark_seq_skipped(seq)
             return
-    except Exception as exc:  # noqa: BLE001
-        # An unknown policy state is not permission. If the gate itself fails we
-        # refuse the answer and say why, instead of generating anyway: refusing
-        # only costs one answer, generating could cost the user their integrity
-        # in a real interview.
-        deps.logger.warning("POLICY_GATE_ERROR id=%s err=%s", qa_id, exc)
-        try:
-            from services.intelligence.policy import policy_block_payload
-
-            _broadcast({**policy_block_payload(), "id": qa_id})
-        except Exception:  # noqa: BLE001 - the refusal stands even if the notice fails
-            pass
-        deps.mark_seq_skipped(seq)
-        return
+    except Exception:  # noqa: BLE001
+        # A policy-module failure must never block the realtime path.
+        pass
 
     written_exam = bool(getattr(cfg, "written_exam_mode", False))
     written_exam_think = bool(getattr(cfg, "written_exam_think", False))

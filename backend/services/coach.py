@@ -76,7 +76,6 @@ class CoachSession:
         return {
             "id": self.id,
             "session_kind": self.session_kind,
-            "target_session_id": self.live_session_id,
             "permissions": dict(self.permissions),
             "created_at": self.created_at,
             "expires_at": self.expires_at,
@@ -106,15 +105,18 @@ class CoachRegistry:
         ttl_min: int = DEFAULT_TTL_MIN,
         live_session_id: str = "",
     ) -> tuple[CoachSession, str]:
-        requested = str(session_kind or "practice").strip().lower()
-        kind = requested if requested in {"practice", "live", "conversation"} else "practice"
-        policy_kind = "practice" if kind == "practice" else "live"
-        if not human_coach_allowed(human_policy, session_kind=policy_kind):
+        requested_kind = str(session_kind or "").strip().lower()
+        if requested_kind not in {"practice", "live", "conversation"}:
+            raise CoachPolicyError("不支持的人工教练场景")
+        kind = requested_kind
+        if kind == "conversation" and not str(live_session_id or "").strip():
+            raise CoachPolicyError("Conversation Human Coach 必须绑定明确的 Conversation Session")
+        if not human_coach_allowed(human_policy, session_kind=kind):
             policy = resolve_human_policy(human_policy)
             reason = (
                 "人工协助策略为「禁止」。"
                 if policy == "HUMAN_FORBIDDEN"
-                else "人工协助默认仅用于演练/练习；Interview Live 或 Conversation 正式场次需明确把本场 Human Assistance 设为「允许」。"
+                else "人工协助默认仅用于演练/练习；正式场次需面试方明确允许并在本场策略中设为「允许」。"
             )
             raise CoachPolicyError(reason)
         perms = {p: bool((permissions or {}).get(p, p == "transcript")) for p in PERMISSIONS}
@@ -156,18 +158,19 @@ class CoachRegistry:
                     count += 1
             return count
 
-    def revoke_target(self, target_session_id: str, *, session_kind: str = "") -> int:
-        target = str(target_session_id or "")
+    def revoke_for_target(self, live_session_id: str, *, session_kind: str = "") -> int:
+        target = str(live_session_id or "").strip()
         if not target:
             return 0
+        kind = str(session_kind or "").strip().lower()
         with self._lock:
             count = 0
-            for session in self._by_id.values():
-                if session.revoked or session.live_session_id != target:
+            for s in self._by_id.values():
+                if s.revoked or s.live_session_id != target:
                     continue
-                if session_kind and session.session_kind != session_kind:
+                if kind and s.session_kind != kind:
                     continue
-                session.revoked = True
+                s.revoked = True
                 count += 1
             return count
 
@@ -185,8 +188,7 @@ class CoachRegistry:
 
     def check_policy(self, session: CoachSession, human_policy: str) -> None:
         """Re-checked on every cue: a policy tightened mid-session wins."""
-        policy_kind = "practice" if session.session_kind == "practice" else "live"
-        if not human_coach_allowed(human_policy, session_kind=policy_kind):
+        if not human_coach_allowed(human_policy, session_kind=session.session_kind):
             raise CoachPolicyError("当前人工协助策略不允许发送建议")
 
     def take_rate(self, session: CoachSession) -> None:
@@ -223,8 +225,8 @@ def coach_cue_payload(session: CoachSession, *, text: str = "", voice_id: str = 
         "type": "coach_cue",
         "id": f"cc-{uuid.uuid4().hex[:10]}",
         "coach_session_id": session.id,
-        "target_session_id": session.live_session_id,
         "session_kind": session.session_kind,
+        "target_session_id": session.live_session_id,
         "text": text[:MAX_TEXT_CHARS],
         "voice_url": f"/api/coach/voice/{voice_id}" if voice_id else "",
         "source": "HUMAN_COACH",

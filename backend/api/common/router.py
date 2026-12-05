@@ -694,47 +694,6 @@ async def api_stt_status():
         return {"loaded": False, "loading": False, "model": get_config().stt_provider, "detail": str(e)[:200]}
 
 
-
-class LocalAsrPackRequest(BaseModel):
-    model: Optional[str] = None
-
-
-@router.get("/stt/local-pack")
-async def api_stt_local_pack_status():
-    """State of the optional local ASR pack (installed / progress / error)."""
-    from services.stt import asr_pack
-
-    return await run_in_threadpool(asr_pack.status)
-
-
-@router.post("/stt/local-pack/install")
-async def api_stt_local_pack_install(body: Optional[LocalAsrPackRequest] = None):
-    """Download and install the local ASR pack (background, poll the GET)."""
-    from services.stt import asr_pack
-
-    if asr_pack.bundled():
-        raise HTTPException(400, "当前安装包已内置本地语音识别组件，无需下载")
-    model = ((body.model if body else None) or "").strip()
-    if model and model not in asr_pack.manifest.MODELS:
-        raise HTTPException(400, f"不支持的 Whisper 模型：{model}")
-    try:
-        return await run_in_threadpool(asr_pack.start_install, model)
-    except RuntimeError as e:
-        raise HTTPException(409, str(e)) from e
-
-
-@router.post("/stt/local-pack/uninstall")
-async def api_stt_local_pack_uninstall():
-    """Remove the downloaded local ASR pack and its cached model weights."""
-    from services.stt import asr_pack
-
-    if asr_pack.bundled():
-        raise HTTPException(400, "该组件来自安装包，无法在这里移除")
-    try:
-        return await run_in_threadpool(asr_pack.uninstall)
-    except RuntimeError as e:
-        raise HTTPException(409, str(e)) from e
-
 @router.post("/models/health")
 async def api_check_models_health():
     if not start_all_model_checks():

@@ -41,14 +41,73 @@ def _canonical_sha(value: object) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
+def _artifact_provenance(distributions: list[str]) -> dict:
+    import re
+
+    artifacts = []
+    for raw in distributions:
+        name, version = raw.split("==", 1)
+        normalized = re.sub(r"[-_.]+", "-", name).lower()
+        artifacts.append({
+            "name": normalized,
+            "version": version,
+            "filename": f"{normalized}-{version}-py3-none-any.whl",
+            "sha256": hashlib.sha256(f"{normalized}-{version}-wheel".encode("utf-8")).hexdigest(),
+        })
+    artifacts.sort(key=lambda row: row["name"])
+    material = {"artifacts": artifacts}
+    return {
+        "contract_version": "v2.0-R1-python-artifact-provenance-1",
+        "artifacts": artifacts,
+        "artifacts_count": len(artifacts),
+        "sha256": hashlib.sha256(
+            json.dumps(material, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest(),
+        "install_mode": "WHEEL_SHA256_PINNED",
+    }
+
+
+def _python_env() -> dict:
+    distributions = ["fastapi==0.999.0", "pydantic==2.12.5", "pyinstaller==6.16.0"]
+    material = {
+        "python_version": "3.11.14",
+        "implementation": "CPython",
+        "architecture": "AMD64",
+        "distributions": distributions,
+    }
+    return {
+        "contract_version": "v2.0-R1-python-build-environment-1",
+        **material,
+        "distributions_count": len(distributions),
+        "sha256": _canonical_sha(material),
+        "artifact_provenance": _artifact_provenance(distributions),
+    }
+
+
 def _workspace(tmp_path: Path, *, status: str = READY) -> Path:
     ws = tmp_path / "pilot"
     ev = ws / "evaluation"
     ev.mkdir(parents=True)
 
     toolchain = {
-        "contract_version": "v2.0-R1-pilot-toolchain-1",
+        "contract_version": "v2.0-R1-pilot-toolchain-3",
         "files": [{"path": "scripts/v2_conversation_stable_readiness.py", "sha256": "a" * 64}],
+    }
+    runtime_baseline = {
+        "contract_version": "v2.0-R1-pilot-runtime-baseline-2",
+        "runtime_origin": "PACKAGED_EMBEDDED",
+        "release_channel": "PRERELEASE",
+        "runtime_fingerprint": {
+            "contract_version": "v2.0-R1-runtime-fingerprint-1",
+            "sha256": "b" * 64,
+            "files": 42,
+        },
+        "python_environment": _python_env(),
+        "source_builds": [
+            {"app_version": "2.0.0-beta.10", "source_sha": "a" * 40},
+        ],
+        "sessions": 1,
+        "claim_boundary": "SAME_NORMALIZED_RUNTIME_SOURCE_FINGERPRINT_NOT_BEHAVIORAL_EQUIVALENCE_OR_REAL_USER_IDENTITY_PROOF",
     }
     cohort = {
         "contract_version": "v2.0-R1-selected-cohort-snapshot-2",
@@ -89,12 +148,13 @@ def _workspace(tmp_path: Path, *, status: str = READY) -> Path:
     )
 
     _write_json(ws / "workspace.json", {
-        "contract_version": "v2.0-R1-pilot-workspace-5",
+        "contract_version": "v2.0-R1-pilot-workspace-7",
         "policy": {
             "policy_version": policy["policy_version"],
             "sha256": _sha(ws / "stable-promotion-policy.json"),
         },
         "toolchain": toolchain,
+        "runtime_baseline": runtime_baseline,
         "outputs": {
             "selected_cohort_snapshot": {
                 "sha256": _sha(ws / "selected-cohort.snapshot.json"),
@@ -134,18 +194,20 @@ def _workspace(tmp_path: Path, *, status: str = READY) -> Path:
     })
 
     _write_json(ws / "finalization.json", {
-        "contract_version": "v2.0-R1-pilot-workspace-5",
+        "contract_version": "v2.0-R1-pilot-workspace-7",
         "selected_cohort_snapshot_sha256": _sha(ws / "selected-cohort.snapshot.json"),
         "selected_cohort_logical_sha256": _canonical_sha(cohort),
         "draft_manifest_sha256": _sha(ws / "pilot-manifest.draft.json"),
         "final_manifest_sha256": _sha(ws / "pilot-manifest.final.json"),
         "policy_sha256": _sha(ws / "stable-promotion-policy.json"),
         "toolchain": toolchain,
+        "runtime_baseline": runtime_baseline,
     })
     _write_json(ev / "evaluation-manifest.json", {
         "contract_version": "v2.0-R1-pilot-workspace-7",
         "status": status,
         "toolchain": toolchain,
+        "runtime_baseline": runtime_baseline,
         "inputs": {
             "selected_cohort_snapshot_sha256": _sha(ws / "selected-cohort.snapshot.json"),
             "selected_cohort_logical_sha256": _canonical_sha(cohort),
@@ -193,6 +255,7 @@ def test_handoff_requires_pass_and_keeps_release_decision_pending(tmp_path):
     assert result["provenance_consistency"] == {
         "workspace_contract": "VERIFIED",
         "toolchain": "VERIFIED_ACROSS_WORKSPACE_FINALIZATION_EVALUATION",
+        "runtime_baseline": "VERIFIED_ACROSS_WORKSPACE_FINALIZATION_EVALUATION",
         "selected_cohort": "VERIFIED_ACROSS_WORKSPACE_FINALIZATION_EVALUATION",
         "policy": "VERIFIED_ACROSS_WORKSPACE_FINALIZATION_EVALUATION",
         "draft_and_final_manifest": "VERIFIED",

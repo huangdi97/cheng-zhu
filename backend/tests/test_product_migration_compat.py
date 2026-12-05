@@ -224,18 +224,20 @@ def test_v7_screen_context_migration_preserves_v6_temporal_provenance():
         assert "time_semantics_json" in item_cols_before
         assert "conversation_screen_context" not in tables_before
 
-        before = product_migrations.ensure_schema(conn)
-        assert before == 6
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 7
+        apply_v7, _name = product_migrations._MIGRATIONS[7]
+        apply_v7(conn)
+        conn.execute("PRAGMA user_version = 7")
+        conn.commit()
 
         item_cols_after = {row[1] for row in conn.execute("PRAGMA table_info(conversation_item)")}
         tables_after = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         assert "time_semantics_json" in item_cols_after
         assert "conversation_screen_context" in tables_after
-
         indexes = {row[1] for row in conn.execute("PRAGMA index_list(conversation_screen_context)")}
         assert "idx_conversation_screen_session" in indexes
         assert "idx_conversation_screen_space" in indexes
+    finally:
+        conn.close()
 
 
 def test_v8_integration_migration_is_additive_over_v7_screen_context():

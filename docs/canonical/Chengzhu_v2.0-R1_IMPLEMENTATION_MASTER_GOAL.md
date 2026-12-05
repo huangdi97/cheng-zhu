@@ -958,17 +958,20 @@ PR #19 已全绿并合并。当前正在进入：
 
 当前下一阶段按顺序是：
 
-1. 先让 `v2.0.0-beta.2` 的 PR CI + Windows Release preflight 在 exact final head 全绿；
-2. 合并后由 exact green main SHA 发布 GitHub Prerelease，保持 v1.4.2 为 Stable Latest；
-3. 用该可下载安装包进行 local dogfood；
-4. 真实 Project Sync / Design Review 小规模使用；
-5. 收集 human-labeled Guidance / missed-moment / continuity evidence；
-6. 根据真实证据再决定是否继续投入：
-   - Human Coach 的 packaged/real-session evidence；
-   - Private Overlay；
-   - Calendar / Docs / Mail / project-tracker connectors；
-   - actual external write-back；
-   - Presentation / 1:1 / Client Call / Negotiation 专属行为优化。
+1. 当前公开下载仍是 `v2.0.0-beta.7`，但 post-beta.7 审计已经冻结 Stable Policy v8 的 COMPLETE_FROZEN_ELIGIBLE_POPULATION 规则；**新的 Stable-readiness pilot workspace 不再以 Policy v7 作为 canonical 基线**。等待 `v2.0.0-beta.8` exact-SHA prerelease 完成后，优先使用 beta.8 进行授权 Project Sync / Design Review dogfood / real pilot；
+2. 进行真实 Project Sync / Design Review 小规模使用；
+3. 用现有 human-label tooling 标注 Recall Precision、Opportunity Precision、Interruption Regret、Useful Silence、continuity value 与 cognitive load；
+4. 只有真实证据满足门槛后，才决定是否进入 stable v2 发布门禁；
+5. 根据真实使用再决定六类 Profile 的专属行为优化优先级；
+6. 外部依赖按独立能力推进：
+   - Calendar / Docs / Mail / project-tracker read connectors：必须遵循 [Connector Capability Contract](Chengzhu_v2.0-R1_CONNECTOR_CAPABILITY_CONTRACT.md)，默认空 registry / fail-closed；
+   - actual external execution：GitHub `issue.create`、Gmail `email.send`、Microsoft To Do `task.create` 与 Local Markdown `decision_log.write` 已有 concrete opt-in adapter；仍必须走 reviewed DraftAction → exact connection/target → capability re-check → second explicit Execute → audit。GitHub 已有 2026-10-11 专用测试账号 real replay，Google / Microsoft 仍需要 provider-specific real-account evidence；
+   - Decision Log execution 已由 Local Markdown / Obsidian `decision_log.write` provider 收口：root path 只由 opaque env reference 解析且不进入 product.db，canonical relative .md target + traversal/backslash/symlink fail-closed；
+   - MCP 仍只有 capability contract，没有 concrete adapter/auth/account runtime；
+   - participant automatic chat notice / watermark；
+   - Organization / shared team truth registry；
+   - code signing、macOS signing/notarization 等发布治理。
+7. stable v2 不再使用“感觉可以了”作为升级条件：真实 pilot + human-label 指标先通过 [Stable Promotion Evidence Gate](Chengzhu_v2.0-R1_STABLE_PROMOTION_GATE.md)，再进入独立 release review；PASS 不等于 PMF。
 
 已经进入 beta.2 的 Human Coach、Share Privacy、Manual/AUTO Screen Context 不再列为“待实现”；它们下一步需要的是 dogfood / real-session evidence 与成熟度验证，而不是重复补一套 runtime。
 
@@ -1003,3 +1006,5 @@ V2_STABLE_RELEASE = FALSE
 REAL_USER_VALIDATED = FALSE
 PMF_PROVEN = FALSE
 ```
+
+Publication provenance: `docs/releases/V2_0_0_BETA_7_PUBLICATION_PROVENANCE.md`. Post-publication Policy v8 audit identified a material favorable-subset selection-bias defect in the Stable metric denominator, so the earlier “do not create beta.8” recommendation is superseded. `v2.0.0-beta.8` is now justified as an evidence-correctness prerelease candidate; it must complete a new exact-SHA release cycle before Policy v8 becomes packaged public truth.

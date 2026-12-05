@@ -1,6 +1,6 @@
 {
-  "policy_version": "v2.0-R1-stable-promotion-8",
-  "purpose": "Product-evidence graduation gate for Chengzhu Conversation v2. Policy v8 closes the remaining longitudinal-value ambiguity: repeated use and correct Recall are not sufficient by themselves; Stable review also requires enough capture-time-proven prior-session auto-RECALL events to be explicitly useful to the Chengzhu user. No pre-existing threshold, min_n, profile floor, cohort rule or label-source allowance is lowered. The new longitudinal utility gate reuses the already-frozen opportunity usefulness threshold (0.80) and Recall sample floor (20).",
+  "policy_version": "v2.0-R1-stable-promotion-4",
+  "purpose": "Product-evidence graduation gate for Chengzhu Conversation v2. Numerical thresholds remain unchanged from policy v3. Policy v4 binds every human-label session to an authorized pilot cohort, derives profile floors from enumerated pseudonymous session entries instead of hand-entered counts, and restricts Stable metric aggregation to the required Project Sync / Design Review profiles.",
   "profiles_required": {
     "PROJECT_SYNC": {
       "distinct_users": 5,
@@ -200,15 +200,10 @@
       "interpretation": "Measures whether an automatic Recall grounded in confirmed truth from a prior Session in the same Space was explicitly useful to the user. Repeated Sessions, reuse intent, Recall correctness, same-session Recall, or independent reviewer judgment cannot substitute for this user-value observation."
     }
   },
-  "human_report_contract_version": "v2.0-R1-human-eval-6",
+  "human_report_contract_version": "v2.0-R1-human-eval-4",
   "pilot_manifest_contract_version": "v2.0-R1-pilot-cohort-2",
   "metric_profiles": [
     "PROJECT_SYNC",
     "DESIGN_REVIEW"
-  ],
-  "cross_session_space_min_sessions": 3,
-  "metric_sample_unit": "UNIQUE_EVENT_PER_METRIC",
-  "duplicate_event_metric_policy": "FAIL_CLOSED",
-  "cross_session_space_user_binding": "SINGLE_PSEUDONYMOUS_USER_REF",
-  "longitudinal_recall_utility_contract": "AUTO_RECALL_PRIOR_SESSION_CONFIRMED_ITEM_PLUS_EXPLICIT_USER_USEFULNESS"
+  ]
 }

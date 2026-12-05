@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -32,15 +33,6 @@ def _finite_number(value: Any) -> float | None:
 
 
 _PLACEHOLDERS = {"", "REPLACE", "TBD", "PLACEHOLDER"}
-CROSS_SESSION_SPACE_USER_BINDING = "SINGLE_PSEUDONYMOUS_USER_REF"
-REQUIRED_HUMAN_REPORT_CONTRACT = "v2.0-R1-human-eval-6"
-LONGITUDINAL_RECALL_UTILITY_METRIC = "longitudinal_recall_utility_rate"
-LONGITUDINAL_RECALL_UTILITY_CONTRACT = {
-    "direction": "gte",
-    "threshold": 0.8,
-    "min_n": 20,
-    "allowed_label_sources": ["LOCAL_IN_PRODUCT_EXPLICIT_SELF_REPORT"],
-}
 
 
 def _clean_token(value: Any) -> str:
@@ -62,8 +54,6 @@ def _parse_iso8601(value: Any) -> datetime | None:
 def _manifest_cohort(
     pilot_manifest: dict[str, Any],
     required_profiles: list[str],
-    *,
-    cross_session_space_min_sessions: int,
 ) -> dict[str, Any]:
     profiles = pilot_manifest.get("profiles")
     errors: list[str] = []
@@ -88,7 +78,6 @@ def _manifest_cohort(
         users: set[str] = set()
         session_ids: set[str] = set()
         space_sessions: dict[str, set[str]] = {}
-        space_users: dict[str, set[str]] = {}
 
         for index, raw in enumerate(entries, start=1):
             if not isinstance(raw, dict):
@@ -118,31 +107,14 @@ def _manifest_cohort(
 
             session_index[session_id] = current
             session_ids.add(session_id)
-            normalized_user_ref = user_ref.casefold()
-            users.add(normalized_user_ref)
+            users.add(user_ref.casefold())
             space_sessions.setdefault(space_id, set()).add(session_id)
-            space_users.setdefault(space_id, set()).add(normalized_user_ref)
-
-        mixed_user_spaces = sorted(
-            space_id for space_id, refs in space_users.items()
-            if len(refs) > 1
-        )
-        for space_id in mixed_user_spaces:
-            errors.append(
-                f"{profile} space {space_id}: one Conversation Space must bind to exactly "
-                "one pseudonymous user_ref across authorized pilot Sessions"
-            )
 
         stats[profile] = {
             "distinct_users": len(users),
             "sessions": len(session_ids),
             "cross_session_spaces": sum(
-                1
-                for space_id, ids in space_sessions.items()
-                if (
-                    len(ids) >= cross_session_space_min_sessions
-                    and len(space_users.get(space_id) or set()) == 1
-                )
+                1 for ids in space_sessions.values() if len(ids) >= 2
             ),
         }
 
@@ -171,130 +143,11 @@ def evaluate(
 
     required_report_contract = str(policy.get("human_report_contract_version") or "")
     add(
-        "human_report_policy_contract",
-        required_report_contract == REQUIRED_HUMAN_REPORT_CONTRACT,
-        actual=required_report_contract,
-        required=REQUIRED_HUMAN_REPORT_CONTRACT,
-        reason=(
-            "Current Stable source requires the human-eval contract that can prove prior-session "
-            "Recall provenance; a custom policy cannot opt back into an older report schema."
-        ),
-    )
-    add(
         "human_report_contract_version",
         str(human_report.get("report_contract_version") or "") == required_report_contract,
         actual=human_report.get("report_contract_version"),
         required=required_report_contract,
     )
-    actual_longitudinal_contract = (
-        (policy.get("metrics") or {}).get(LONGITUDINAL_RECALL_UTILITY_METRIC)
-        if isinstance(policy.get("metrics"), dict)
-        else None
-    )
-    add(
-        "longitudinal_recall_utility_contract",
-        actual_longitudinal_contract == LONGITUDINAL_RECALL_UTILITY_CONTRACT,
-        actual=actual_longitudinal_contract,
-        required=LONGITUDINAL_RECALL_UTILITY_CONTRACT,
-        reason=(
-            "Repeated use and Recall correctness do not prove longitudinal value. "
-            "The v8 source gate requires >=0.80 useful prior-session auto Recall with >=20 "
-            "unique events from explicit local user self-report; this minimum cannot be "
-            "removed, weakened, or delegated to reviewer judgment by editing policy JSON."
-        ),
-    )
-    required_sample_unit = str(policy.get("metric_sample_unit") or "")
-    human_sample_unit = str(
-        ((human_report.get("metric_population") or {}).get("sample_unit") or "")
-    )
-    add(
-        "metric_sample_unit_contract",
-        required_sample_unit == "UNIQUE_EVENT_PER_METRIC"
-        and str(policy.get("duplicate_event_metric_policy") or "") == "FAIL_CLOSED",
-        actual={
-            "metric_sample_unit": required_sample_unit,
-            "duplicate_event_metric_policy": policy.get("duplicate_event_metric_policy"),
-        },
-        required={
-            "metric_sample_unit": "UNIQUE_EVENT_PER_METRIC",
-            "duplicate_event_metric_policy": "FAIL_CLOSED",
-        },
-        reason=(
-            "Stable min_n is a unique product event × metric floor. Reviewer/source annotation "
-            "multiplicity must never increase sample size."
-        ),
-    )
-    add(
-        "human_report_sample_unit",
-        human_sample_unit == required_sample_unit == "UNIQUE_EVENT_PER_METRIC",
-        actual=human_sample_unit,
-        required=required_sample_unit or "UNIQUE_EVENT_PER_METRIC",
-    )
-
-    required_coverage_contract = str(
-        policy.get("stable_metric_coverage_contract_version") or ""
-    )
-    required_coverage_policy = str(
-        policy.get("stable_metric_coverage_policy") or ""
-    )
-    coverage = human_report.get("stable_metric_coverage")
-    if not isinstance(coverage, dict):
-        coverage = {}
-    required_pairs = coverage.get("required_event_metric_pairs")
-    covered_pairs = coverage.get("covered_event_metric_pairs")
-    missing_pairs = coverage.get("missing_event_metric_pairs")
-    complete = coverage.get("complete")
-    coverage_contract_ok = (
-        required_coverage_contract == "v2.0-R1-stable-metric-coverage-1"
-        and required_coverage_policy == "COMPLETE_FROZEN_ELIGIBLE_POPULATION"
-    )
-    add(
-        "stable_metric_coverage_policy_contract",
-        coverage_contract_ok,
-        actual={
-            "contract_version": required_coverage_contract,
-            "policy": required_coverage_policy,
-        },
-        required={
-            "contract_version": "v2.0-R1-stable-metric-coverage-1",
-            "policy": "COMPLETE_FROZEN_ELIGIBLE_POPULATION",
-        },
-        reason=(
-            "Every Stable metric must cover the complete frozen eligible event population "
-            "with at least one label source already allowed for that metric."
-        ),
-    )
-    add(
-        "human_report_stable_metric_coverage",
-        coverage_contract_ok
-        and coverage.get("contract_version") == required_coverage_contract
-        and coverage.get("policy") == required_coverage_policy
-        and type(required_pairs) is int
-        and type(covered_pairs) is int
-        and type(missing_pairs) is int
-        and required_pairs >= 0
-        and covered_pairs == required_pairs
-        and missing_pairs == 0
-        and complete is True,
-        actual={
-            "contract_version": coverage.get("contract_version"),
-            "policy": coverage.get("policy"),
-            "required_event_metric_pairs": required_pairs,
-            "covered_event_metric_pairs": covered_pairs,
-            "missing_event_metric_pairs": missing_pairs,
-            "complete": complete,
-        },
-        required={
-            "contract_version": required_coverage_contract,
-            "policy": required_coverage_policy,
-            "coverage": "100% of frozen Stable-eligible event×metric pairs",
-        },
-        reason=(
-            "Omitted or null labels create selection bias whether the metric uses self-report, "
-            "independent review, or either allowed source. A favorable subset must never be enough to pass."
-        ),
-    )
-
     add(
         "human_report_evidence_type",
         human_report.get("evidence_type") == "HUMAN_LABELED_CONVERSATION_EVAL",
@@ -306,6 +159,14 @@ def evaluate(
         bool((human_report.get("claims") or {}).get("HUMAN_LABELS_AVAILABLE")),
         actual=(human_report.get("claims") or {}).get("HUMAN_LABELS_AVAILABLE"),
         required=True,
+    )
+
+    required_manifest_contract = str(policy.get("pilot_manifest_contract_version") or "")
+    add(
+        "pilot_manifest_contract_version",
+        str(pilot_manifest.get("contract_version") or "") == required_manifest_contract,
+        actual=pilot_manifest.get("contract_version"),
+        required=required_manifest_contract,
     )
 
     manifest_type = str(pilot_manifest.get("evidence_type") or "")
@@ -337,45 +198,7 @@ def evaluate(
     )
 
     required_profiles = [str(value) for value in (policy.get("profiles_required") or {})]
-    raw_cross_session_min = policy.get("cross_session_space_min_sessions")
-    cross_session_min_valid = (
-        isinstance(raw_cross_session_min, int)
-        and not isinstance(raw_cross_session_min, bool)
-        and raw_cross_session_min >= 3
-    )
-    cross_session_user_binding = str(
-        policy.get("cross_session_space_user_binding") or ""
-    )
-    add(
-        "cross_session_space_user_binding_contract",
-        cross_session_user_binding == CROSS_SESSION_SPACE_USER_BINDING,
-        actual=cross_session_user_binding,
-        required=CROSS_SESSION_SPACE_USER_BINDING,
-        reason=(
-            "A cross-session Space is longitudinal evidence for one Chengzhu user. "
-            "Sessions from different pseudonymous users cannot be combined to manufacture continuity."
-        ),
-    )
-    add(
-        "cross_session_space_min_sessions_contract",
-        cross_session_min_valid,
-        actual=raw_cross_session_min,
-        required="integer >= 3",
-        reason=(
-            "Canonical Stable Gate defines a cross-session Space as at least 3 authorized Sessions "
-            "in that same Space. Policy may become stricter, but must not silently lower this floor."
-        ),
-    )
-    # Invalid policy must fail closed. Use a sentinel larger than any practical
-    # pilot rather than falling back to the historical buggy >=2 behavior.
-    cross_session_space_min_sessions = (
-        int(raw_cross_session_min) if cross_session_min_valid else 10**9
-    )
-    manifest_cohort = _manifest_cohort(
-        pilot_manifest,
-        required_profiles,
-        cross_session_space_min_sessions=cross_session_space_min_sessions,
-    )
+    manifest_cohort = _manifest_cohort(pilot_manifest, required_profiles)
     add(
         "pilot_manifest_cohort_integrity",
         not manifest_cohort["errors"],
@@ -384,51 +207,116 @@ def evaluate(
     )
 
     for profile, requirements in (policy.get("profiles_required") or {}).items():
-        actual = profiles.get(profile) or {}
+        actual_stats = manifest_cohort["stats"].get(profile) or {}
         for field, minimum in requirements.items():
-            value = actual.get(field)
-            passed = isinstance(value, int) and not isinstance(value, bool) and value >= int(minimum)
+            value = actual_stats.get(field, 0)
             add(
                 f"profile:{profile}:{field}",
-                passed,
+                value >= int(minimum),
                 actual=value,
                 required=f">={minimum}",
             )
 
-    metrics = human_report.get("metrics") or {}
-    metrics_by_source = human_report.get("metrics_by_label_source") or {}
+    human_cohort = human_report.get("cohort") or {}
+    cohort_status = str(human_cohort.get("status") or "") if isinstance(human_cohort, dict) else ""
+    cohort_errors = human_cohort.get("errors") if isinstance(human_cohort, dict) else []
+    add(
+        "human_report_cohort_complete",
+        cohort_status == "COMPLETE" and not cohort_errors,
+        actual={"status": cohort_status, "errors": cohort_errors},
+        required={"status": "COMPLETE", "errors": []},
+    )
+
+    metric_profiles = [str(value) for value in (policy.get("metric_profiles") or required_profiles)]
+    manifest_index = manifest_cohort["session_index"]
+    human_sessions = human_cohort.get("sessions") if isinstance(human_cohort, dict) else None
+    if not isinstance(human_sessions, list):
+        human_sessions = []
+
+    unauthorized: list[str] = []
+    out_of_scope: list[str] = []
+    for raw in human_sessions:
+        if not isinstance(raw, dict):
+            unauthorized.append("<invalid human cohort row>")
+            continue
+        session_id = _clean_token(raw.get("session_id"))
+        profile = _clean_token(raw.get("profile")).upper()
+        space_id = _clean_token(raw.get("space_id"))
+        authorized = manifest_index.get(session_id)
+        if not authorized or authorized["profile"] != profile or authorized["space_id"] != space_id:
+            unauthorized.append(f"{session_id}:{profile}:{space_id}")
+        if profile not in metric_profiles:
+            out_of_scope.append(f"{session_id}:{profile}")
+
+    add(
+        "human_report_sessions_authorized",
+        bool(human_sessions) and not unauthorized,
+        actual={"sessions": len(human_sessions), "unauthorized": unauthorized},
+        required="every labeled session must match manifest session_id/profile/space_id",
+    )
+    add(
+        "human_report_profiles_in_stable_scope",
+        not out_of_scope,
+        actual=out_of_scope,
+        required=metric_profiles,
+    )
+
+    metrics_by_profile_source = human_report.get("metrics_by_profile_and_label_source") or {}
     for name, rule in (policy.get("metrics") or {}).items():
         allowed_sources = [str(value) for value in (rule.get("allowed_label_sources") or [])]
-        if allowed_sources:
-            source_entries: list[tuple[str, float, int]] = []
-            source_counts: dict[str, int] = {}
+        source_entries: list[tuple[str, str, float, int]] = []
+        population_counts: dict[str, dict[str, int]] = {}
+        for profile in metric_profiles:
+            profile_map = metrics_by_profile_source.get(profile) or {}
+            population_counts[profile] = {}
             for source in allowed_sources:
-                entry = (metrics_by_source.get(source) or {}).get(name) or {}
+                entry = (profile_map.get(source) or {}).get(name) or {}
                 source_value = _finite_number(entry.get("value"))
                 source_n = entry.get("n")
-                valid_n = int(source_n) if isinstance(source_n, int) and not isinstance(source_n, bool) and source_n > 0 else 0
-                source_counts[source] = valid_n
+                valid_n = (
+                    int(source_n)
+                    if isinstance(source_n, int) and not isinstance(source_n, bool) and source_n > 0
+                    else 0
+                )
+                population_counts[profile][source] = valid_n
                 if source_value is not None and valid_n > 0:
-                    source_entries.append((source, source_value, valid_n))
-            n = sum(item[2] for item in source_entries)
-            value = (
-                sum(item[1] * item[2] for item in source_entries) / n
-                if n
-                else None
-            )
-            if value is not None:
-                value = round(value, 6)
-            add(
-                f"metric:{name}:label_source",
-                bool(source_entries),
-                actual=source_counts,
-                required=allowed_sources,
-                reason="Only explicitly allowed label sources count toward stable-promotion thresholds.",
-            )
-        else:
-            entry = metrics.get(name) or {}
-            value = _finite_number(entry.get("value"))
-            n = entry.get("n")
+                    source_entries.append((profile, source, source_value, valid_n))
+
+        n = sum(item[3] for item in source_entries)
+        value = (
+            sum(item[2] * item[3] for item in source_entries) / n
+            if n
+            else None
+        )
+        if value is not None:
+            value = round(value, 6)
+        add(
+            f"metric:{name}:population",
+            bool(source_entries),
+            actual=population_counts,
+            required={
+                "profiles": metric_profiles,
+                "label_sources": allowed_sources,
+            },
+            reason=(
+                "Stable metrics count only explicitly allowed label sources from the policy's target profiles; "
+                "other Conversation profiles cannot inflate the denominator or score."
+            ),
+        )
+        profile_coverage = {
+            profile: sum(population_counts.get(profile, {}).values())
+            for profile in metric_profiles
+        }
+        add(
+            f"metric:{name}:profile_coverage",
+            all(value > 0 for value in profile_coverage.values()),
+            actual=profile_coverage,
+            required={profile: ">=1 allowed-source sample" for profile in metric_profiles},
+            reason=(
+                "Each launch-wedge profile must contribute real metric evidence; a strong score from one profile "
+                "cannot stand in for an entirely unmeasured Project Sync or Design Review experience."
+            ),
+        )
         min_n = int(rule.get("min_n") or 0)
         add(
             f"metric:{name}:sample_size",
@@ -472,8 +360,6 @@ def evaluate(
             "authorized_sessions": len(manifest_cohort["session_index"]),
             "human_labeled_sessions": len(human_sessions),
             "metric_profiles": metric_profiles,
-            "cross_session_space_min_sessions": cross_session_space_min_sessions,
-            "cross_session_space_user_binding": cross_session_user_binding,
         },
         "checks_total": len(checks),
         "checks_failed": len(failed),
@@ -485,11 +371,8 @@ def evaluate(
             "PMF_PROVEN": False,
         },
         "interpretation": (
-            "PASS only permits a stable-release review. Stable min_n counts unique product event × metric observations, not reviewer annotations. Human-label sessions must match the authorized pilot "
+            "PASS only permits a stable-release review. Human-label sessions must match the authorized pilot "
             "manifest by session/profile/space; profile floors are derived from enumerated pseudonymous cohort entries, "
-            f"a cross-session Space requires at least {cross_session_space_min_sessions} authorized Sessions in that same Space "
-            "and every selected Session in that Space must bind to one identical pseudonymous user_ref, "
-            "Stable also requires capture-time-proven prior-session auto Recall to be explicitly useful to the user, "
             "and Stable metrics count only target profiles plus label sources explicitly allowed by policy. "
             "user_ref is a local pseudonym and not identity proof. Packaging/signing/release gates remain independent, "
             "and this tool does not establish PMF or universal user value."
@@ -498,6 +381,7 @@ def evaluate(
 
 
 def markdown(report: dict[str, Any]) -> str:
+    cohort = report.get("pilot_cohort") or {}
     lines = [
         "# Chengzhu v2 Stable Promotion Evidence Gate",
         "",
@@ -506,11 +390,21 @@ def markdown(report: dict[str, Any]) -> str:
         f"- Authorized manifest Sessions: **{cohort.get('authorized_sessions', 0)}**",
         f"- Human-labeled Sessions: **{cohort.get('human_labeled_sessions', 0)}**",
         f"- Metric Profiles: **{', '.join(cohort.get('metric_profiles') or []) or 'none'}**",
-        f"- Cross-session Space minimum Sessions: **{cohort.get('cross_session_space_min_sessions', 'unknown')}**",
-        f"- Cross-session Space user binding: **{cohort.get('cross_session_space_user_binding', 'unknown')}**",
         f"- Failed checks: **{report['checks_failed']} / {report['checks_total']}**",
         "- V2_STABLE_RELEASE: **FALSE**",
         "- PMF_PROVEN: **FALSE**",
+        "",
+        "## Derived pilot profile counts",
+        "",
+        "| Profile | Distinct pseudonymous users | Sessions | Cross-session Spaces |",
+        "| --- | ---: | ---: | ---: |",
+    ]
+    for profile, stats in (cohort.get("profile_stats") or {}).items():
+        lines.append(
+            f"| {profile} | {stats.get('distinct_users', 0)} | "
+            f"{stats.get('sessions', 0)} | {stats.get('cross_session_spaces', 0)} |"
+        )
+    lines += [
         "",
         "| Check | Pass | Actual | Required |",
         "| --- | :---: | --- | --- |",

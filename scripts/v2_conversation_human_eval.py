@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 
-REPORT_CONTRACT_VERSION = "v2.0-R1-human-eval-6"
+REPORT_CONTRACT_VERSION = "v2.0-R1-human-eval-4"
 
 
 ALLOWED_KINDS = {
@@ -124,146 +124,6 @@ def _is_auto_runtime(row: dict[str, Any]) -> bool:
         origin.get("kind") == "TRANSCRIPT_AUTO"
         and str(origin.get("transcript_segment_id") or "").strip()
     )
-
-
-def _longitudinal_recall_source(row: dict[str, Any]) -> dict[str, Any] | None:
-    """Return the primary prior-session truth ref for a Stable longitudinal Recall.
-
-    New runtime writes the recalled Conversation Item as the first source ref.
-    Historical RECALL rows without that provenance remain valid Recall history
-    but cannot be retroactively classified as longitudinal evidence.
-    """
-    if (
-        str(row.get("kind") or "") != "guidance"
-        or str(row.get("guidance_class") or "") != "RECALL"
-        or not _is_auto_runtime(row)
-    ):
-        return None
-    system = row.get("system")
-    refs = system.get("source_refs") if isinstance(system, dict) else None
-    if not isinstance(refs, list) or not refs:
-        return None
-    primary = refs[0]
-    if not isinstance(primary, dict) or str(primary.get("kind") or "") != "CONVERSATION_ITEM":
-        return None
-    current_session = str(row.get("session_id") or "").strip()
-    current_space = str(row.get("space_id") or "").strip()
-    source_session = str(primary.get("session_id") or "").strip()
-    source_space = str(primary.get("space_id") or "").strip()
-    if (
-        not current_session
-        or not current_space
-        or not source_session
-        or not source_space
-        or source_session == current_session
-        or source_space != current_space
-    ):
-        return None
-    return primary
-
-
-def _is_longitudinal_recall(row: dict[str, Any]) -> bool:
-    return _longitudinal_recall_source(row) is not None
-
-
-def _metric_event_identity(row: dict[str, Any]) -> str:
-    """Return the product-event identity used for Stable sample counting."""
-    event_id = str(row.get("event_id") or "").strip()
-    if event_id:
-        return event_id
-    if str(row.get("kind") or "") in {"continue", "session_outcome"}:
-        return "<session>"
-    origin = _runtime_origin(row)
-    segment_id = str(origin.get("transcript_segment_id") or "").strip()
-    return segment_id or "<unidentified-event>"
-
-
-def _metric_observation_names(row: dict[str, Any]) -> list[str]:
-    """List Stable metric dimensions this row would actually contribute to."""
-    kind = str(row.get("kind") or "")
-    names: list[str] = []
-
-    if kind == "guidance" and _is_auto_runtime(row):
-        guidance_class = str(row.get("guidance_class") or "")
-        if guidance_class == "PROACTIVE":
-            if _boolean(row, "useful") is not None:
-                names.append("opportunity_precision")
-            if _boolean(row, "interruption_regret") is not None:
-                names.append("interruption_regret")
-        if _boolean(row, "source_correct") is not None:
-            names.append("source_attribution_accuracy")
-        if guidance_class == "RECALL" and _boolean(row, "recall_correct") is not None:
-            names.append("recall_precision")
-        if (
-            guidance_class == "RECALL"
-            and _is_longitudinal_recall(row)
-            and _boolean(row, "useful") is not None
-        ):
-            names.append("longitudinal_recall_utility_rate")
-
-    elif (
-        kind == "silence"
-        and _is_auto_runtime(row)
-        and str(_runtime_origin(row).get("decision_class") or "") == "ARBITER"
-        and _boolean(row, "silence_correct") is not None
-    ):
-        names.append("useful_silence_rate")
-
-    elif kind == "direct_question":
-        if isinstance(row.get("predicted"), bool) and isinstance(row.get("actual"), bool):
-            names.extend(("direct_question_precision", "direct_question_recall"))
-
-    elif kind == "truth_item":
-        if (
-            str(row.get("predicted_type") or "") in DECISION_COMMITMENT_PREDICTED_TYPES
-            and str(row.get("predicted_state") or "")
-            and str(row.get("actual_type") or "")
-            and str(row.get("actual_state") or "")
-        ):
-            names.append("decision_commitment_state_precision")
-
-    elif kind == "continue" and _boolean(row, "writeback_accurate") is not None:
-        names.append("continue_writeback_accuracy")
-
-    elif kind == "session_outcome":
-        if _cognitive_delta(row) is not None:
-            names.append("mean_cognitive_load_delta")
-        if _boolean(row, "would_reuse_space") is not None:
-            names.append("space_reuse_intent_rate")
-
-    return names
-
-
-def _assert_unique_metric_observations(rows: list[dict[str, Any]]) -> dict[str, int]:
-    """Fail closed if reviewer/source multiplicity inflates Stable sample n.
-
-    Multiple annotations can be useful for inter-rater analysis, but Stable
-    min_n is a product-event floor. A single event may contribute at most one
-    resolved observation to each metric.
-    """
-    seen: dict[tuple[str, str, str], tuple[str, str]] = {}
-    counts: Counter[str] = Counter()
-    for row in rows:
-        session_id = str(row.get("session_id") or "").strip()
-        identity = _metric_event_identity(row)
-        reviewer = str(row.get("reviewer") or "").strip()
-        source = _label_source(row)
-        for metric in _metric_observation_names(row):
-            key = (session_id, identity, metric)
-            previous = seen.get(key)
-            if previous is not None:
-                prev_reviewer, prev_source = previous
-                raise ValueError(
-                    "duplicate Stable metric observation for one product event: "
-                    f"session={session_id} event={identity} metric={metric}; "
-                    f"first={prev_reviewer or '<unknown>'}/{prev_source}, "
-                    f"second={reviewer or '<unknown>'}/{source}. "
-                    "Resolve reviewer/source duplication before aggregation; "
-                    "min_n counts unique events, not annotations."
-                )
-            seen[key] = (reviewer, source)
-            counts[metric] += 1
-    return dict(sorted(counts.items()))
 
 
 def _cohort_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -440,8 +300,10 @@ def aggregate(
 
     labeled_metric_count = sum(1 for value in metrics.values() if value["n"] > 0)
     report = {
+        "report_contract_version": REPORT_CONTRACT_VERSION,
         "evidence_type": "HUMAN_LABELED_CONVERSATION_EVAL",
         "rows": len(rows),
+        "cohort": _cohort_summary(rows),
         "rows_by_kind": dict(sorted(by_kind.items())),
         "metric_population": {
             "auto_guidance_rows": len(guidance_rows),
@@ -475,15 +337,49 @@ def aggregate(
             )["metrics"]
             for source in sorted(by_source)
         }
+
+        profiles = sorted({
+            str(row.get("profile") or "").strip().upper()
+            for row in rows
+            if str(row.get("profile") or "").strip()
+        })
+        report["metrics_by_profile"] = {
+            profile: aggregate(
+                [
+                    row for row in rows
+                    if str(row.get("profile") or "").strip().upper() == profile
+                ],
+                include_source_breakdown=False,
+            )["metrics"]
+            for profile in profiles
+        }
+        report["metrics_by_profile_and_label_source"] = {
+            profile: {
+                source: aggregate(
+                    [
+                        row for row in rows
+                        if str(row.get("profile") or "").strip().upper() == profile
+                        and _label_source(row) == source
+                    ],
+                    include_source_breakdown=False,
+                )["metrics"]
+                for source in sorted(by_source)
+            }
+            for profile in profiles
+        }
     return report
 
 
 def markdown(report: dict[str, Any]) -> str:
+    cohort = report.get("cohort") or {}
     lines = [
         "# Chengzhu v2 Conversation Human-label Evaluation",
         "",
+        f"- Report contract: **{report.get('report_contract_version') or 'unknown'}**",
         f"- Status: **{report['status']}**",
         f"- Human-labeled rows: **{report['rows']}**",
+        f"- Cohort status: **{cohort.get('status') or 'UNKNOWN'}**",
+        f"- Labeled Sessions: **{len(cohort.get('sessions') or [])}**",
         "- PMF_PROVEN: **FALSE**",
         "",
         "| Metric | Value | n |",

@@ -282,12 +282,12 @@ prediction_unavailable = true
 
 宁可从 precision 分母中排除，也禁止把 post-review truth 倒灌成模型 prediction。Decision / Commitment state 的独立 reviewer 应标注“在该 prediction 时刻、按 Truth Boundary 应输出的类型/状态”，而不是事后拿最终长期状态倒推当时预测。
 
-## 10.2 Human-report cohort / metric contract v6
+## 10.2 Human-report cohort contract v4
 
 `v2_conversation_human_eval.py` 现在输出：
 
 ```text
-report_contract_version = v2.0-R1-human-eval-6
+report_contract_version = v2.0-R1-human-eval-4
 cohort.status
 cohort.sessions[] = {session_id, profile, space_id}
 metrics_by_profile_and_label_source
@@ -305,113 +305,9 @@ metric.allowed_label_sources
 
 这意味着其它 Conversation Profile 的标签可以用于研发分析，但不能替首发验证楔子抬高 Stable Gate。
 
-对应 pilot manifest contract = `v2.0-R1-pilot-cohort-2`。manifest 逐场记录 `session_id / space_id / local pseudonymous user_ref`；Stable evaluator 自动推导 profile session 数、distinct pseudonymous users 与 cross-session Spaces，并验证 human-report Session 全部属于授权 cohort。当前 policy v8 继续规定：一个 Space 只有在 **全部 selected Session 绑定同一个 pseudonymous user_ref 且至少有 3 个授权 Session** 时才计为 cross-session Space；混合多个 user_ref 的同一 Space直接 fail-closed。除此之外，重复使用本身不再被当成长期价值的替代证据：Stable 还要求足够的、带 prior-session Conversation Item provenance 的自动 RECALL 获得用户显式 useful 自报。该资格不能由 2 场重复使用、多人共享同一 Space、手填 aggregate count、reuse intent 或后处理推断替代。
+对应 pilot manifest contract = `v2.0-R1-pilot-cohort-2`。manifest 逐场记录 `session_id / space_id / local pseudonymous user_ref`；Stable evaluator 自动推导 profile session 数、distinct pseudonymous users 与 cross-session Spaces，并验证 human-report Session 全部属于授权 cohort。
 
 原始 label / report / manifest 都可能包含私人会议标识，继续保持本地受控存储，不应上传公开仓库或 CI artifact。
-
-## 10.3 Authorized pilot manifest builder
-
-Policy v4 不再建议手抄 `session_id / space_id / profile / period`。仓库提供本地 builder：
-
-```text
-scripts/v2_conversation_pilot_manifest.py
-```
-
-它只读取 `product.db` 中这些 Session 事实：
-
-- `session_id`；
-- `space_id`；
-- frozen Session `template/profile`；
-- `status`；
-- `started_at / ended_at`；
-- `consent_ack`；
-- matching Frozen Session Pack provenance。
-
-它**不会**读取或复制 transcript、参与者姓名、Space 标题、Guidance 内容、资料正文，也不会从数据库猜“这个人是谁”或“这场是否获得真实授权”。
-
-每个入选 Session 的 `user_ref` 必须由 pilot operator 显式提供本地匿名 token：
-
-```bash
-python scripts/v2_conversation_pilot_manifest.py \
-  --db <CHENGZHU_HOME>/data/product.db \
-  --session cv_project_01=pilot-user-01 \
-  --session cv_design_01=pilot-user-02 \
-  --out pilot-manifest.draft.json
-```
-
-默认输出故意是：
-
-```text
-evidence_type = DRAFT_AUTHORIZED_REAL_CONVERSATION_PILOT
-critical_incidents = null
-attestations = []
-```
-
-因此不能直接通过 Stable evaluator。
-
-Builder 会 fail closed：
-
-- 只允许 `ENDED` Session；
-- 只允许 `PROJECT_SYNC / DESIGN_REVIEW`；
-- 要求 Session consent acknowledgement；
-- 要求可验证 Frozen Session Pack；
-- 重复 / 不存在 Session 拒绝；
-- `user_ref` 只允许本地 pseudonym token 形状，不允许 email / free-text name；
-- period 从入选 Session 的真实时间自动推导为 timezone-aware UTC；
-- 输出文件已存在时拒绝覆盖。
-
-确认 draft 与真实授权 pilot 范围完全一致后，operator 必须重新显式 finalize，并逐项声明：
-
-```bash
-python scripts/v2_conversation_pilot_manifest.py \
-  --db <CHENGZHU_HOME>/data/product.db \
-  --session cv_project_01=pilot-user-01 \
-  --session cv_design_01=pilot-user-02 \
-  --finalize \
-  --critical-incidents 0 \
-  --attest AUTHORIZED_REAL_USE \
-  --attest NO_SYNTHETIC_ROWS_IN_HUMAN_EVAL \
-  --attest RAW_LABELS_KEPT_LOCAL \
-  --attest NO_CRITICAL_PRIVACY_INCIDENT \
-  --attest NO_KNOWN_DATA_LOSS \
-  --out real-pilot.json
-```
-
-少任意一项 attestation 或不显式提供 incident count，都不能 finalize。
-
-边界仍然是：
-
-```text
-DB session membership verified
-!= human identity verified
-!= authorization verified by system
-!= participant consent independently verified
-!= REAL_USER_VALIDATED
-!= PMF_PROVEN
-```
-
-五项 attestation 是 operator declaration，不是 Chengzhu 的身份认证或法律证明。manifest / labels / report 均应保存在本地受控路径，不上传公开仓库或 CI artifact。
-
-## 10.2 Real Pilot Workspace
-
-真实 pilot 推荐通过：
-
-`docs/evals/V2_CONVERSATION_REAL_PILOT_RUNBOOK.md`
-
-和：
-
-`scripts/v2_conversation_pilot_workspace.py`
-
-组织证据。Workspace 只编排既有 seed / self-report / manifest / human-eval / stable-readiness 语义，不创造新的 label source，也不改变本协议中的人工标注定义。
-
-关键保护：
-
-- 只导出显式选择的 Session；
-- policy / draft manifest / self-report / final manifest 使用 SHA256 检测冻结输入漂移；
-- unlabeled seed 不能直接作为 human evidence；
-- existing workspace/evaluation 不覆盖；
-- raw review material 继续只留本机。
-
 
 ## 11. 状态升级边界
 

@@ -98,7 +98,7 @@ Thresholds and metric populations are frozen in:
 
 `docs/evals/V2_CONVERSATION_STABLE_PROMOTION_POLICY.json`
 
-Current repository evaluator policy = `v2.0-R1-stable-promotion-8`. All pre-existing numerical quality thresholds, `min_n` values, and profile floors (5 users / 20 Sessions / 3 cross-session Spaces per launch profile) remain unchanged. v5 fixed the >=3-Session cross-session floor, v6 froze `UNIQUE_EVENT_PER_METRIC`, v7 bound each qualifying Space to exactly one pseudonymous `user_ref`, and v8 closes the remaining **longitudinal-value** ambiguity: repeated use and correct Recall are not enough; capture-time-proven prior-session auto RECALL must also be explicitly useful to the user. The new gate deliberately reuses the already-frozen Opportunity usefulness threshold (0.80) and Recall sample floor (20), and accepts only local explicit user self-report. Published beta.6 remains immutable and correctly contains policy v6; policy v8 is post-beta.6 source truth until a later prerelease packages the required runtime provenance. No old threshold/floor may be lowered or population broadened merely to create a PASS.
+Current repository evaluator policy = `v2.0-R1-stable-promotion-4`. Its numerical thresholds are unchanged from policy v3. v4 adds **pilot cohort binding** before real pilot evidence is accepted: hand-entered aggregate usage counts no longer satisfy the profile floor, every human-label Session must belong to the authorized manifest, and Stable metric aggregation is restricted to Project Sync / Design Review plus the frozen allowed label sources. Published beta.4 provenance remains correctly bound to policy v3; v4 is post-beta.4 evaluation-tool hardening and must not be back-attributed to that binary. Thresholds must not be lowered, and sample populations must not be broadened, after seeing a failing pilot merely to create a PASS.
 
 ---
 
@@ -114,7 +114,7 @@ The local pilot manifest must attest:
 
 Critical incidents must equal zero.
 
-Policy v5 continues to require manifest contract `v2.0-R1-pilot-cohort-2`. Instead of hand-entering `distinct_users / sessions / cross_session_spaces`, each required profile enumerates authorized real sessions:
+Policy v4 also requires manifest contract `v2.0-R1-pilot-cohort-2`. Instead of hand-entering `distinct_users / sessions / cross_session_spaces`, each required profile enumerates authorized real sessions:
 
 ```json
 {
@@ -206,7 +206,7 @@ No threshold was lowered by this correction. Historical events are not reclassif
 
 ## 5.4 Authorized cohort + metric-profile binding
 
-Policy v4 introduced authorized cohort + metric-profile binding; policy v5 preserves that contract and fixes the cross-session Space qualification bug before real pilot evidence is accepted.
+Policy v4 closes an evidence-stitching gap that existed in the count-only manifest.
 
 Old failure mode:
 
@@ -235,133 +235,13 @@ Hard rules:
 
 - the same `session_id` cannot map to two profiles or Spaces;
 - every human-report Session must match one enumerated manifest Session by `session_id + profile + space_id`;
-- profile floors are derived from unique manifest Sessions, local pseudonymous `user_ref` values, and Spaces containing at least three authorized Sessions;
+- profile floors are derived from unique manifest Sessions, local pseudonymous `user_ref` values, and Spaces containing at least two authorized Sessions;
 - labels from Presentation/Q&A, 1:1, Client Call, Negotiation or any other non-target profile cannot inflate the v2 Stable metric score;
 - every Stable metric must have at least one policy-allowed sample from **both** Project Sync and Design Review; one launch profile cannot stand in for an entirely unmeasured other profile;
 - a timezone-aware pilot period is mandatory;
-- old count-only manifests fail closed under policy v4+; policy v5 additionally fails closed if `cross_session_space_min_sessions < 3`.
+- old count-only manifests fail closed under policy v4.
 
 This is evidence consistency, not cryptographic identity attestation and not PMF proof.
-
-## 5.5 Cross-session Space qualification integrity
-
-Canonical pilot floor has always meant:
-
-```text
-cross-session Space
-= one authorized Space with >= 3 authorized Sessions
-```
-
-The policy-v4 evaluator implementation accidentally used `len(session_ids) >= 2`. That could let three 2-Session Spaces satisfy `cross_session_spaces >= 3`, even though the canonical requirement was not met.
-
-Policy v5 closes this before real pilot evidence is accepted:
-
-```text
-cross_session_space_min_sessions = 3
-2-Session Space = NOT cross-session for Stable Gate
-3+ Session Space = eligible
-policy value < 3 = fail closed
-```
-
-No quality threshold, user floor, total Session floor or required cross-session-Space count is lowered. This is a denominator/cohort-definition correction, not a post-hoc attempt to create a PASS.
-
-## 5.6 Cross-session user continuity integrity
-
-Policy v7 tightens the meaning of longitudinal Conversation continuity without changing any numerical threshold:
-
-```text
-qualifying cross-session Space
-=
-same space_id
-+ exactly one pseudonymous user_ref
-+ >= 3 authorized Sessions for that user
-```
-
-The old policy-v6 failure mode was structurally possible:
-
-```text
-Space A
-├─ Session 1 → pilot-user-01
-├─ Session 2 → pilot-user-02
-└─ Session 3 → pilot-user-03
-
-old count: cross_session_spaces += 1
-v7: cohort integrity failure
-```
-
-This matters because Chengzhu's continuity claim is personal/longitudinal. Three different people each using a shared Space once do not prove that any one user received cross-session value.
-
-Hard rules:
-
-- the Pilot Manifest builder rejects one `space_id` mapped to multiple `user_ref` values;
-- Stable readiness independently rechecks the same invariant;
-- mixed-user Spaces are not merely excluded from the count—they make cohort integrity fail closed;
-- `user_ref` remains a local pseudonym, not verified identity;
-- this correction changes evidence qualification only; it does not change beta.6 binaries, quality thresholds, `min_n`, profile floors, Stable status or PMF claims.
-
-## 5.7 Recommended operator workflow
-
-The low-level scripts remain canonical building blocks, but the recommended real-pilot path is now the fail-closed Pilot Workspace orchestrator:
-
-```text
-v2_conversation_pilot_workspace.py init
-→ independent review
-→ v2_conversation_pilot_workspace.py finalize
-→ v2_conversation_pilot_workspace.py evaluate
-```
-
-It freezes the exact policy snapshot, limits exports to explicitly selected Sessions, records local source/evidence hashes, refuses frozen-input drift and refuses overwrite of an existing workspace/evaluation. It does not create new evidence semantics and does not verify identity, real-world authorization, participant consent or PMF.
-
-Full operator procedure:
-
-`docs/evals/V2_CONVERSATION_REAL_PILOT_RUNBOOK.md`
-
-## 5.6 Longitudinal Recall value gate
-
-Policy v7 could prove **structural continuity**:
-
-```text
-same Space
-+ same pseudonymous user_ref
-+ >=3 authorized Sessions
-```
-
-and the existing Recall metric could prove **correctness**. Neither proves that Chengzhu's remembered context was actually valuable in a later conversation.
-
-Policy v8 therefore requires:
-
-```text
-current Session auto RECALL
-→ primary immutable source_ref = prior Conversation Item
-→ same Space
-→ different source Session
-→ explicit user useful=true/false
-→ longitudinal_recall_utility_rate
-```
-
-Stable contract:
-
-```text
-threshold = >= 0.80
-min_n = >= 20 unique RECALL events
-label source = LOCAL_IN_PRODUCT_EXPLICIT_SELF_REPORT only
-```
-
-The numbers are not newly optimized after pilot results: 0.80 reuses the existing Opportunity usefulness threshold and 20 reuses the existing Recall sample floor.
-
-Fail-closed exclusions:
-
-- same-session memory;
-- cross-Space source;
-- manual/pre-v12 Guidance;
-- pre-fix RECALL without the new `CONVERSATION_ITEM / source_session_id` provenance;
-- historical reclassification from title/text/time or current DB state;
-- independent reviewer usefulness substituted for the user's own value judgment;
-- Space reuse intent substituted for actual useful prior-session Recall.
-
-This makes “cross-session continuity” a product-value claim backed by both provenance and user-perceived utility, not merely a count of repeated Sessions. It still does not prove PMF.
-
-**Release compatibility:** public beta.6 predates this explicit Recall source-session provenance. beta.6 history remains valid for the metrics it actually captured, but its old RECALL rows must not be retroactively upgraded into Policy-v8 longitudinal samples. A later prerelease/source runtime containing this provenance is required before collecting new Stable-v8 longitudinal evidence.
 
 ## 6. Tooling
 

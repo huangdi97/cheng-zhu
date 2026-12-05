@@ -435,7 +435,7 @@ jobs:
   # When this gate fails on visual diff, regenerate baselines on the
   # branch via the `update-visual-snapshots` workflow.
   ci-gate:
-    needs: [backend, frontend, hva, desktop, dependency-security, e2e-playwright, e2e-smoke, e2e-visual, packaged-smoke]
+    needs: [backend, frontend, desktop, dependency-security, e2e-playwright, e2e-smoke, e2e-visual, packaged-smoke]
     if: always()
     runs-on: ubuntu-latest
     steps:

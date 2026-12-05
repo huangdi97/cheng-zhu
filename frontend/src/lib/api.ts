@@ -364,6 +364,10 @@ export interface PrepPracticeQuestion {
   question: string
   type: string
   why: string
+  origin?: string
+  persona?: { role: string; demeanor: string; domain?: string }
+  round_type?: string
+  difficulty?: string
 }
 
 export interface PrepPracticeFeedback {
@@ -373,6 +377,20 @@ export interface PrepPracticeFeedback {
   improvement_advice: string
   follow_up_questions: string[]
   tags: string[]
+  content?: {
+    strengths: string[]
+    risks: string[]
+    scorecard: Record<string, number>
+    improvement_advice: string
+    follow_up_questions: string[]
+    tags: string[]
+  }
+  delivery?: {
+    answer_chars?: number
+    sentence_count?: number
+    time_to_conclusion_proxy_chars?: number
+    findings?: string[]
+  }
 }
 
 export interface PrepPracticeReport {
@@ -382,6 +400,9 @@ export interface PrepPracticeReport {
   weak_points: string[]
   turn_count: number
   avg_score: number | null
+  content_coach?: { strong_points?: string[]; weak_points?: string[] }
+  delivery_coach?: { findings?: string[] }
+  practice_config?: Record<string, unknown>
 }
 
 export interface SessionInfo {
@@ -426,8 +447,57 @@ export interface SkillBuilderAnswerResult {
   project_done?: string
 }
 
+// --- 本地语音识别组件（安装包不再内置 faster-whisper / ctranslate2 / onnxruntime 时按需下载） ---
+export type LocalAsrPackState = 'idle' | 'downloading' | 'installing' | 'ready' | 'error'
+
+/** 当前阶段：wheels = 下载运行时组件，model = 下载 Whisper 模型权重。 */
+export type LocalAsrPackPhase = 'wheels' | 'model' | null
+
+export interface LocalAsrPackStatus {
+  pack_version: string
+  /** 组件的绝对安装路径，仅用于展示。 */
+  install_dir: string
+  models_dir: string
+  /** 当前安装包已内置运行时：前端不再显示下载入口。 */
+  bundled: boolean
+  /** 组件文件已落盘。 */
+  installed: boolean
+  /** 运行时此刻能否被真正 import。 */
+  importable: boolean
+  /** 安装完成时写入 pack.json 的文件数与字节数，展示用。 */
+  installed_files: number | null
+  installed_bytes: number | null
+  /** 需要下载的 wheel 数量。 */
+  wheels: number
+  /** 需要下载的总字节数。 */
+  pack_bytes: number
+  /** 当前配置的 Whisper 模型名。 */
+  model: string
+  model_present: boolean
+  state: LocalAsrPackState
+  phase: LocalAsrPackPhase
+  /** 当前阶段的进度，0..1。 */
+  progress: number
+  bytes: number
+  total: number
+  files_done: number
+  files_total: number
+  error: string | null
+}
+
 export const api = {
   getConfig: () => request('/api/config'),
+  // 本机暴露自检：报告仍是明文的产物，不做承诺。
+  privacyExposure: () => request<{
+    data_dir: string
+    platform: string
+    verdict: 'clean' | 'exposed'
+    gaps: string[]
+    at_rest: { available: boolean; scheme: string }
+    resume_uploads: { total: number; protected: number; plaintext: number }
+    resume_rows: { total: number; protected: number }
+    disk_encryption: { checked: boolean; protected: boolean | null; source: string | null }
+  }>('/api/privacy/exposure'),
   updateConfig: (data: Record<string, any>) =>
     request('/api/config', { method: 'POST', body: JSON.stringify(data) }),
   modelsLayout: (data: {
@@ -541,6 +611,17 @@ export const api = {
   askFromServerScreens: (images: string[]) =>
     request('/api/ask-from-server-screens', { method: 'POST', body: JSON.stringify({ images }) }),
   getSttStatus: () => request('/api/stt/status'),
+  // 本地语音识别组件：状态 / 后台安装 / 卸载，三者返回同一份状态。
+  getLocalAsrPack: () => request<LocalAsrPackStatus>('/api/stt/local-pack'),
+  installLocalAsrPack: (model?: string) => {
+    const trimmed = (model ?? '').trim()
+    return request<LocalAsrPackStatus>('/api/stt/local-pack/install', {
+      method: 'POST',
+      body: JSON.stringify(trimmed ? { model: trimmed } : {}),
+    })
+  },
+  uninstallLocalAsrPack: () =>
+    request<LocalAsrPackStatus>('/api/stt/local-pack/uninstall', { method: 'POST', body: '{}' }),
   askFromServerScreenRegion: (region: { left: number; top: number; width: number; height: number }) =>
     request('/api/ask-from-server-screen-region', { method: 'POST', body: JSON.stringify(region) }),
   checkModelsHealth: () => request('/api/models/health', { method: 'POST' }),
@@ -752,10 +833,21 @@ export const api = {
     }),
 
   // Mock interview practice
-  prepPracticeStart: (spaceId: number, rounds = 5) =>
-    request<{ practice_id: string; rounds: number; question: PrepPracticeQuestion }>(
+  prepPracticeStart: (
+    spaceId: number,
+    rounds = 5,
+    options: {
+      round_type?: string
+      persona?: string
+      demeanor?: string
+      difficulty?: string
+      question_bank_ids?: number[]
+      panel_personas?: Array<{ role: string; demeanor?: string; domain?: string }>
+    } = {},
+  ) =>
+    request<{ practice_id: string; rounds: number; question: PrepPracticeQuestion; weak_points?: string[]; gap_focus?: string[]; config?: Record<string, unknown> }>(
       '/api/prep/practice/start',
-      { method: 'POST', body: JSON.stringify({ space_id: spaceId, rounds }) },
+      { method: 'POST', body: JSON.stringify({ space_id: spaceId, rounds, ...options }) },
     ),
   prepPracticeAnswer: (practiceId: string, answer: string) =>
     request<PrepPracticeAnswerResult>(`/api/prep/practice/${practiceId}/answer`, {
@@ -890,19 +982,45 @@ export const api = {
   // R2 Human Coach (candidate side)
   coachSessions: () =>
     request<{ sessions: Array<Record<string, unknown>>; public_relay: string }>('/api/coach/sessions'),
-  coachCreate: (body: {
-    session_kind: 'practice' | 'live' | 'conversation'
-    target_session_id?: string
-    permissions: Record<string, boolean>
-    lan?: boolean
-    ttl_min?: number
-  }) =>
+  coachCreate: (body: { session_kind: 'practice' | 'live' | 'conversation'; target_session_id?: string; permissions: Record<string, boolean>; lan?: boolean; ttl_min?: number }) =>
     request<{ id: string; urls: Record<string, string>; public_relay: string }>('/api/coach/sessions', {
       method: 'POST',
       body: JSON.stringify(body),
     }),
   coachRevoke: (id: string) =>
     request<{ id: string; revoked: boolean }>(`/api/coach/sessions/${encodeURIComponent(id)}/revoke`, { method: 'POST', body: '{}' }),
+
+  // v1.3/v1.4 goal-centered product experience
+  productGoals: () => request<{ items: ProductGoal[] }>('/api/product/goals'),
+  productGoal: (goalId: number) => request<ProductGoal>(`/api/product/goals/${goalId}`),
+  productPatchGoal: (goalId: number, body: Partial<Pick<ProductGoal, 'stage' | 'interview_round' | 'next_interview_at' | 'next_focus' | 'offer'>>) =>
+    request<ProductGoal>(`/api/product/goals/${goalId}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  productQuickNotes: (goalId?: number) =>
+    request<{ items: QuickNote[] }>(`/api/product/quick-notes${goalId != null ? `?goal_id=${goalId}` : ''}`),
+  productCreateQuickNote: (body: { title: string; content?: string; scope?: string; goal_id?: number | null; pinned?: boolean }) =>
+    request<QuickNote>('/api/product/quick-notes', { method: 'POST', body: JSON.stringify(body) }),
+  productPatchQuickNote: (id: number, body: Partial<QuickNote>) =>
+    request<QuickNote>(`/api/product/quick-notes/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  productDeleteQuickNote: (id: number) =>
+    request<{ ok: boolean }>(`/api/product/quick-notes/${id}`, { method: 'DELETE' }),
+  productQuestionBanks: () => request<{ items: QuestionBank[] }>('/api/product/question-banks'),
+  productCreateQuestionBank: (body: { name: string; scope?: string; role?: string; company?: string; source_type?: string }) =>
+    request<QuestionBank>('/api/product/question-banks', { method: 'POST', body: JSON.stringify(body) }),
+  productQuestionBank: (id: number) => request<QuestionBank>(`/api/product/question-banks/${id}`),
+  productAddQuestion: (bankId: number, body: { question: string; category?: string; difficulty?: string; origin?: string; source_url?: string }) =>
+    request<QuestionBankItem>(`/api/product/question-banks/${bankId}/items`, { method: 'POST', body: JSON.stringify(body) }),
+  productPins: (params?: { sessionId?: string; goalId?: number }) => {
+    const q = new URLSearchParams()
+    if (params?.sessionId) q.set('session_id', params.sessionId)
+    if (params?.goalId != null) q.set('goal_id', String(params.goalId))
+    return request<{ items: PinMoment[] }>(`/api/product/pins${q.size ? `?${q}` : ''}`)
+  },
+  productCreatePin: (body: { session_id?: string; goal_id?: number | null; turn_id?: string; label?: string; question?: string; transcript_excerpt?: string; note?: string }) =>
+    request<PinMoment>('/api/product/pins', { method: 'POST', body: JSON.stringify(body) }),
+  productEvent: (name: string, body: { goal_id?: number | null; session_id?: string; payload?: Record<string, unknown> } = {}) =>
+    request<{ ok: boolean }>('/api/product/events', { method: 'POST', body: JSON.stringify({ name, ...body }) }),
+  productEventSummary: (goalId?: number) =>
+    request<{ events: Record<string, number> }>(`/api/product/events/summary${goalId != null ? `?goal_id=${goalId}` : ''}`),
 }
 
 /** Shared transport for sibling API modules (lib/productApi.ts). */

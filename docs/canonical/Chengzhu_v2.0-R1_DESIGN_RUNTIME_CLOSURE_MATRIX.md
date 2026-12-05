@@ -29,13 +29,13 @@ V2_DESIGN_COMPLETE = TRUE
 V2_CONTRACT_COMPLETE = TRUE
 V2_RUNTIME_AVAILABLE = TRUE
 V2_BETA_PACKAGED_ENGINEERING_EVIDENCE = TRUE
-V2_BETA_PRERELEASE_PUBLISHED = TRUE
+V2_BETA_PRERELEASE_CANDIDATE = TRUE
 V2_PRODUCTIZED_RELEASE = FALSE
 REAL_CONVERSATION_USER_EVIDENCE_PENDING = TRUE
 PMF_PROVEN = FALSE
 ```
 
-`RUNTIME_AVAILABLE` 只说明存在真实 route / persistence / UI / runtime path。当前主线已经具备 Windows packaged Conversation Beta engineering evidence 与独立 screenshot evidence，并且 `v2.0.0-beta.2` 已于 2026-10-09 公开发布为 GitHub Prerelease；tag/source SHA = `cac605edf413ec248babf02ea9f73da708d156f8`，Stable Latest 仍为 v1.4.2。这仍不等于 stable v2，也不等于真实用户价值已经验证。
+`RUNTIME_AVAILABLE` 只说明存在真实 route / persistence / UI / runtime path。当前主线已经进一步具备 Windows packaged Conversation Beta engineering evidence 与独立 screenshot evidence，因此允许进入 `v2.0.0-beta.2` prerelease candidate；这仍不等于 stable v2，也不等于真实用户价值已经验证。
 
 ---
 
@@ -295,7 +295,7 @@ Conversation State
 → Guidance(kind / expression_action / text / source / reason)
 ```
 
-Expression Plan 已成为 Guidance 的 service-boundary 派生 read model：SHOWN 与 SILENT 都返回 `action / kind / target / source / warnings / render_as / suppression`；target 只来自 explicit frozen participant selection，清空选择会清除旧 target。它不建立第二套持久化 truth table；长期审计仍以 Guidance event + frozen Session Pack 为准。
+Expression Plan 是 Guidance 的派生展示层，不建立第二套持久化 truth table；长期审计仍以 Guidance event + frozen Session Pack 为准。
 
 ---
 
@@ -425,6 +425,13 @@ Audio retention = OFF
 
 Local processing 对可能进入 remote STT 的配置 fail-closed；Capture start 会重新校验，防止 Preflight 后配置变化绕过 policy。
 
+MANUAL Screen Context 的 vision route 也按同一原则解析并冻结：
+- LOCAL + remote vision route → fail-closed；
+- Session Pack 冻结 vision fingerprint；
+- 会中 provider / model / base URL 改变 → 当前 Session 拒绝继续抓屏；
+- 原始 screenshot 只在内存中进入 vision，product.db / export 仅保留提取文本 + image hash + model/route provenance；
+- Screen Context observation = OBSERVED_NOT_CONFIRMED，不能直接成为 Decision / Commitment truth。
+
 ---
 
 # 12. Continue / Reviewed Write-back
@@ -538,9 +545,9 @@ reviewed output evidence
 
 ---
 
-# 14. 当前明确 blocked / future-runtime 项
+# 14. Runtime / External Boundary Matrix
 
-以下不是“忘了实现”，而是当前证据边界要求不能假装已生效：
+这里同时列出“已经有真实 runtime、但成熟度仍受发布/真人证据门禁约束”的能力，以及真正 NOT WIRED / FUTURE 的外部能力。不要把两者统称为 blocked。
 
 | 能力 | 当前状态 | 为什么不伪装 |
 | --- | --- | --- |
@@ -556,12 +563,36 @@ reviewed output evidence
 | Google Drive / Docs provider | RUNTIME_AVAILABLE_OPT_IN · REAL ACCOUNT EVIDENCE PENDING | read-only `docs.read` concrete adapter；显式 folder FULL_TARGET_REFRESH；Docs/Slides text export、Sheets first-sheet CSV partial truth、binary metadata-only truth；默认关闭；没有真实 Google account replay 前不得声明 account connected |
 | Gmail send-only provider | RUNTIME_AVAILABLE_OPT_IN · REAL ACCOUNT / OAUTH VERIFICATION EVIDENCE PENDING | 只实现 reviewed `email.send`；OIDC identity = `openid + email`，mailbox scope = `gmail.send`；不实现 mail.read/inbox sync；`gmail.send` 属 Google Sensitive scope，公共/稳定 provider 仍需适用的 OAuth app verification；没有真实 Gmail account replay 前不得声明邮件已发出 |
 | Microsoft To Do provider | RUNTIME_AVAILABLE_OPT_IN · REAL ACCOUNT EVIDENCE PENDING | 只实现 reviewed `task.create`；delegated `Tasks.ReadWrite`；opaque env credential；default/显式 task-list target；无 Outlook/Calendar/Files/read sync；没有真实 Microsoft account replay 前不得宣称真实 Task 已创建 |
-| Local Markdown / Obsidian Decision Log provider | RUNTIME_AVAILABLE_OPT_IN · LOCAL EVIDENCE | reviewed `decision_log.write` concrete adapter；root 只经 env ref 解析；relative .md only；symlink/root-escape fail-closed；atomic replace + execution marker idempotency；不读取 vault |
 | MCP provider | NOT CONFIGURED | capability contract 已定义；没有 concrete adapter/auth/account/runtime evidence 就不能宣称可用 |
-| Reviewed write-back execution boundary | RUNTIME_AVAILABLE | reviewed Draft → exact connection → Execution Request → second Execute → provider result；GitHub `issue.create`、Gmail `email.send`、Microsoft To Do `task.create` 与 Local Markdown `decision_log.write` 均有 concrete adapter；UNKNOWN_OUTCOME 仍只能经 provider-side reconciliation |
-| Real external action evidence | PARTIAL · GITHUB TEST-ACCOUNT PASS | GitHub 已有 2026-10-11 专用测试账号真实 issue.create evidence；Google Calendar / Drive / Gmail / Microsoft To Do 仍缺本机真实账号 replay；mock/FakeAdapter 仍只证明边界逻辑 |
+| External task/email/issue write-back execution boundary | RUNTIME_AVAILABLE | reviewed Draft → exact account → Execution Request → second Execute → provider result；UNKNOWN_OUTCOME 只能经 provider-side reconciliation；GitHub `issue.create`、Gmail `email.send`、Microsoft To Do `task.create` 已有 opt-in real adapter，Decision Log provider 仍 fail-closed |
+| Real external action evidence | NOT AVAILABLE | 只有 provider 真连接并返回 SUCCEEDED 后才能形成；mock/FakeAdapter 只证明边界逻辑 |
 | 自动 participant chat notice / watermark | NOT WIRED | 当前只记录 user transparency plan |
 | Organization / shared team truth registry | FUTURE | 必须在个人 v2 真实验证后再做 |
+| Native interactive Windows BrowserWindow visual acceptance | EXTERNAL EVIDENCE GATE | hosted runner 可诚实 fallback；真实 `BrowserWindow.capturePage()` / human visual acceptance 仍需本机交互桌面 replay，见 GitHub issue #34 |
+
+---
+
+# 14.5 Derived Conversation State
+
+Conversation State 已有真实 runtime read model，但不是独立可写数据库真值：
+
+- Session status → PREPARE / PARTICIPATE / CONTINUE；
+- session state → current topic / user speaking / audience context / last guidance；
+- current Session Items；
+- reviewed longitudinal Open Threads。
+
+Live Session Pulse 可读取该状态。
+
+规则：
+
+```text
+derived state view
+!= Conversation Item truth
+!= Open Thread truth
+!= new persistence authority
+```
+
+这避免 Expression Planner / UI / diagnostics 各自维护一套可漂移状态。
 
 ---
 
@@ -691,12 +722,20 @@ PR #19 的 CI 必须同时通过：
 - shared Interview regressions；
 - ci-gate。
 
-代码闭环 checkpoint：
+历史 PR #19 代码闭环 checkpoint：
 
 ```text
-CODE_CLOSURE_HEAD = 873e92f98e357f49358fd6b04a4c440ec43f6750
-CODE_CLOSURE_CI_RUN = 37571903716
-CODE_CLOSURE_CI_GATE = PASS
+PR19_CODE_CLOSURE_HEAD = 873e92f98e357f49358fd6b04a4c440ec43f6750
+PR19_CODE_CLOSURE_CI_RUN = 37571903716
+PR19_CODE_CLOSURE_CI_GATE = PASS
+```
+
+当前 pure-repo closure baseline：
+
+```text
+CURRENT_MAIN_CLOSURE_HEAD = 383978fa480aac35d214dce3fa4e9fa5ebb17118
+CURRENT_MAIN_CI_RUN = 37901753321
+CURRENT_MAIN_CI_GATE = PASS
 ```
 
 该 run 已通过：
@@ -714,17 +753,7 @@ CODE_CLOSURE_CI_GATE = PASS
 
 PR #19 已合并到 main。post-merge 对象闭环由 PR #24 承接；PR #24 只包含 Open Thread Resolve / derived Conversation State / Expression Plan truth-boundary 及其测试/文档增量。它必须以自己的 final-head CI 作为合并证据。
 
-PR #19 之后，main 已继续补齐：
-
-- Conversation Beta packaged smoke；
-- Windows packaged Conversation UI evidence；
-- 独立 Conversation screenshot evidence；
-- clean-install / installed-layout release gate；
-- human-label evaluation tooling；
-- schema v7 Manual Screen Context；
-- long-lived Open Thread provenance correctness。
-
-因此当前发布层允许升级为：
+即使最终 PR 全绿并合并，也仍然：
 
 ```text
 V2_BETA_PACKAGED_ENGINEERING_EVIDENCE = TRUE
@@ -734,9 +763,7 @@ REAL_CONVERSATION_USER_EVIDENCE_PENDING = TRUE
 PMF_PROVEN = FALSE
 ```
 
-`v2.0.0-beta.2` 已通过 public prerelease 发布门禁并以 GitHub `prerelease=true` 发布；tag/source SHA 精确等于 `cac605edf413ec248babf02ea9f73da708d156f8`，Stable Latest 仍为 v1.4.2。允许写 `V2_BETA_PRERELEASE_PUBLISHED = TRUE`。Stable v2 仍保留独立门禁。
-
-Public prerelease provenance：`docs/releases/V2_0_0_BETA_2_PUBLICATION_PROVENANCE.md`。
+`v2.0.0-beta.2` 必须通过与 stable 相同的 exact-SHA / installer / portable / SHA256 / download-back / provenance gate，并以 GitHub `prerelease=true, latest=false` 发布。只有 public prerelease 真正完成后，才允许写 `V2_BETA_PRERELEASE_PUBLISHED = TRUE`。Stable v2 仍保留独立门禁。
 
 ---
 
@@ -755,11 +782,10 @@ PR #19 合并后的最终仓库审计只关闭**不依赖外部系统、Windows 
 
 以下仍保持 external/productization gate，不得为了“全做完”伪实现：
 
-- MCP adapter + server/auth runtime；Microsoft To Do adapter 已存在，但真实 Microsoft account replay 仍是 external gate；
-- Google Calendar / Google Drive / Gmail / Microsoft To Do 的真实账户 authorization / real provider replay；GitHub 专用测试账号 replay 已 PASS，但任意用户连接仍必须逐账户验证；
-- external Calendar/meeting discovery；
+- Calendar / Mail / Docs / project tracker connector；
+- OS notification/discovery；
 - Human Coach real-session evidence；
-- cross-provider real external action evidence（GitHub test-account issue.create 已有真实证据；其余 provider success 仍必须来自各自真实 adapter/account）；
+- actual external write-back execution；
 - participant auto chat notice / watermark；
 - Windows v2 stable packaged release；
 - real-user validation。
@@ -794,16 +820,16 @@ stable packaged/release/security/public-truth review 仍是独立门禁。
 
 ---
 
-# 18. 本 PR 的闭环定义
+# 18. Closure Acceptance Definition
 
-PR #19 可以被称为 **v2 Design/Runtime Closure**，仅当：
+历史 PR #19 完成第一轮 **v2 Design/Runtime Closure**；当前仓库只允许继续沿用该结论，因为后续 main 的 pure-repo closure baseline 同样满足以下条件：
 
 - canonical 与 runtime truth 一致；
 - 本矩阵每个 `RUNTIME_AVAILABLE` 项都有代码/测试证据；
 - 不存在“表存在但没有生命周期语义”的一等对象；
 - AI candidate 与 reviewed continuity 明确分层；
 - mutable Space 与 frozen Session Pack 明确分层；
-- external/unwired 能力 fail-closed；
+- external/unwired 能力 fail-closed；Integration Boundary 可用不等于 provider 已连接；
 - README 不夸大 release / validation；
 - CI 全绿。
 
@@ -930,7 +956,7 @@ V2_PACKAGED_WINDOWS     = TRUE   (installer + portable 重新构建 + SHA256SUMS
                                   clean-install replay，PATH 中无 Python/Node)
 V2_CONNECTOR_RUNTIME    = PARTIAL (GitHub 真实账号 replay PASS；Google Calendar / Drive /
                                   Gmail / Microsoft To Do = BLOCKED_ACCOUNT，本机无凭据)
-V2_PUBLIC_BETA           = v2.0.0-beta.5 @ 3c29112b6256d78f26c7d70670b558c6c24d6a3b
+V2_PUBLIC_BETA           = v2.0.0-beta.3 @ b0cbfb628a5fc224c571288b92576992fa25dc77
 V2_PRODUCTIZED_RELEASE  = FALSE  (只有 prerelease；stable promotion 需要真实用户证据)
 REAL_USER_VALIDATED     = FALSE  (BLOCKED_HUMAN_EVIDENCE · PMF_PROVEN = FALSE)
 ```
@@ -939,13 +965,13 @@ REAL_USER_VALIDATED     = FALSE  (BLOCKED_HUMAN_EVIDENCE · PMF_PROVEN = FALSE)
 而完全无法启动（已修复 + packaging 回归测试）；grounded retrieval 把 `3 days` 错误命中到
 `30 days`（已修复 + 4 组判别 token 回归测试）；一个负载相关的单元测试假红（按真实契约修正同步条件）。
 
-公开 Beta 已推进到 `v2.0.0-beta.5` prerelease；beta.5 继承 beta.4 已发布的 schema v10–v12 Pilot Evidence Bridge、Direct Question provenance、feedback retention integrity 与 auto-runtime Guidance/SILENT evidence，并进一步打包 dependency-security hardening 与 Stable Promotion Policy v4 authorized-cohort binding。下一阶段不再通过继续堆 Beta 功能冒充验证，而应优先获取 Project Sync / Design Review 真实用户证据与 Google / Microsoft real-account evidence。仍不声明 stable。
+公开 Beta 已推进到 `v2.0.0-beta.3` prerelease；下一阶段不再通过继续堆 Beta 功能冒充验证，而应优先获取 Project Sync / Design Review 真实用户证据与 Google / Microsoft real-account evidence。仍不声明 stable。
 
 ---
 
 ## Pilot Evidence Bridge closure · 2026-10-11
 
-beta.3 公开后，下一阶段工程目标从“继续增加 Conversation 功能”切换为“可信地采集真实 pilot 证据”。下列闭环最初在 beta.3 之后的源码阶段完成；它们现已随 `v2.0.0-beta.4` 进入公开 packaged prerelease：
+beta.3 公开后，下一阶段工程目标从“继续增加 Conversation 功能”切换为“可信地采集真实 pilot 证据”。当前源码 runtime 已新增以下闭环；它们尚未进入已发布 beta.3 二进制：
 
 ```text
 PRODUCT_SCHEMA_VERSION = 10
@@ -983,8 +1009,8 @@ Stable Promotion Policy v3 对每个指标同时冻结可接受 `allowed_label_s
 因此当前状态仍为：
 
 ```text
-V2_PUBLIC_BETA = v2.0.0-beta.5
-PILOT_EVIDENCE_CAPTURE_RUNTIME = PACKAGED_BETA_AVAILABLE
+V2_PUBLIC_BETA = v2.0.0-beta.3
+PILOT_EVIDENCE_CAPTURE_RUNTIME = SOURCE_READY_PENDING_RELEASE
 PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW = FALSE
 V2_STABLE_RELEASE = FALSE
 REAL_USER_VALIDATED = FALSE
@@ -1028,7 +1054,7 @@ final transcript
 → source-aware stable readiness
 ```
 
-这关闭的是 **evaluation reproducibility / provenance gap**，不是产品价值证据。schema v10/v11 的 Pilot Evidence Bridge 已随 `v2.0.0-beta.4` 进入公开下载；Stable v2 / REAL_USER_VALIDATED / PMF 状态不变。
+这关闭的是 **evaluation reproducibility / provenance gap**，不是产品价值证据。已发布 `v2.0.0-beta.3` 仍不包含 schema v10/v11 的 Pilot Evidence Bridge；这些能力进入公开下载需要新的 prerelease candidate。Stable v2 / REAL_USER_VALIDATED / PMF 状态不变。
 
 
 ---
@@ -1161,96 +1187,32 @@ authorized Project Sync / Design Review pilot
 
 ---
 
-## Stable evidence cohort-binding closure · 2026-10-12
+## Post-beta.4 dependency security hardening candidate · 2026-10-12
 
-继续审计 policy-v3 evaluator 后发现：旧 pilot manifest 只保存手填的 `distinct_users / sessions / cross_session_spaces` 数字，而 human-report 没有可供 Stable Gate 交叉验证的 Session cohort；同时 metrics 总分可包含首发目标之外的 Conversation Profile。两份各自“看起来有效”的证据理论上可以被错误拼接。
-
-当前源码 evaluator 收口为：
+beta.4 已经把 Pilot Evidence Bridge / schema v10–v12 / retention integrity / Stable Promotion Policy v3 带入公开 packaged prerelease。其后的 main 变更不再扩大 Conversation 功能，而是收口 build/release dependency security：
 
 ```text
-STABLE_PROMOTION_POLICY = v2.0-R1-stable-promotion-4
-NUMERICAL_THRESHOLDS_CHANGED_FROM_V3 = FALSE
+PUBLISHED_BETA = v2.0.0-beta.4
+PUBLISHED_BETA_SOURCE = 0e1d89ad381a93c1dcd9725418d9cbd5b3c71fcc
 
-HUMAN_REPORT_CONTRACT = v2.0-R1-human-eval-4
-PILOT_MANIFEST_CONTRACT = v2.0-R1-pilot-cohort-2
-
-HAND_ENTERED_PROFILE_COUNTS = FORBIDDEN
-PROFILE_COUNTS = DERIVED_FROM_ENUMERATED_SESSIONS
-LOCAL_PSEUDONYMOUS_USER_REF = REQUIRED
-TIMEZONE_AWARE_PILOT_PERIOD = REQUIRED
-
-HUMAN_LABEL_SESSION_MEMBERSHIP =
-  exact session_id + profile + space_id match
-
-STABLE_METRIC_PROFILES =
-  PROJECT_SYNC + DESIGN_REVIEW
-EACH_STABLE_METRIC_REQUIRES_BOTH_LAUNCH_PROFILES = TRUE
-
-OUT_OF_SCOPE_PROFILE_SCORE_INFLATION = FORBIDDEN
-REAL_USER_IDENTITY_SYSTEM_VERIFIED = FALSE
-REAL_USER_VALIDATED = FALSE
-PMF_PROVEN = FALSE
-```
-
-manifest 的 `user_ref` 只是本地匿名代号；这条链提高的是 evidence consistency / auditability，不把 Chengzhu 变成身份认证系统，也不替代 `AUTHORIZED_REAL_USE` attestation。
-
-公开 `v2.0.0-beta.4` 的 publication provenance 仍然正确记录其发布时的 Stable Promotion Policy v3。policy v4 最初是 **post-beta.4 evaluator hardening**，现已随 `v2.0.0-beta.5` 进入公开 packaged prerelease；仍不得倒写成 beta.4 binary/source 已包含的能力。
-
-因此成熟度仍保持：
-
-```text
-V2_PUBLIC_BETA = v2.0.0-beta.5
-PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW = FALSE
-V2_STABLE_RELEASE = FALSE
-REAL_USER_VALIDATED = FALSE
-PMF_PROVEN = FALSE
-```
-
-
----
-
-## Beta.5 publication closure · 2026-10-12
-
-beta.4 publication 后完成的 dependency-security 与 Stable evaluator cohort-binding hardening 已经通过新的 exact-SHA release cycle 进入公开 Beta：
-
-```text
-PUBLIC_BETA_TAG = v2.0.0-beta.5
-PUBLIC_BETA_SOURCE_SHA = 3c29112b6256d78f26c7d70670b558c6c24d6a3b
-PUBLIC_BETA_PRERELEASE = TRUE
-PUBLIC_BETA_DRAFT = FALSE
-STABLE_LATEST = v1.4.2
-
-MAIN_CI_923 = SUCCESS
-RELEASE_RUN_316 = SUCCESS
-TAG_SOURCE_INVARIANT = PASS
-DOWNLOAD_BACK_SHA256 = PASS
-DOWNLOADED_INSTALLER_REPLAY = PASS
-PACKAGED_SMOKE = PASS
-POST_PUBLISH_METADATA_REGRESSION = PASS
-DOWNLOAD_BACK_VERIFICATION_ARTIFACT = PASS
+NEXT_BETA_CANDIDATE = v2.0.0-beta.5
+CANDIDATE_PURPOSE = SECURITY_HARDENING_ONLY
 
 FRONTEND_PRODUCTION_HIGH_CRITICAL = 0
 DESKTOP_FULL_HIGH_CRITICAL = 0
 ELECTRON_RUNTIME_BLOCKING = 0
+
 ELECTRON_BUILDER = 26.17.0
 VITE = 6.4.4
 
-STABLE_PROMOTION_POLICY = v2.0-R1-stable-promotion-4
-HUMAN_REPORT_CONTRACT = v2.0-R1-human-eval-4
-PILOT_MANIFEST_CONTRACT = v2.0-R1-pilot-cohort-2
-HAND_ENTERED_PROFILE_COUNTS = FORBIDDEN
-AUTHORIZED_COHORT_SESSION_BINDING = REQUIRED
-OUT_OF_SCOPE_PROFILE_SCORE_INFLATION = FORBIDDEN
-
+TAILWIND3_DEV_BUILD_FINDINGS = TRACKED_NOT_RECLASSIFIED_AS_RUNTIME
 PRODUCT_FEATURE_SCOPE_CHANGE = NONE
-PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW = FALSE
-V2_STABLE_RELEASE = FALSE
+STABLE_V2 = FALSE
 REAL_USER_VALIDATED = FALSE
 PMF_PROVEN = FALSE
 ```
 
-Publication provenance:
-[`docs/releases/V2_0_0_BETA_5_PUBLICATION_PROVENANCE.md`](../releases/V2_0_0_BETA_5_PUBLICATION_PROVENANCE.md).
+beta.5 的作用是让后续真实 Project Sync / Design Review pilot 使用与 hardened main 一致的 Windows 二进制。它不是通过增加功能来替代真实验证。
 
 beta.5 的目的已经完成：后续真实 Project Sync / Design Review pilot 可以使用与当前 hardened runtime、scope-aware dependency-security gate 和 Stable Promotion Policy v4 cohort contract 一致的 Windows prerelease。
 
@@ -1404,10 +1366,11 @@ init workspace
 
 This is post-beta.5 source-side operator tooling. It does not change the already-published beta.5 binaries and does not justify beta.6 by itself. Its purpose is to make the first real Project Sync / Design Review pilot reproducible without manual JSON assembly.
 
-Current truth remains:
+That source-side operator state has now been packaged into the later beta.6 release cycle. Current truth is:
 
 ```text
-V2_PUBLIC_BETA = v2.0.0-beta.5
+V2_PUBLIC_BETA = v2.0.0-beta.6
+V2_PUBLIC_BETA_SOURCE_SHA = 38a70b719b2d5b0c9e8273e6a908fed9229ab706
 PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW = FALSE
 V2_STABLE_RELEASE = FALSE
 REAL_USER_VALIDATED = FALSE

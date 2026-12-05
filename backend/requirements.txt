@@ -1,4 +1,12 @@
-fastapi>=0.104.0,<1.0
+# FastAPI's own telemetry middleware calls opentelemetry's get_logger; from
+# opentelemetry 1.46 that parameter is keyword-only, and fastapi 0.165 still
+# passes it positionally. The result is a TypeError on *every request*, which a
+# fresh install of this file produced on 2026-12-04 while the pinned dev
+# environment served fine - i.e. the app would not start for a new user.
+# Both sides are pinned to the combination the test suite runs against. Lift the
+# fastapi pin only after checking that the opentelemetry call still matches.
+fastapi==0.143.3
+opentelemetry-api==1.45.1  # transitive via fastapi telemetry; pinned on purpose
 uvicorn[standard]>=0.24.0,<1.0
 websockets>=12.0,<15.0
 python-multipart>=0.0.6,<1.0

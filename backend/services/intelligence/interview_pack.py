@@ -28,6 +28,8 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from core.logger import get_logger
+from services.intelligence.policy import resolve_policy_mode
+
 
 _log = get_logger("intelligence.interview_pack")
 
@@ -328,7 +330,7 @@ def build_pack_payload(
             else {"mode": "all_enabled", "paths": []}
         ),
         "voice_profile": (voice or {}).get("profile") or {},
-        "ai_policy": str(ai_policy or getattr(cfg, "ai_policy_mode", "AI_ALLOWED") or "AI_ALLOWED").upper(),
+        "ai_policy": resolve_policy_mode(ai_policy or getattr(cfg, "ai_policy_mode", "")).value,
         "human_assistance_policy": normalize_policy(
             human_assistance_policy or getattr(cfg, "human_assistance_policy", ""),
             HUMAN_ASSISTANCE_POLICIES,
@@ -454,7 +456,7 @@ def ephemeral_pack(session_id: str, cfg) -> InterviewPack:
         "stories": [],
         "job": {},
         "selected_kb": {"mode": "all_enabled", "paths": []},
-        "ai_policy": str(getattr(cfg, "ai_policy_mode", "AI_ALLOWED") or "AI_ALLOWED").upper(),
+        "ai_policy": resolve_policy_mode(getattr(cfg, "ai_policy_mode", "")).value,
         "human_assistance_policy": normalize_policy(
             getattr(cfg, "human_assistance_policy", ""), HUMAN_ASSISTANCE_POLICIES, "HUMAN_PRACTICE_ONLY"
         ),
@@ -471,5 +473,10 @@ def resolve_live_pack(session_id: str, cfg) -> InterviewPack:
         frozen = load_frozen_pack(session_id)
     except Exception as exc:  # noqa: BLE001
         _log.warning("load frozen pack failed session=%s: %s", session_id, exc)
-        frozen = None
+        # The session stays usable on the config value, but it says so: the live
+        # policy gate refuses to generate from a pack it could not read, so a
+        # storage error is not a way to widen a policy.
+        degraded = ephemeral_pack(session_id, cfg)
+        degraded.payload["pack_read_failed"] = True
+        return degraded
     return frozen or ephemeral_pack(session_id, cfg)

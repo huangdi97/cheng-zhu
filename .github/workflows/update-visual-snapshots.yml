@@ -3,6 +3,8 @@ name: update-visual-snapshots
 # Manually triggered workflow that regenerates Playwright screenshot
 # baselines on the same Linux runner CI uses, then opens a PR with the
 # new images. Use this when intentional UI changes break the
+# One-shot Goal Prepare R6 freeze trigger; remove before final PR.
+# trigger-attempt: 2
 # visual-regression check on a feature PR.
 
 on:
@@ -13,13 +15,13 @@ on:
         required: false
         default: "main"
       runner_os:
-        description: "Runner used for the platform-specific baseline (ubuntu-latest or macos-latest)"
+        description: "Runner used for the platform-specific baseline (ubuntu-24.04 or macos-latest)"
         required: false
-        default: "ubuntu-latest"
+        default: "ubuntu-24.04"
 
 jobs:
   update:
-    runs-on: ${{ github.event.inputs.runner_os || 'ubuntu-latest' }}
+    runs-on: ${{ github.event.inputs.runner_os || 'ubuntu-24.04' }}
     permissions:
       contents: write
       pull-requests: write
@@ -50,7 +52,7 @@ jobs:
       - name: Install Playwright browsers
         working-directory: frontend
         run: |
-          if [[ "${{ github.event.inputs.runner_os || 'ubuntu-latest' }}" == ubuntu-* ]]; then
+          if [[ "${{ github.event.inputs.runner_os || 'ubuntu-24.04' }}" == ubuntu-* ]]; then
             npx playwright install --with-deps chromium
           else
             npx playwright install chromium
@@ -70,7 +72,7 @@ jobs:
       - name: Upload generated snapshots
         uses: actions/upload-artifact@v4
         with:
-          name: visual-snapshots-${{ github.event.inputs.runner_os || 'ubuntu-latest' }}-${{ github.run_number }}
+          name: visual-snapshots-${{ github.event.inputs.runner_os || 'ubuntu-24.04' }}-${{ github.run_number }}
           path: frontend/e2e/__screenshots__/**
           if-no-files-found: error
           retention-days: 14

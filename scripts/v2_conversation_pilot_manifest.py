@@ -10,7 +10,8 @@ A final AUTHORIZED_REAL_CONVERSATION_PILOT manifest requires:
 - every required --attest value supplied by the operator;
 - explicit --critical-incidents;
 - only ended PROJECT_SYNC / DESIGN_REVIEW sessions selected from product.db;
-- each selected Session has consent acknowledgement and a matching Frozen Session Pack.
+- each selected Session has consent acknowledgement and a matching Frozen Session Pack;
+- every selected Session in one Conversation Space binds to the same pseudonymous user_ref.
 
 No transcript text, participant names, Space titles, or other content is copied
 into the manifest. user_ref is a local pseudonymous cohort key, not identity
@@ -34,6 +35,7 @@ FINAL_EVIDENCE_TYPE = "AUTHORIZED_REAL_CONVERSATION_PILOT"
 DRAFT_EVIDENCE_TYPE = "DRAFT_AUTHORIZED_REAL_CONVERSATION_PILOT"
 REQUIRED_PROFILES = ("PROJECT_SYNC", "DESIGN_REVIEW")
 CROSS_SESSION_SPACE_MIN_SESSIONS = 3
+CROSS_SESSION_SPACE_USER_BINDING = "SINGLE_PSEUDONYMOUS_USER_REF"
 REQUIRED_ATTESTATIONS = (
     "AUTHORIZED_REAL_USE",
     "NO_SYNTHETIC_ROWS_IN_HUMAN_EVAL",
@@ -94,6 +96,19 @@ def validated_session_fact(row: dict[str, Any], session_id: str) -> dict[str, An
 
     frozen_space = payload.get("space") if isinstance(payload.get("space"), dict) else {}
     frozen_policy = payload.get("policy") if isinstance(payload.get("policy"), dict) else {}
+    frozen_runtime_provenance = (
+        payload.get("runtime_provenance")
+        if isinstance(payload.get("runtime_provenance"), dict)
+        else {}
+    )
+    try:
+        row_runtime_provenance = json.loads(
+            str(row.get("runtime_provenance_json") or "{}")
+        )
+    except (TypeError, ValueError, json.JSONDecodeError) as exc:
+        raise ValueError(f"{session_id}: Session runtime provenance 不是有效 JSON") from exc
+    if not isinstance(row_runtime_provenance, dict):
+        raise ValueError(f"{session_id}: Session runtime provenance 结构无效")
 
     row_space_id = str(row.get("space_id") or "")
     row_profile = str(row.get("template") or "").upper()
@@ -122,6 +137,8 @@ def validated_session_fact(row: dict[str, Any], session_id: str) -> dict[str, An
         mismatches.append("assistance_mode")
     if frozen_consent != row_consent:
         mismatches.append("consent_ack")
+    if frozen_runtime_provenance != row_runtime_provenance:
+        mismatches.append("runtime_provenance")
     if mismatches:
         raise ValueError(
             f"{session_id}: Session row 与 Frozen Session Pack 不一致: "
@@ -143,6 +160,7 @@ def validated_session_fact(row: dict[str, Any], session_id: str) -> dict[str, An
         "frozen_pack_id": frozen_pack_id,
         "frozen_pack_digest": stored_digest,
         "frozen_pack_payload_digest_verified": True,
+        "runtime_provenance": row_runtime_provenance,
     }
 
 
@@ -188,7 +206,7 @@ def _session_rows(db: Path, session_ids: Iterable[str]) -> dict[str, dict[str, A
         rows = conn.execute(
             "SELECT s.id, s.space_id, s.template, s.status, s.started_at, s.ended_at, "
             "s.capture_mode, s.processing_mode, s.assistance_mode, "
-            "s.consent_ack, s.pack_id, p.id AS frozen_pack_id, "
+            "s.consent_ack, s.pack_id, s.runtime_provenance_json, p.id AS frozen_pack_id, "
             "p.digest AS frozen_pack_digest, p.payload_json AS frozen_pack_payload_json "
             "FROM conversation_session s "
             "LEFT JOIN conversation_session_pack p "
@@ -273,6 +291,21 @@ def build_manifest(
     if any(not row["space_id"] for row in selected):
         raise ValueError("存在缺少 space_id 的 Session")
 
+    space_user_refs: dict[str, set[str]] = {}
+    for row in selected:
+        space_user_refs.setdefault(row["space_id"], set()).add(
+            row["user_ref"].casefold()
+        )
+    mixed_user_spaces = sorted(
+        space_id for space_id, refs in space_user_refs.items()
+        if len(refs) > 1
+    )
+    if mixed_user_spaces:
+        raise ValueError(
+            "同一 Conversation Space 的 pilot Sessions 必须绑定同一个 user_ref；"
+            "存在混合用户 Space: " + ", ".join(mixed_user_spaces)
+        )
+
     selected.sort(key=lambda row: (row["started_at"], row["session_id"]))
     supplied_attestations = [str(value or "").strip() for value in attestations]
     if len(supplied_attestations) != len(set(supplied_attestations)):
@@ -326,7 +359,9 @@ def build_manifest(
         "notes": (
             "Generated from local product.db Session identifiers only. "
             "user_ref values were supplied explicitly by the operator and are "
-            "local pseudonyms, not identity proof. Authorization/real-use/"
+            "local pseudonyms, not identity proof. Every selected Space is bound "
+            "to exactly one pseudonymous user_ref for longitudinal evidence. "
+            "Authorization/real-use/"
             "incident attestations are operator declarations, not system verification."
         ),
     }
@@ -336,6 +371,7 @@ def build_manifest(
         "sessions": len(selected),
         "profiles": {},
         "cross_session_space_min_sessions": CROSS_SESSION_SPACE_MIN_SESSIONS,
+        "cross_session_space_user_binding": CROSS_SESSION_SPACE_USER_BINDING,
         "real_user_identity_system_verified": False,
         "authorization_system_verified": False,
         "pmf_proven": False,

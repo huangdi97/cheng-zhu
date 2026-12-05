@@ -13,9 +13,9 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 from typing import Any, Optional
 
+from services import build_provenance as runtime_build_provenance
 from services.product import conversation_connectors, conversation_integrations, conversation_screen, materials
 from services.product.future_profile import (
     AssistanceMode,
@@ -25,7 +25,6 @@ from services.product.future_profile import (
     GuidanceKind,
     OpportunityScore,
 )
-from services.storage import intelligence as intelligence_store
 from services.storage import product as store
 
 
@@ -33,101 +32,34 @@ SPACE_PROFILES = {
     "PROJECT_SYNC": {
         "label": "项目同步",
         "default_mode": "BALANCED",
-        "guidance": ["RECALL", "QUESTION", "RISK", "CONTRIBUTION_OPPORTUNITY"],
-        "playbook": {
-            "success_conditions": [
-                "明确本期状态变化与关键阻塞",
-                "确认需要继续推进的 owner / commitment / deadline",
-                "把未解决问题带入下一次同步",
-            ],
-            "priority_truth_types": ["Status", "Commitment", "Task", "Risk", "OpenQuestion", "Deadline", "Decision"],
-            "prepare_prompts": ["哪里发生了变化？", "当前最大的 blocker 是什么？", "谁需要在何时完成下一步？"],
-            "closing_objective": "形成可追溯的状态变化、owner 明确的下一步与未解决事项。",
-            "boundaries": ["不把无来源的进度判断写成事实", "不把模糊时间直接升级成 reviewed Deadline"],
-        },
+        "guidance": ["RECALL", "QUESTION", "RISK", "CONTRIBUTION_OPPORTUNITY", "TALKING_POINT"],
     },
     "DESIGN_REVIEW": {
         "label": "设计评审",
         "default_mode": "BALANCED",
         "guidance": ["RECALL", "TALKING_POINT", "QUESTION", "RISK", "CONTRIBUTION_OPPORTUNITY"],
-        "playbook": {
-            "success_conditions": [
-                "把设计选择与证据/约束放在同一上下文",
-                "显式保留 objection / risk / unresolved trade-off",
-                "若形成决策，保留 supersession 与后续验证项",
-            ],
-            "priority_truth_types": ["Decision", "Proposal", "Objection", "Risk", "Assumption", "OpenQuestion", "Metric"],
-            "prepare_prompts": ["本次要决定什么？", "关键 trade-off / objection 是什么？", "哪条证据最能改变决策？"],
-            "closing_objective": "得到有 provenance 的 Decision，或明确留下仍未解决的 trade-off / objection。",
-            "boundaries": ["不把 Proposal 当 Decision", "不把模型推断的 trade-off 当成参与者明确立场"],
-        },
     },
     "PRESENTATION_QA": {
         "label": "演示 / Q&A",
         "default_mode": "PRESENTATION",
         "guidance": ["ANSWER_CUE", "RECALL", "QUESTION", "DELIVERY"],
-        "playbook": {
-            "success_conditions": [
-                "保持核心主张与最强证据一致",
-                "回答问题时区分已知、未知与待补证据",
-                "把 follow-up 问题和承诺带到会后",
-            ],
-            "priority_truth_types": ["Metric", "Status", "Decision", "OpenQuestion", "Commitment"],
-            "prepare_prompts": ["最可能被追问的证据是什么？", "哪些数字/版本必须准确？", "答不上来时下一步承诺是什么？"],
-            "closing_objective": "清楚回答已知问题，并把未知项与 follow-up 明确留下。",
-            "boundaries": ["不为了完整回答而补造数字", "Quick Note / transcript 不自动升级成 confirmed fact"],
-        },
     },
     "ONE_ON_ONE": {
         "label": "1:1",
         "default_mode": "ONE_ON_ONE",
-        "guidance": ["RECALL", "QUESTION", "TALKING_POINT"],
-        "playbook": {
-            "success_conditions": [
-                "明确双方已表达的目标、阻塞与期望",
-                "把承诺与 follow-up 归属到明确 owner",
-                "保留未知，不推断情绪、人格或隐藏意图",
-            ],
-            "priority_truth_types": ["Commitment", "OpenQuestion", "Status", "Risk", "Decision"],
-            "prepare_prompts": ["上次未解决的 thread 是什么？", "对方明确表达过哪些 concern？", "本次需要确认的下一步是什么？"],
-            "closing_objective": "形成双方都能回看的明确下一步，同时保留未解决问题。",
-            "boundaries": ["不保存心理画像", "不把语气/情绪推断写成长久 Counterparty truth"],
-        },
+        "guidance": ["RECALL", "QUESTION", "TALKING_POINT", "RISK"],
     },
     "CLIENT_CALL": {
         "label": "客户会",
         "default_mode": "BALANCED",
-        "guidance": ["RECALL", "ANSWER_CUE", "QUESTION", "RISK", "CONTRIBUTION_OPPORTUNITY"],
-        "playbook": {
-            "success_conditions": [
-                "准确回应客户明确提出的问题与 concern",
-                "区分需求、承诺、风险与尚未确认事项",
-                "所有 follow-up 都保留 owner / source / review 边界",
-            ],
-            "priority_truth_types": ["OpenQuestion", "Commitment", "Risk", "Decision", "Status", "Metric"],
-            "prepare_prompts": ["客户明确关心什么？", "哪些承诺必须避免过度承诺？", "哪些问题需要会后补证据？"],
-            "closing_objective": "留下来源清楚的客户问题、承诺与 follow-up，而不是一份模糊纪要。",
-            "boundaries": ["不自动把客户话语解释成购买意向", "不自动执行 CRM / 邮件 / task 写回"],
-        },
+        "guidance": [k.value for k in GuidanceKind],
     },
     "NEGOTIATION": {
         "label": "谈判",
         "default_mode": "QUIET",
-        "guidance": ["RECALL", "TALKING_POINT", "QUESTION", "RISK"],
-        "playbook": {
-            "success_conditions": [
-                "只使用明确立场、约束、提议和来源清楚的事实",
-                "区分 Proposal、Objection、Decision 与 Commitment",
-                "在高 social-risk 时宁可 SILENT",
-            ],
-            "priority_truth_types": ["Proposal", "Objection", "Decision", "Commitment", "Risk", "OpenQuestion"],
-            "prepare_prompts": ["双方明确提出了什么？", "哪些约束是已知事实？", "哪些条款仍未达成一致？"],
-            "closing_objective": "精确记录已表达立场与达成/未达成事项，不推断隐藏底线。",
-            "boundaries": ["不推断 hidden intent / bottom line", "不因谈判语气推断人格、压力或让步意愿"],
-        },
+        "guidance": ["RECALL", "TALKING_POINT", "QUESTION", "RISK", "CONTRIBUTION_OPPORTUNITY"],
     },
 }
-
 ASSISTANCE_MODES = {m.value for m in AssistanceMode}
 CAPTURE_MODES = {"TRANSCRIPT", "NOTES_ONLY", "NO_CAPTURE"}
 PROCESSING_MODES = {"LOCAL", "CLOUD", "OFF"}
@@ -448,71 +380,7 @@ EPISTEMIC_STATUSES = {"OBSERVED", "USER_CONFIRMED", "SOURCE_CONFIRMED", "INFERRE
 
 
 def templates() -> list[dict[str, Any]]:
-    launch_wedges = {"PROJECT_SYNC", "DESIGN_REVIEW"}
-    return [
-        {
-            "key": key,
-            **value,
-            "runtime_available": True,
-            "launch_wedge": key in launch_wedges,
-            "specialized_behavior_validated": False,
-            "stable_release": False,
-            "real_user_validated": False,
-            "maturity": "BETA_WEDGE" if key in launch_wedges else "SHARED_RUNTIME_TEMPLATE",
-        }
-        for key, value in SPACE_PROFILES.items()
-    ]
-
-
-def profile_playbook(profile_key: str) -> dict[str, Any]:
-    config = SPACE_PROFILES.get(str(profile_key or "").upper()) or {}
-    playbook = config.get("playbook") or {}
-    return {
-        "profile": str(profile_key or "").upper(),
-        "success_conditions": list(playbook.get("success_conditions") or []),
-        "priority_truth_types": list(playbook.get("priority_truth_types") or []),
-        "prepare_prompts": list(playbook.get("prepare_prompts") or []),
-        "closing_objective": str(playbook.get("closing_objective") or ""),
-        "boundaries": list(playbook.get("boundaries") or []),
-    }
-
-
-def _profile_outcome_evidence(session: dict[str, Any], items: list[dict[str, Any]]) -> dict[str, Any]:
-    """Reviewed output counts for this Profile, never a synthetic success score."""
-    space = require_space(session["space_id"])
-    # Continue must use the Playbook frozen at Session start. Today's template
-    # cannot retroactively reclassify prior reviewed output.
-    frozen = _frozen_pack_payload(session).get("profile_playbook")
-    if isinstance(frozen, dict) and frozen.get("profile") == space["profile"]:
-        playbook = dict(frozen)
-    else:
-        playbook = profile_playbook(space["profile"])
-    allowed = set(playbook["priority_truth_types"])
-    counts: dict[str, int] = {kind: 0 for kind in playbook["priority_truth_types"]}
-    reviewed = []
-    for item in items:
-        if item.get("type") not in allowed:
-            continue
-        if item.get("review_status") not in THREAD_CONFIRMED_REVIEW:
-            continue
-        if item.get("state") in {"UNKNOWN"}:
-            continue
-        counts[item["type"]] = counts.get(item["type"], 0) + 1
-        reviewed.append({
-            "id": item["id"],
-            "type": item["type"],
-            "state": item["state"],
-            "title": item["title"],
-            "review_status": item["review_status"],
-        })
-    return {
-        "profile": space["profile"],
-        "closing_objective": playbook["closing_objective"],
-        "priority_truth_types": playbook["priority_truth_types"],
-        "reviewed_counts": counts,
-        "reviewed_outputs": reviewed[:20],
-        "interpretation": "Reviewed output evidence only; not a meeting-quality or success score.",
-    }
+    return [{"key": key, **value} for key, value in SPACE_PROFILES.items()]
 
 
 def _require_choice(value: str, allowed: set[str], label: str) -> str:
@@ -554,13 +422,10 @@ def create_space(
     relationship_key: str = "",
     selected_source_ids: Optional[list[str]] = None,
     selected_quick_note_ids: Optional[list[str]] = None,
-    selected_connector_snapshot_ids: Optional[list[str]] = None,
 ) -> dict[str, Any]:
     title = str(title or "").strip()
     if not title:
         raise ValueError("对话空间名称不能为空")
-    if selected_connector_snapshot_ids:
-        raise ValueError("新建 Space 不能直接引用既有 Connector Snapshot；请先创建 Space、同步连接器，再显式选择属于该 Space 的 snapshot")
     profile = str(profile or "").upper()
     if profile not in SPACE_PROFILES:
         raise ValueError(f"对话模板不支持：{profile}")
@@ -579,11 +444,7 @@ def create_space(
         "default_mode": mode,
         "selected_source_ids": list(selected_source_ids or []),
         "selected_quick_note_ids": list(selected_quick_note_ids or []),
-        "selected_connector_snapshot_ids": list(selected_connector_snapshot_ids or []),
-        "retention_policy": {
-            **dict(RETENTION_PRESETS["STANDARD"]),
-            "connector_snapshot_days": 30,
-        },
+        "retention_policy": dict(RETENTION_PRESETS["STANDARD"]),
         "created_at": ts,
         "updated_at": ts,
     }
@@ -622,19 +483,16 @@ def list_space_summaries(status: str = "") -> list[dict[str, Any]]:
         )
         open_commitments = int(store.scalar(
             "SELECT COUNT(*) FROM conversation_item WHERE space_id = ? "
-            "AND type IN ('Commitment','Task') AND state = 'COMMITTED' "
-            "AND review_status IN ('USER_CONFIRMED','USER_EDITED','SOURCE_CONFIRMED')",
+            "AND type IN ('Commitment','Task') AND state NOT IN ('DONE','SUPERSEDED')",
             (space["id"],),
         ) or 0)
         open_questions = int(store.scalar(
             "SELECT COUNT(*) FROM conversation_item WHERE space_id = ? "
-            "AND type = 'OpenQuestion' AND state NOT IN ('DONE','SUPERSEDED','UNKNOWN') "
-            "AND review_status IN ('USER_CONFIRMED','USER_EDITED','SOURCE_CONFIRMED')",
+            "AND type = 'OpenQuestion' AND state NOT IN ('DONE','SUPERSEDED')",
             (space["id"],),
         ) or 0)
         out.append({
             **space,
-            "default_goal": _primary_goal_title(space["id"]),
             "next_session": upcoming[0] if upcoming else None,
             "last_session": recent[0] if recent else None,
             "open_commitments_count": open_commitments,
@@ -645,11 +503,9 @@ def list_space_summaries(status: str = "") -> list[dict[str, Any]]:
 
 def update_space(space_id: str, patch: dict[str, Any]) -> dict[str, Any]:
     current = require_space(space_id)
-    requested_default_goal = patch.get("default_goal") if "default_goal" in patch else None
     allowed = {
-        "title", "description", "status", "project_id", "relationship_key",
-        "default_mode", "selected_source_ids", "selected_quick_note_ids",
-        "selected_connector_snapshot_ids", "retention_policy",
+        "title", "description", "status", "project_id", "relationship_key", "default_goal",
+        "default_mode", "selected_source_ids", "selected_quick_note_ids", "retention_policy",
     }
     clean = {k: v for k, v in patch.items() if k in allowed}
     if "title" in clean:
@@ -662,11 +518,6 @@ def update_space(space_id: str, patch: dict[str, Any]) -> dict[str, Any]:
         clean["status"] = str(clean["status"]).upper()
         if clean["status"] not in {"ACTIVE", "ARCHIVED"}:
             raise ValueError("对话空间状态不支持")
-    if "selected_connector_snapshot_ids" in clean:
-        clean["selected_connector_snapshot_ids"] = conversation_integrations.validate_snapshot_selection(
-            space_id,
-            list(clean.get("selected_connector_snapshot_ids") or []),
-        )
     if "retention_policy" in clean:
         raw_policy = clean["retention_policy"] if isinstance(clean["retention_policy"], dict) else {}
         preset = str(raw_policy.get("preset") or "CUSTOM").upper()
@@ -683,81 +534,18 @@ def update_space(space_id: str, patch: dict[str, Any]) -> dict[str, Any]:
                 "transcript_days": _days("transcript_days", 30),
                 "guidance_days": _days("guidance_days", 30),
                 "draft_days": _days("draft_days", 30),
-                "connector_snapshot_days": _days("connector_snapshot_days", 30),
                 "confirmed_items": "KEEP",
                 "audio_retention": "OFF",
             }
     clean["updated_at"] = store.now()
     if clean:
         store.update("conversation_space", space_id, clean)
-
-    if "default_goal" in patch:
-        title = str(requested_default_goal or "").strip()
-        active = _active_goals(space_id)
-        if not title:
-            if active:
-                raise ValueError("default_goal 只是 ACTIVE Conversation Goal 的投影；请通过 Goal lifecycle 显式 Resolve")
-            _sync_primary_goal_projection(space_id)
-        elif active:
-            update_goal(active[0]["id"], {"title": title})
-        else:
-            create_goal(space_id, title)
-
-    return require_space(space_id) if (clean or "default_goal" in patch) else current
+    return require_space(space_id) if clean else current
 
 
-def delete_space(space_id: str, *, confirm: bool = False) -> bool:
+def delete_space(space_id: str) -> bool:
     require_space(space_id)
-    if not confirm:
-        raise ValueError("删除整个 Conversation Space 会彻底擦除其 Session、Items、Packs、Drafts 与 provenance tombstones；请明确确认")
-    try:
-        from services import coach as human_coach
-        for session in list_sessions(space_id):
-            human_coach.registry.revoke_for_target(session["id"], session_kind="conversation")
-    except Exception:
-        pass
     return store.delete("conversation_space", space_id)
-
-
-def _active_goals(space_id: str) -> list[dict[str, Any]]:
-    return store.select(
-        "conversation_goal",
-        where="space_id = ? AND status = 'ACTIVE'",
-        params=(space_id,),
-        order="priority DESC, created_at ASC",
-    )
-
-
-def _goals_for_session(session: dict[str, Any]) -> list[dict[str, Any]]:
-    ids = set(session.get("goal_ids") or [])
-    if not ids:
-        return []
-    return [
-        goal for goal in store.select(
-            "conversation_goal",
-            where="space_id = ?",
-            params=(session["space_id"],),
-            order="priority DESC, created_at ASC",
-        )
-        if goal["id"] in ids
-    ]
-
-
-def _primary_goal_title(space_id: str) -> str:
-    active = _active_goals(space_id)
-    return str(active[0].get("title") or "") if active else ""
-
-
-def _sync_primary_goal_projection(space_id: str) -> None:
-    space = store.get("conversation_space", space_id)
-    if not space:
-        return
-    projected = _primary_goal_title(space_id)
-    if str(space.get("default_goal") or "") != projected:
-        store.update("conversation_space", space_id, {
-            "default_goal": projected,
-            "updated_at": store.now(),
-        })
 
 
 def create_goal(space_id: str, title: str, outcome_definition: str = "", priority: int = 50) -> dict[str, Any]:
@@ -777,34 +565,7 @@ def create_goal(space_id: str, title: str, outcome_definition: str = "", priorit
         "resolved_at": None,
     }
     store.insert("conversation_goal", row)
-    _sync_primary_goal_projection(space_id)
     return store.get("conversation_goal", row["id"]) or row
-
-
-def update_goal(goal_id: str, patch: dict[str, Any]) -> dict[str, Any]:
-    goal = store.get("conversation_goal", goal_id)
-    if not goal:
-        raise ValueError("Conversation Goal 不存在")
-    clean: dict[str, Any] = {}
-    if "title" in patch:
-        title = str(patch.get("title") or "").strip()
-        if not title:
-            raise ValueError("对话目标不能为空")
-        clean["title"] = title[:240]
-    if "outcome_definition" in patch:
-        clean["outcome_definition"] = str(patch.get("outcome_definition") or "")[:2000]
-    if "priority" in patch:
-        clean["priority"] = max(0, min(100, int(patch.get("priority") or 0)))
-    if "status" in patch:
-        status = str(patch.get("status") or "").upper()
-        if status not in {"ACTIVE", "RESOLVED"}:
-            raise ValueError("Conversation Goal 状态只支持 ACTIVE / RESOLVED")
-        clean["status"] = status
-        clean["resolved_at"] = store.now() if status == "RESOLVED" else None
-    if clean:
-        store.update("conversation_goal", goal_id, clean)
-        _sync_primary_goal_projection(goal["space_id"])
-    return store.get("conversation_goal", goal_id) or goal
 
 
 def add_participant(
@@ -815,12 +576,6 @@ def add_participant(
     organization: str = "",
     session_id: str = "",
     identity_source: str = "USER",
-    explicit_priority: str = "",
-    explicit_concern: str = "",
-    stated_position: str = "",
-    decision_authority: str = "",
-    relationship_context: str = "",
-    source_refs: Optional[list[dict[str, Any]]] = None,
 ) -> dict[str, Any]:
     require_space(space_id)
     if session_id:
@@ -837,68 +592,11 @@ def add_participant(
         "identity_source": str(identity_source or "USER")[:80],
         "visibility": "PRIVATE",
         "observations": [],
-        "counterparty_state": _counterparty_state(
-            explicit_priority=explicit_priority,
-            explicit_concern=explicit_concern,
-            stated_position=stated_position,
-            decision_authority=decision_authority,
-            relationship_context=relationship_context,
-            source_refs=source_refs,
-        ),
         "created_at": ts,
         "updated_at": ts,
     }
     store.insert("conversation_participant", row)
     return store.get("conversation_participant", row["id"]) or row
-
-
-def update_participant(participant_id: str, patch: dict[str, Any]) -> dict[str, Any]:
-    participant = store.get("conversation_participant", participant_id)
-    if not participant:
-        raise ValueError("Conversation Participant 不存在")
-
-    clean: dict[str, Any] = {}
-    for key, limit in (("display_name", 160), ("role", 160), ("organization", 160)):
-        if key in patch:
-            clean[key] = str(patch.get(key) or "")[:limit]
-
-    state = dict(participant.get("counterparty_state") or {})
-    known = dict(state.get("known_explicit") or {})
-    mapping = {
-        "explicit_priority": ("priority", 800),
-        "explicit_concern": ("concern", 1200),
-        "stated_position": ("stated_position", 1600),
-        "decision_authority": ("decision_authority", 500),
-        "relationship_context": ("relationship_context", 800),
-    }
-    changed_explicit = False
-    for incoming, (stored, limit) in mapping.items():
-        if incoming not in patch:
-            continue
-        changed_explicit = True
-        value = str(patch.get(incoming) or "")[:limit].strip()
-        if value:
-            known[stored] = value
-        else:
-            known.pop(stored, None)
-
-    if changed_explicit or "source_refs" in patch:
-        refs = list(patch.get("source_refs") or state.get("source_refs") or [])
-        rebuilt = _counterparty_state(
-            explicit_priority=str(known.get("priority") or ""),
-            explicit_concern=str(known.get("concern") or ""),
-            stated_position=str(known.get("stated_position") or ""),
-            decision_authority=str(known.get("decision_authority") or ""),
-            relationship_context=str(known.get("relationship_context") or ""),
-            source_refs=refs,
-        )
-        clean["counterparty_state"] = rebuilt
-
-    if "display_name" in clean:
-        clean["identity_confidence"] = 1.0 if clean["display_name"] else 0.0
-    clean["updated_at"] = store.now()
-    store.update("conversation_participant", participant_id, clean)
-    return store.get("conversation_participant", participant_id) or participant
 
 
 def create_session(
@@ -911,39 +609,16 @@ def create_session(
     processing_mode: str = "LOCAL",
     assistance_mode: str = "",
     consent_ack: bool = False,
-    policy: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     space = require_space(space_id)
     capture = _require_choice(capture_mode, CAPTURE_MODES, "记录方式")
     processing = _require_choice(processing_mode, PROCESSING_MODES, "处理方式")
     mode = _require_choice(assistance_mode or space["default_mode"], ASSISTANCE_MODES, "帮助方式")
     ts = store.now()
-    resolved_goal_ids = list(goal_ids or [])
-    if not resolved_goal_ids:
-        resolved_goal_ids = [
-            goal["id"] for goal in store.select(
-                "conversation_goal",
-                where="space_id = ? AND status = 'ACTIVE'",
-                params=(space_id,),
-                order="priority DESC, created_at ASC",
-            )
-        ]
-    else:
-        valid_ids = {
-            goal["id"] for goal in store.select(
-                "conversation_goal",
-                where="space_id = ?",
-                params=(space_id,),
-                order="created_at ASC",
-            )
-        }
-        unknown = [goal_id for goal_id in resolved_goal_ids if goal_id not in valid_ids]
-        if unknown:
-            raise ValueError("Session Goal 必须属于当前 Conversation Space")
     row = {
         "id": store.new_id("cv_"),
         "space_id": space_id,
-        "goal_ids": resolved_goal_ids,
+        "goal_ids": list(goal_ids or []),
         "template": space["profile"],
         "title": (str(title or "").strip() or space["title"])[:200],
         "scheduled_at": scheduled_at,
@@ -953,7 +628,6 @@ def create_session(
         "processing_mode": processing,
         "assistance_mode": mode,
         "consent_ack": bool(consent_ack),
-        "policy": _normalize_session_policy(policy),
         "pack_id": "",
         "status": "UPCOMING",
         "state": {"current_topic": "", "open_threads": [], "last_guidance_id": ""},
@@ -965,181 +639,12 @@ def create_session(
     return require_session(row["id"])
 
 
-def _latest_calendar_snapshot(snapshot: dict[str, Any]) -> Optional[dict[str, Any]]:
-    rows = store.rows(
-        "SELECT * FROM conversation_connector_snapshot "
-        "WHERE space_id = ? AND connection_id = ? AND capability = 'calendar.read' "
-        "AND external_kind = 'CALENDAR_EVENT' AND external_id = ? "
-        "ORDER BY created_at DESC, id DESC LIMIT 1",
-        (
-            snapshot.get("space_id"),
-            snapshot.get("connection_id"),
-            snapshot.get("external_id"),
-        ),
-    )
-    return rows[0] if rows else None
-
-
-def _calendar_source_status(session: dict[str, Any]) -> dict[str, Any]:
-    source = dict(session.get("source_calendar_event") or {})
-    if str(source.get("provider_id") or "") != "GOOGLE_CALENDAR" or not source.get("external_id"):
-        return source
-    imported = store.get("conversation_connector_snapshot", str(source.get("snapshot_id") or ""))
-    if not imported:
-        return {**source, "revision_status": "SOURCE_MISSING"}
-    latest = _latest_calendar_snapshot(imported)
-    if not latest:
-        return {**source, "revision_status": "SOURCE_MISSING"}
-    latest_meta = dict(latest.get("metadata") or {})
-    status = "CURRENT"
-    if str(latest.get("id") or "") != str(imported.get("id") or ""):
-        status = "CANCELLED_UPSTREAM" if (
-            bool(latest_meta.get("cancelled"))
-            or str(latest_meta.get("status") or "") == "cancelled"
-        ) else "SOURCE_DRIFT"
-    return {
-        **source,
-        "revision_status": status,
-        "latest_snapshot_id": latest.get("id") or "",
-        "latest_content_hash": latest.get("content_hash") or "",
-        "latest_title": latest.get("title") or "",
-        "latest_scheduled_at": latest.get("occurred_at"),
-        "latest_cancelled": bool(latest_meta.get("cancelled"))
-            or str(latest_meta.get("status") or "") == "cancelled",
-    }
-
-
-def schedule_from_calendar_snapshot(space_id: str, snapshot_id: str) -> dict[str, Any]:
-    """Explicitly import one immutable Google Calendar snapshot as UPCOMING.
-
-    The imported session is intentionally detached from later provider
-    mutations. source_calendar_event preserves provenance; future Sync does not
-    silently rewrite title/time. Re-importing the exact same snapshot is
-    idempotent.
-    """
-    space = require_space(space_id)
-    snapshot = store.get("conversation_connector_snapshot", str(snapshot_id or ""))
-    if not snapshot or str(snapshot.get("space_id") or "") != space_id:
-        raise ValueError("Calendar snapshot 不存在或不属于当前 Space")
-    if str(snapshot.get("external_kind") or "") != "CALENDAR_EVENT":
-        raise ValueError("只有 CALENDAR_EVENT snapshot 可以导入为下一场")
-    if str(snapshot.get("capability") or "") != "calendar.read":
-        raise ValueError("Calendar snapshot capability 不匹配")
-
-    connection = store.get(
-        "conversation_connector_connection",
-        str(snapshot.get("connection_id") or ""),
-    )
-    if not connection or str(connection.get("provider_id") or "") != "GOOGLE_CALENDAR":
-        raise ValueError("当前 snapshot 不是 Google Calendar provider 产生")
-
-    latest = _latest_calendar_snapshot(snapshot)
-    if latest and str(latest.get("id") or "") != str(snapshot.get("id") or ""):
-        latest_meta = dict(latest.get("metadata") or {})
-        if bool(latest_meta.get("cancelled")) or str(latest_meta.get("status") or "") == "cancelled":
-            raise ValueError("该 Calendar event 已在更新版本中取消；旧 snapshot 仅保留审计，不能再导入")
-        raise ValueError("该 Calendar snapshot 已不是最新 revision；请使用最新同步结果导入")
-
-    metadata = dict(snapshot.get("metadata") or {})
-    if bool(metadata.get("cancelled")) or str(metadata.get("status") or "") == "cancelled":
-        raise ValueError("已取消的 Calendar event 不能导入为下一场")
-    if bool(metadata.get("all_day")):
-        raise ValueError("All-day Calendar event 没有明确开始时刻；不能直接导入为 Conversation Session")
-    event_type = str(metadata.get("event_type") or "default")
-    if event_type in {"focusTime", "outOfOffice", "workingLocation"}:
-        raise ValueError(f"Calendar {event_type} 状态事件不是 Conversation Session")
-    scheduled_at = snapshot.get("occurred_at")
-    if scheduled_at is None:
-        raise ValueError("Calendar event 缺少可解析的开始时间")
-    scheduled_at = float(scheduled_at)
-    if scheduled_at <= store.now():
-        raise ValueError("只有未来 Calendar event 可以导入为 UPCOMING Session")
-
-    for existing in list_sessions(space_id):
-        source = dict(existing.get("source_calendar_event") or {})
-        if str(source.get("snapshot_id") or "") == snapshot["id"]:
-            return {
-                "session": existing,
-                "snapshot_selected": snapshot["id"] in set(space.get("selected_connector_snapshot_ids") or []),
-                "created": False,
-            }
-
-    session = create_session(
-        space_id,
-        title=str(snapshot.get("title") or space["title"])[:200],
-        scheduled_at=scheduled_at,
-        assistance_mode=space.get("default_mode") or "",
-    )
-    provenance = {
-        "snapshot_id": snapshot["id"],
-        "provider_id": "GOOGLE_CALENDAR",
-        "connection_id": snapshot.get("connection_id") or "",
-        "external_id": snapshot.get("external_id") or "",
-        "content_hash": snapshot.get("content_hash") or "",
-        "calendar_id": str(metadata.get("calendar_id") or ""),
-        "event_id": str(metadata.get("event_id") or ""),
-        "imported_at": store.now(),
-    }
-    state = dict(session.get("state") or {})
-    state["calendar_imported"] = True
-    store.update("conversation_session", session["id"], {
-        "source_calendar_event": provenance,
-        "state": state,
-        "updated_at": store.now(),
-    })
-
-    selected = list(space.get("selected_connector_snapshot_ids") or [])
-    if snapshot["id"] not in selected:
-        selected.append(snapshot["id"])
-        update_space(space_id, {"selected_connector_snapshot_ids": selected})
-
-    return {
-        "session": require_session(session["id"]),
-        "snapshot_selected": True,
-        "created": True,
-    }
-
-
 def list_sessions(space_id: str) -> list[dict[str, Any]]:
     require_space(space_id)
     return store.select(
         "conversation_session", where="space_id = ?", params=(space_id,),
         order="COALESCE(started_at, scheduled_at, created_at) DESC",
     )
-
-
-def upcoming_reminders(*, horizon_days: int = 30, limit: int = 100, now: Optional[float] = None) -> list[dict[str, Any]]:
-    """Local schedule discovery for opt-in desktop reminders.
-
-    This deliberately reads only sessions already scheduled inside Chengzhu.
-    It is not a Calendar connector, does not discover external meetings, and
-    does not imply that the app will join/capture anything automatically.
-    """
-    current = float(store.now() if now is None else now)
-    horizon = current + max(1, min(365, int(horizon_days))) * 86400
-    rows = store.rows(
-        "SELECT s.id, s.space_id, s.title, s.scheduled_at, s.assistance_mode, "
-        "sp.title AS space_title, sp.profile AS space_profile "
-        "FROM conversation_session s "
-        "JOIN conversation_space sp ON sp.id = s.space_id "
-        "WHERE s.status = 'UPCOMING' AND s.scheduled_at IS NOT NULL "
-        "AND s.scheduled_at > ? AND s.scheduled_at <= ? "
-        "AND sp.status = 'ACTIVE' "
-        "ORDER BY s.scheduled_at ASC LIMIT ?",
-        (current, horizon, max(1, min(500, int(limit)))),
-    )
-    return [
-        {
-            "session_id": row["id"],
-            "space_id": row["space_id"],
-            "title": row.get("title") or row.get("space_title") or "Conversation",
-            "space_title": row.get("space_title") or "",
-            "space_profile": row.get("space_profile") or "",
-            "scheduled_at": float(row["scheduled_at"]),
-            "assistance_mode": row.get("assistance_mode") or "",
-        }
-        for row in rows
-    ]
 
 
 def _pack_inputs(space: dict[str, Any]) -> dict[str, Any]:
@@ -1171,25 +676,11 @@ def _pack_inputs(space: dict[str, Any]) -> dict[str, Any]:
             })
         else:
             missing_note_ids.append(str(note_id))
-    selected_connector_snapshots: list[dict[str, Any]] = []
-    missing_connector_snapshot_ids: list[str] = []
-    for snapshot_id in space.get("selected_connector_snapshot_ids") or []:
-        snapshot = store.get("conversation_connector_snapshot", str(snapshot_id))
-        if snapshot and snapshot.get("space_id") == space["id"]:
-            frozen_snapshot = dict(snapshot)
-            connection = store.get("conversation_connector_connection", str(snapshot.get("connection_id") or ""))
-            frozen_snapshot["provider_id"] = str((connection or {}).get("provider_id") or "")
-            selected_connector_snapshots.append(frozen_snapshot)
-        else:
-            missing_connector_snapshot_ids.append(str(snapshot_id))
-
     return {
         "sources": selected_sources,
         "skipped_sources": skipped_sources,
         "quick_notes": selected_notes,
         "missing_quick_note_ids": missing_note_ids,
-        "connector_snapshots": selected_connector_snapshots,
-        "missing_connector_snapshot_ids": missing_connector_snapshot_ids,
     }
 
 
@@ -1200,7 +691,6 @@ def _preflight_context_fingerprint(
     policy: dict[str, Any],
     processing_runtime: dict[str, Any],
     screen_runtime: dict[str, Any],
-    connector_runtime: dict[str, Any],
 ) -> str:
     """Hash every mutable input that can materially change the eventual Pack.
 
@@ -1241,7 +731,6 @@ def _preflight_context_fingerprint(
             "title": space.get("title"),
             "selected_source_ids": list(space.get("selected_source_ids") or []),
             "selected_quick_note_ids": list(space.get("selected_quick_note_ids") or []),
-            "selected_connector_snapshot_ids": list(space.get("selected_connector_snapshot_ids") or []),
             "retention_policy": dict(space.get("retention_policy") or {}),
         },
         "goals": [
@@ -1267,19 +756,6 @@ def _preflight_context_fingerprint(
         "skipped_sources": list(pack_inputs.get("skipped_sources") or []),
         "quick_notes": list(pack_inputs.get("quick_notes") or []),
         "missing_quick_note_ids": list(pack_inputs.get("missing_quick_note_ids") or []),
-        "connector_snapshots": [
-            {
-                "id": s.get("id"),
-                "connection_id": s.get("connection_id"),
-                "capability": s.get("capability"),
-                "external_kind": s.get("external_kind"),
-                "external_id": s.get("external_id"),
-                "content_hash": s.get("content_hash"),
-                "visibility": s.get("visibility"),
-            }
-            for s in pack_inputs.get("connector_snapshots") or []
-        ],
-        "missing_connector_snapshot_ids": list(pack_inputs.get("missing_connector_snapshot_ids") or []),
         "participants": participants,
         "confirmed_items": confirmed,
         "open_threads": threads,
@@ -1291,7 +767,6 @@ def _preflight_context_fingerprint(
         },
         "processing_runtime": processing_runtime,
         "screen_runtime": screen_runtime,
-        "connector_runtime": connector_runtime,
     }
     raw = json.dumps(snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
@@ -1301,9 +776,7 @@ def preflight(session_id: str, *, record_fingerprint: bool = True) -> dict[str, 
     session = require_session(session_id)
     space = require_space(session["space_id"])
     blockers: list[dict[str, str]] = []
-    warnings: list[dict[str, str]] = []
-    consent_ok = not (session["capture_mode"] == "TRANSCRIPT" and not session["consent_ack"])
-    if not consent_ok:
+    if session["capture_mode"] == "TRANSCRIPT" and not session["consent_ack"]:
         blockers.append({"key": "consent", "label": "转写确认", "message": "开启转写前，请确认当前场景允许记录/转写。"})
 
     policy = _normalize_session_policy(session.get("policy"))
@@ -1325,58 +798,34 @@ def preflight(session_id: str, *, record_fingerprint: bool = True) -> dict[str, 
             "message": message,
         })
 
-    connector_runtime = conversation_integrations.resolve_session_permissions(
-        list(policy.get("connector_permissions") or [])
-    )
-    connector_ok = bool(connector_runtime["ok"])
+    connector_ok = not bool(policy.get("connector_permissions"))
     if not connector_ok:
-        blocked_names = ", ".join(
-            f"{item['capability']}:{item['reason']}" for item in connector_runtime["blocked"]
-        )
         blockers.append({
             "key": "connector_runtime",
             "label": "连接器权限",
-            "message": (
-                "本场请求的 connector capability 没有真实 adapter + 已连接账户 + exact grant；"
-                f"{blocked_names or 'NO_CONNECTED_ACCOUNT'}。不会用 provider catalog 或 placeholder 放行。"
-            ),
+            "message": "Conversation read-only connector runtime 尚未接线；当前不能把非空 connector permission 伪装成已生效。",
         })
 
-    share_privacy_runtime = share_privacy_runtime_status(session)
-    share_ok = True
-    if policy["share_privacy"] == "PRIVATE_OVERLAY":
-        warnings.append({
-            "key": "share_privacy_verify_at_start",
+    share_ok = policy["share_privacy"] == "OFF"
+    if not share_ok:
+        blockers.append({
+            "key": "share_privacy_runtime",
             "label": "屏幕共享保护",
-            "message": (
-                "本场将在桌面端点击“开始会话”时临时启用并验证 Electron content protection；"
-                "Web fallback 没有该 bridge 时会 fail-closed。此能力只降低受支持捕获路径中的意外暴露，不提供“隐身/不可检测”保证。"
-            ),
+            "message": "现有 Private Overlay 仍属于 Interview Live 路径；Conversation 还没有独立 runtime 证明，因此当前必须保持 OFF。",
         })
 
     screen_ok = (
         policy["screen_context"] == "OFF"
-        or (policy["screen_context"] in {"MANUAL", "AUTO"} and not screen_runtime["blockers"])
+        or (policy["screen_context"] == "MANUAL" and not screen_runtime["blockers"])
     )
 
-    human_ok = True
-    if policy["human_assistance"] == "HUMAN_ALLOWED":
-        if policy["participant_transparency_plan"] == "NOT_RECORDED":
-            human_ok = False
-            blockers.append({
-                "key": "human_assistance_transparency",
-                "label": "Human Assistance",
-                "message": "启用 Conversation Human Coach 前必须记录参与者透明告知计划；成竹不会自动通知其他参与者。",
-            })
-        else:
-            warnings.append({
-                "key": "human_coach_explicit_start",
-                "label": "Human Assistance",
-                "message": (
-                    "Human Coach 不会随 Session 自动连接。进入 Live 后必须显式生成一次性教练链接，"
-                    "并逐项授权 transcript / AI cue / frozen session context；建议始终标记为 HUMAN_COACH，绝不成为事实或证据。"
-                ),
-            })
+    human_ok = policy["human_assistance"] != "HUMAN_ALLOWED"
+    if not human_ok:
+        blockers.append({
+            "key": "human_assistance_runtime",
+            "label": "Human Assistance",
+            "message": "Conversation Human Coach runtime 尚未接线；当前只能使用 HUMAN_FORBIDDEN 或 HUMAN_PRACTICE_ONLY。",
+        })
 
     pack_inputs = _pack_inputs(space)
     for skipped in pack_inputs["skipped_sources"]:
@@ -1390,12 +839,6 @@ def preflight(session_id: str, *, record_fingerprint: bool = True) -> dict[str, 
             "key": "quick_note_missing",
             "label": "Quick Note",
             "message": f"Quick Note {note_id} 已不存在，本场不会冻结它。",
-        })
-    for snapshot_id in pack_inputs["missing_connector_snapshot_ids"]:
-        warnings.append({
-            "key": "connector_snapshot_missing",
-            "label": "Connector Snapshot",
-            "message": f"Connector Snapshot {snapshot_id} 已不存在或不属于当前 Space，本场不会冻结它。",
         })
     if session["capture_mode"] == "TRANSCRIPT" and policy["participant_consent_status"] == "NOT_RECORDED":
         warnings.append({
@@ -1411,7 +854,7 @@ def preflight(session_id: str, *, record_fingerprint: bool = True) -> dict[str, 
         })
 
     context_fingerprint = _preflight_context_fingerprint(
-        session, space, pack_inputs, policy, processing_runtime, screen_runtime, connector_runtime
+        session, space, pack_inputs, policy, processing_runtime, screen_runtime
     )
     if record_fingerprint and session["status"] == "UPCOMING":
         state = dict(session.get("state") or {})
@@ -1426,8 +869,6 @@ def preflight(session_id: str, *, record_fingerprint: bool = True) -> dict[str, 
     ready_source_count = len(pack_inputs["sources"])
     selected_note_count = len(space.get("selected_quick_note_ids") or [])
     ready_note_count = len(pack_inputs["quick_notes"])
-    selected_connector_count = len(space.get("selected_connector_snapshot_ids") or [])
-    ready_connector_count = len(pack_inputs["connector_snapshots"])
     participant_consent_ok = (
         session["capture_mode"] != "TRANSCRIPT"
         or policy["participant_consent_status"] != "NOT_RECORDED"
@@ -1442,8 +883,7 @@ def preflight(session_id: str, *, record_fingerprint: bool = True) -> dict[str, 
     )
 
     items = [
-        {"key": "goal", "label": "本次目标", "value": (session_goals[0]["title"] if session_goals else "可在会中补充"), "ok": True},
-        {"key": "schedule", "label": "人工排期", "value": session.get("scheduled_at") or "未排期", "ok": True},
+        {"key": "goal", "label": "本次目标", "value": space.get("default_goal") or "可在会中补充", "ok": True},
         {"key": "mode", "label": "帮助方式", "value": session["assistance_mode"], "ok": True},
         {"key": "capture", "label": "记录方式", "value": session["capture_mode"], "ok": consent_ok},
         {"key": "processing", "label": "处理方式", "value": session["processing_mode"], "ok": not processing_runtime["blockers"]},
@@ -1453,16 +893,12 @@ def preflight(session_id: str, *, record_fingerprint: bool = True) -> dict[str, 
         {"key": "retention", "label": "转写保留", "value": f"{retention.get('preset', 'STANDARD')} · {retention.get('transcript_days', 30)}d", "ok": True},
         {"key": "sources", "label": "带入来源", "value": f"{ready_source_count}/{selected_source_count} Ready", "ok": ready_source_count == selected_source_count},
         {"key": "quick_notes", "label": "Quick Notes", "value": f"{ready_note_count}/{selected_note_count} available", "ok": ready_note_count == selected_note_count},
-        {"key": "connector_snapshots", "label": "外部来源快照", "value": f"{ready_connector_count}/{selected_connector_count} frozen", "ok": ready_connector_count == selected_connector_count},
-        {"key": "connectors", "label": "连接器权限", "value": (
-            "0" if not policy.get("connector_permissions")
-            else f"{len(connector_runtime.get('grants') or [])}/{len(policy.get('connector_permissions') or [])} connected"
-        ), "ok": connector_ok},
+        {"key": "connectors", "label": "连接器权限", "value": len(policy.get("connector_permissions") or []), "ok": connector_ok},
         {"key": "participant_consent", "label": "参与者同意状态（用户报告）", "value": policy["participant_consent_status"], "ok": participant_consent_ok},
         {"key": "participant_transparency", "label": "参与者透明告知（用户计划）", "value": policy["participant_transparency_plan"], "ok": participant_transparency_ok},
         {"key": "screen", "label": "屏幕上下文", "value": (
             f"{policy['screen_context']} · {screen_runtime['route']}"
-            if policy["screen_context"] in {"MANUAL", "AUTO"}
+            if policy["screen_context"] == "MANUAL"
             else policy["screen_context"]
         ), "ok": screen_ok},
         {"key": "ai", "label": "AI Assistance", "value": policy["ai_assistance"], "ok": ai_ok},
@@ -1471,13 +907,8 @@ def preflight(session_id: str, *, record_fingerprint: bool = True) -> dict[str, 
             else "MANUAL_ONLY" if ai_behavior["manual_ask"]
             else "DISABLED"
         ), "ok": True},
-        {"key": "human", "label": "Human Assistance", "value": (
-            "HUMAN_ALLOWED · EXPLICIT_LINK" if policy["human_assistance"] == "HUMAN_ALLOWED"
-            else policy["human_assistance"]
-        ), "ok": human_ok},
-        {"key": "share", "label": "屏幕共享保护", "value": (
-            "PRIVATE_OVERLAY · VERIFY_AT_START" if policy["share_privacy"] == "PRIVATE_OVERLAY" else "OFF"
-        ), "ok": share_ok},
+        {"key": "human", "label": "Human Assistance", "value": policy["human_assistance"], "ok": human_ok},
+        {"key": "share", "label": "屏幕共享保护", "value": policy["share_privacy"], "ok": share_ok},
         {"key": "writeback", "label": "外部写回", "value": policy["external_writeback"], "ok": True},
     ]
     return {
@@ -1491,27 +922,10 @@ def preflight(session_id: str, *, record_fingerprint: bool = True) -> dict[str, 
         "resolved_ai_behavior": ai_behavior,
         "processing_runtime": processing_runtime,
         "screen_runtime": screen_runtime,
-        "connector_runtime": connector_runtime,
-        "share_privacy_runtime": share_privacy_runtime,
         "pack_preview": {
             "goal_ids": list(session.get("goal_ids") or []),
             "selected_source_ids": list(space.get("selected_source_ids") or []),
             "selected_quick_note_ids": list(space.get("selected_quick_note_ids") or []),
-            "selected_connector_snapshot_ids": list(space.get("selected_connector_snapshot_ids") or []),
-            "connector_snapshots": [
-                {
-                    "id": s.get("id") or "",
-                    "connection_id": s.get("connection_id") or "",
-                    "capability": s.get("capability") or "",
-                    "external_kind": s.get("external_kind") or "",
-                    "external_id": s.get("external_id") or "",
-                    "title": s.get("title") or "",
-                    "content_hash": s.get("content_hash") or "",
-                    "visibility": s.get("visibility") or "PRIVATE",
-                }
-                for s in pack_inputs["connector_snapshots"]
-            ],
-            "missing_connector_snapshot_ids": list(pack_inputs["missing_connector_snapshot_ids"]),
             "sources": [
                 {
                     "material_id": source.get("material_id") or "",
@@ -1539,8 +953,6 @@ def preflight(session_id: str, *, record_fingerprint: bool = True) -> dict[str, 
             "resolved_ai_behavior": ai_behavior,
             "processing_runtime": processing_runtime,
             "screen_runtime": screen_runtime,
-            "connector_runtime": connector_runtime,
-            "share_privacy_runtime": share_privacy_runtime,
             "policy": {
                 **policy,
                 "capture_mode": session["capture_mode"],
@@ -1551,6 +963,7 @@ def preflight(session_id: str, *, record_fingerprint: bool = True) -> dict[str, 
         "privacy_note": "记录、转写与第三方数据应遵循当前场景、组织政策与适用规则；参与者同意状态与透明告知计划仅来自用户报告，成竹不会自行验证、推断或自动通知其他参与者；也不会自动共享、自动发送或自动写入外部系统。",
     }
 
+
 def _confirmed_context_items(space_id: str) -> list[dict[str, Any]]:
     return store.select(
         "conversation_item",
@@ -1560,6 +973,31 @@ def _confirmed_context_items(space_id: str) -> list[dict[str, Any]]:
         order="created_at DESC",
         limit=100,
     )
+
+
+def _conversation_item_provenance_ref(item: dict[str, Any]) -> dict[str, Any]:
+    """Stable provenance edge from a Guidance/Ask result to Conversation truth."""
+    return {
+        "kind": "CONVERSATION_ITEM",
+        "id": str(item.get("id") or ""),
+        "space_id": str(item.get("space_id") or ""),
+        "session_id": str(item.get("session_id") or ""),
+        "review_status": str(item.get("review_status") or ""),
+        "state": str(item.get("state") or ""),
+        "visibility": str(item.get("visibility") or "PRIVATE"),
+    }
+
+
+def _confirmed_item_source_refs(item: dict[str, Any]) -> list[dict[str, Any]]:
+    refs = [dict(ref) for ref in (item.get("source_refs") or [])]
+    item_id = str(item.get("id") or "")
+    if item_id and not any(
+        str(ref.get("kind") or "") == "CONVERSATION_ITEM"
+        and str(ref.get("id") or "") == item_id
+        for ref in refs
+    ):
+        refs.insert(0, _conversation_item_provenance_ref(item))
+    return refs
 
 
 def freeze_pack(
@@ -1573,26 +1011,32 @@ def freeze_pack(
     existing = store.select("conversation_session_pack", where="session_id = ?", params=(session_id,), limit=1)
     if existing:
         return existing[0]
-    pack_inputs = _pack_inputs(space)
+    selected_notes: list[dict[str, Any]] = []
+    for note_id in space.get("selected_quick_note_ids") or []:
+        note = store.get("quick_note", str(note_id))
+        if note:
+            selected_notes.append({"id": note["id"], "title": note.get("title", ""), "content": note.get("content", ""), "kind": "USER_NOTE"})
     participants = store.select("conversation_participant", where="space_id = ?", params=(space["id"],), order="created_at ASC")
-    prepared = prepare_space(space["id"])
-    frozen_goals = _goals_for_session(session)
+    selected_sources: list[dict[str, Any]] = []
+    skipped_sources: list[dict[str, str]] = []
+    for source_id in space.get("selected_source_ids") or []:
+        ready = materials.ready_text(str(source_id))
+        if ready:
+            selected_sources.append(ready)
+        else:
+            raw = store.get("material", str(source_id))
+            skipped_sources.append({"id": str(source_id), "title": (raw or {}).get("title", ""), "reason": "NOT_READY"})
 
     payload = {
         "contract": "v2.0-R1",
         "space": {"id": space["id"], "profile": space["profile"], "title": space["title"]},
         "goal_ids": session.get("goal_ids") or [],
         "selected_source_ids": space.get("selected_source_ids") or [],
-        "selected_connector_snapshot_ids": space.get("selected_connector_snapshot_ids") or [],
-        "sources": pack_inputs["sources"],
-        "skipped_sources": pack_inputs["skipped_sources"],
-        "quick_notes": pack_inputs["quick_notes"],
-        "missing_quick_note_ids": pack_inputs["missing_quick_note_ids"],
-        "connector_snapshots": pack_inputs["connector_snapshots"],
-        "missing_connector_snapshot_ids": pack_inputs["missing_connector_snapshot_ids"],
+        "sources": selected_sources,
+        "skipped_sources": skipped_sources,
+        "quick_notes": selected_notes,
         "confirmed_items": _confirmed_context_items(space["id"]),
         "participants": participants,
-        "profile_playbook": profile_playbook(space["profile"]),
         "session_brief": {
             "title": session.get("title") or space.get("title") or "",
             "scheduled_at": session.get("scheduled_at"),
@@ -1638,13 +1082,13 @@ def freeze_pack(
             if isinstance(share_privacy_runtime, dict)
             else share_privacy_runtime_status(session)
         ),
+        "runtime_provenance": dict(session.get("runtime_provenance") or {}),
         "policy": {
-            **_normalize_session_policy(session.get("policy")),
             "capture_mode": session["capture_mode"],
             "processing_mode": session["processing_mode"],
             "assistance_mode": session["assistance_mode"],
             "consent_ack": bool(session["consent_ack"]),
-            "retention_policy": dict(space.get("retention_policy") or RETENTION_PRESETS["STANDARD"]),
+            "external_writeback": "REVIEW_REQUIRED",
         },
     }
     raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
@@ -1661,21 +1105,23 @@ def freeze_pack(
     return store.get("conversation_session_pack", row["id"]) or row
 
 
-def start_session(
-    session_id: str,
-    *,
-    share_privacy_runtime_proof: str = "",
-) -> dict[str, Any]:
-    before = require_session(session_id)
-    expected_fingerprint = str((before.get("state") or {}).get("preflight_context_fingerprint") or "")
-    check = preflight(session_id, record_fingerprint=False)
+def start_session(session_id: str) -> dict[str, Any]:
+    check = preflight(session_id)
     if check["blockers"]:
         raise ValueError(check["blockers"][0]["message"])
-    if expected_fingerprint and expected_fingerprint != check["context_fingerprint"]:
-        raise ValueError("本场上下文自上次 Preflight 后已变化；请重新检查 Session Pack Preview 后再开始")
     session = check["session"]
     if session["status"] == "ENDED":
         raise ValueError("已结束的会话不能重新开始")
+    if session["status"] == "UPCOMING":
+        # Freeze the actual runtime/build identity at Session Start. Do not
+        # backfill provenance onto already-running historical Sessions after an
+        # application update.
+        runtime_provenance = runtime_build_provenance.current_build_provenance()
+        store.update("conversation_session", session_id, {
+            "runtime_provenance": runtime_provenance,
+            "updated_at": store.now(),
+        })
+        session = require_session(session_id)
     share_runtime = share_privacy_runtime_status(session, share_privacy_runtime_proof)
     if share_runtime["requested"] == "PRIVATE_OVERLAY" and not share_runtime["verified"]:
         raise ValueError(
@@ -1687,19 +1133,7 @@ def start_session(
         connector_runtime=check["connector_runtime"],
     )
     ts = store.now()
-    state = dict(session.get("state") or {})
-    frozen_brief = ((pack.get("payload") or {}).get("session_brief") or {})
-    state["open_threads"] = [
-        str(thread.get("id") or "")
-        for thread in (frozen_brief.get("open_threads") or [])
-        if thread.get("id")
-    ]
-    store.update("conversation_session", session_id, {
-        "status": "ACTIVE",
-        "started_at": session.get("started_at") or ts,
-        "state": state,
-        "updated_at": ts,
-    })
+    store.update("conversation_session", session_id, {"status": "ACTIVE", "started_at": session.get("started_at") or ts, "updated_at": ts})
     return {"session": require_session(session_id), "pack": pack}
 
 
@@ -1714,8 +1148,6 @@ def update_session(session_id: str, patch: dict[str, Any]) -> dict[str, Any]:
         clean["capture_mode"] = _require_choice(str(patch["capture_mode"]), CAPTURE_MODES, "记录方式")
     if "processing_mode" in patch and session["status"] == "UPCOMING":
         clean["processing_mode"] = _require_choice(str(patch["processing_mode"]), PROCESSING_MODES, "处理方式")
-    if "policy" in patch and session["status"] == "UPCOMING":
-        clean["policy"] = _normalize_session_policy(patch.get("policy"), session.get("policy"))
     if clean:
         clean["updated_at"] = store.now()
         store.update("conversation_session", session_id, clean)
@@ -1807,19 +1239,6 @@ def session_context(session_id: str) -> dict[str, Any]:
         {"id": note.get("id") or "", "title": note.get("title") or ""}
         for note in payload.get("quick_notes") or []
     ]
-    connector_snapshots = [
-        {
-            "id": snapshot.get("id") or "",
-            "connection_id": snapshot.get("connection_id") or "",
-            "capability": snapshot.get("capability") or "",
-            "external_kind": snapshot.get("external_kind") or "",
-            "external_id": snapshot.get("external_id") or "",
-            "title": snapshot.get("title") or "",
-            "content_hash": snapshot.get("content_hash") or "",
-            "visibility": snapshot.get("visibility") or "PRIVATE",
-        }
-        for snapshot in payload.get("connector_snapshots") or []
-    ]
     participants = []
     for p in payload.get("participants") or []:
         counterparty = p.get("counterparty_state") or {}
@@ -1843,10 +1262,8 @@ def session_context(session_id: str) -> dict[str, Any]:
         "conversation_state": conversation_state(session_id),
         "space": payload.get("space") or {"id": session["space_id"]},
         "brief": payload.get("session_brief") or {},
-        "profile_playbook": payload.get("profile_playbook") or profile_playbook((payload.get("space") or {}).get("profile") or ""),
         "sources": sources,
         "quick_notes": notes,
-        "connector_snapshots": connector_snapshots,
         "participants": participants,
         "expression_profile": payload.get("expression_profile") or {},
         "resolved_ai_behavior": payload.get("resolved_ai_behavior") or resolved_ai_behavior(_normalize_session_policy(session.get("policy"))),
@@ -1856,6 +1273,7 @@ def session_context(session_id: str) -> dict[str, Any]:
             list(_normalize_session_policy(session.get("policy")).get("connector_permissions") or [])
         ),
         "share_privacy_runtime": payload.get("share_privacy_runtime") or share_privacy_runtime_status(session),
+        "runtime_provenance": payload.get("runtime_provenance") or session.get("runtime_provenance") or {},
         "policy": payload.get("policy") or _normalize_session_policy(session.get("policy")),
         "pack_digest": str((pack_row or {}).get("digest") or ""),
     }
@@ -1877,43 +1295,6 @@ def capture_screen_context(session_id: str, *, region: str = "configured") -> di
     )
 
 
-def screen_auto_status(session_id: str) -> dict[str, Any]:
-    require_session(session_id)
-    return conversation_screen.auto_status(session_id)
-
-
-def start_auto_screen_context(
-    session_id: str,
-    *,
-    interval_seconds: int = 30,
-    region: str = "configured",
-) -> dict[str, Any]:
-    session = require_session(session_id)
-    payload = _frozen_pack_payload(session)
-    frozen_runtime = dict(payload.get("screen_runtime") or {})
-    return conversation_screen.start_auto(
-        session,
-        interval_seconds=interval_seconds,
-        region=region,
-        frozen_runtime=frozen_runtime,
-    )
-
-
-def pause_auto_screen_context(session_id: str) -> dict[str, Any]:
-    require_session(session_id)
-    return conversation_screen.pause_auto(session_id)
-
-
-def resume_auto_screen_context(session_id: str) -> dict[str, Any]:
-    require_session(session_id)
-    return conversation_screen.resume_auto(session_id)
-
-
-def stop_auto_screen_context(session_id: str) -> dict[str, Any]:
-    require_session(session_id)
-    return conversation_screen.stop_auto(session_id)
-
-
 def _query_tokens(text: str) -> set[str]:
     normalized = str(text or "").strip().lower()
     if not normalized:
@@ -1926,18 +1307,6 @@ def _query_tokens(text: str) -> set[str]:
     return tokens
 
 
-_DISTINCTIVE_TOKEN_RE = re.compile(r"[0-9a-z$%]+")
-
-
-def _has_distinctive_token(haystack: str, token: str) -> bool:
-    """True when *token* occurs in *haystack* as its own alphanumeric token.
-
-    A loose substring test would let the question token "3" match the "3" inside
-    "30 days", which would silently ground a question about a different number.
-    """
-    return re.search(rf"(?<![0-9a-z]){re.escape(token)}(?![0-9a-z])", haystack) is not None
-
-
 def _text_match_score(question: str, haystack: str) -> int:
     q = str(question or "").strip().lower()
     h = str(haystack or "").lower()
@@ -1945,18 +1314,20 @@ def _text_match_score(question: str, haystack: str) -> int:
         return 0
 
     q_tokens = _query_tokens(q)
-    # Distinctive alphanumeric tokens such as 50x, v2, sha256, Q4, 2026 or 30%
-    # carry factual identity: when the number/version/date/ratio token changes,
-    # the fact changes, so each such token must occur in the haystack as its own
-    # token -- "3 days" is not "30 days". Only *real segmented tokens* are
-    # collected here; the compact no-space token that _query_tokens adds for CJK
-    # substring matching carries no factual identity and must not reject
-    # legitimate queries such as "offline migration v2".
+    # Distinctive alphanumeric tokens such as 50x, v2, sha256, Q4 or 30%
+    # carry factual identity. Only use *real segmented tokens* here: _query_tokens
+    # also adds a compact no-space token for CJK substring matching, and treating
+    # that synthetic token as a required numeric identity would incorrectly
+    # reject legitimate queries such as "offline migration v2".
+    segmented = q
+    for ch in "？?，,。；;：:/\\|()（）[]【】":
+        segmented = segmented.replace(ch, " ")
+    base_tokens = {x for x in segmented.split() if len(x) >= 2}
     distinctive = {
-        token for token in re.findall(_DISTINCTIVE_TOKEN_RE, q)
+        token for token in base_tokens
         if any(ch.isdigit() for ch in token)
     }
-    if distinctive and any(not _has_distinctive_token(h, token) for token in distinctive):
+    if distinctive and any(token not in h for token in distinctive):
         return 0
 
     score = 4 if q in h else 0
@@ -1977,26 +1348,15 @@ def _text_match_score(question: str, haystack: str) -> int:
 
 
 def ask(session_id: str, question: str) -> dict[str, Any]:
-    """Deterministic, source-aware Manual Ask over this session's frozen context.
-
-    Ranking intentionally distinguishes authority:
-    confirmed cross-session state > frozen Ready sources > explicitly selected
-    connector snapshots > frozen Quick Notes > screen/transcript observations.  Source-backed context is not automatically
-    upgraded into confirmed truth.
-    """
+    """Source-aware local recall. It never invents an answer when no source matches."""
     session = require_session(session_id)
-    policy = _normalize_session_policy(session.get("policy"))
-    if policy["ai_assistance"] == "AI_FORBIDDEN":
-        raise ValueError("本场 AI Assistance 已禁用；Manual Ask 不可用")
     question = str(question or "").strip()
     if not question:
         raise ValueError("问题不能为空")
-
-    ranked: list[tuple[int, float, dict[str, Any]]] = []
-    pack = _frozen_pack_payload(session)
-
-    # 1) Confirmed state: highest authority and strongest ranking boost.
-    for item in pack.get("confirmed_items") or _confirmed_context_items(session["space_id"]):
+    tokens = {x.lower() for x in question.replace("？", " ").replace("?", " ").replace("，", " ").split() if len(x) >= 2}
+    confirmed = _confirmed_context_items(session["space_id"])
+    ranked: list[tuple[int, dict[str, Any]]] = []
+    for item in confirmed:
         haystack = " ".join([
             str(item.get("title") or ""),
             str(item.get("detail") or ""),
@@ -2013,7 +1373,7 @@ def ask(session_id: str, question: str) -> dict[str, Any]:
                 "item_type": item.get("type") or "",
                 "state": item.get("state") or "",
                 "review_status": item.get("review_status") or "",
-                "source_refs": list(item.get("source_refs") or []),
+                "source_refs": _confirmed_item_source_refs(item),
             }))
 
     # 2) Ready source versions frozen when the session started.
@@ -2044,40 +1404,7 @@ def ask(session_id: str, question: str) -> dict[str, Any]:
                 }],
             }))
 
-    # 3) Explicitly selected external connector snapshots are frozen references.
-    # They remain REFERENCE_SOURCE regardless of provider; external systems do
-    # not bypass Conversation review/truth promotion.
-    for snapshot in pack.get("connector_snapshots") or []:
-        haystack = " ".join([
-            str(snapshot.get("title") or ""),
-            str(snapshot.get("excerpt") or ""),
-        ])
-        lexical = _text_match_score(question, haystack)
-        if lexical:
-            ranked.append((lexical + 4, float(snapshot.get("occurred_at") or snapshot.get("created_at") or 0), {
-                "id": str(snapshot.get("id") or ""),
-                "kind": "CONNECTOR_SNAPSHOT",
-                "authority": "REFERENCE_SOURCE",
-                "title": str(snapshot.get("title") or "External Context")[:300],
-                "excerpt": str(snapshot.get("excerpt") or "")[:500],
-                "item_type": "",
-                "state": "",
-                "review_status": "",
-                "source_refs": [{
-                    "kind": "CONNECTOR_SNAPSHOT",
-                    "id": str(snapshot.get("id") or ""),
-                    "provider_id": str(snapshot.get("provider_id") or ""),
-                    "connection_id": str(snapshot.get("connection_id") or ""),
-                    "capability": str(snapshot.get("capability") or ""),
-                    "external_kind": str(snapshot.get("external_kind") or ""),
-                    "external_id": str(snapshot.get("external_id") or ""),
-                    "content_hash": str(snapshot.get("content_hash") or ""),
-                    "occurred_at": snapshot.get("occurred_at"),
-                    "visibility": str(snapshot.get("visibility") or "PRIVATE"),
-                }],
-            }))
-
-    # 4) User-authored frozen notes are usable context, but explicitly not evidence.
+    # 3) User-authored frozen notes are usable context, but explicitly not evidence.
     for note in pack.get("quick_notes") or []:
         haystack = " ".join([str(note.get("title") or ""), str(note.get("content") or "")])
         lexical = _text_match_score(question, haystack)
@@ -2094,7 +1421,7 @@ def ask(session_id: str, question: str) -> dict[str, Any]:
                 "source_refs": [{"kind": "QUICK_NOTE", "id": str(note.get("id") or ""), "visibility": "PRIVATE"}],
             }))
 
-    # 5) Manual screen observations are source-aware but never confirmed truth.
+    # 4) Manual screen observations are source-aware but never confirmed truth.
     for observation in conversation_screen.list_context(session_id, limit=40):
         lexical = _text_match_score(question, str(observation.get("text") or ""))
         if lexical:
@@ -2119,7 +1446,7 @@ def ask(session_id: str, question: str) -> dict[str, Any]:
                 }],
             }))
 
-    # 6) The current-session transcript supports catch-up, but remains observation.
+    # 5) The current-session transcript supports catch-up, but remains observation.
     transcript = store.select(
         "conversation_transcript_segment",
         where="session_id = ?",
@@ -2152,29 +1479,16 @@ def ask(session_id: str, question: str) -> dict[str, Any]:
     matches = [match for _, _, match in ranked[:6]]
     if not matches:
         return {
-            "answer": "没有在本场冻结来源、外部快照、已确认历史、屏幕观察或当前转写中找到足够直接的可追溯内容。",
+            "answer": "没有在本场冻结来源、已确认历史、屏幕观察或当前转写中找到足够直接的可追溯内容。",
             "matches": [],
             "grounded": False,
-            "truth_confirmed": False,
         }
-
-    top = matches[0]
-    prefix = {
-        "CONFIRMED_TRUTH": "已确认历史",
-        "PERSONAL_EVIDENCE": "本场个人证据",
-        "REFERENCE_SOURCE": "本场参考来源",
-        "USER_NOTE_NOT_EVIDENCE": "本场 Quick Note",
-        "OBSERVED_NOT_CONFIRMED": "本场转写观察",
-    }.get(top["authority"], "可追溯来源")
-    answer = f"{prefix}：{top['title']}"
-    if top.get("excerpt") and top["excerpt"] != top["title"]:
-        answer += f" — {top['excerpt']}"
     return {
-        "answer": answer[:1800],
+        "answer": "找到可追溯的相关记录：" + "；".join(item["title"] for item in matches[:3]),
         "matches": matches,
         "grounded": True,
-        "truth_confirmed": top["authority"] == "CONFIRMED_TRUTH",
     }
+
 
 def _recall_for_topic(space_id: str, topic: str) -> Optional[dict[str, Any]]:
     """Small deterministic retrieval fallback for local/offline runtime."""
@@ -2310,7 +1624,6 @@ def add_item(
     owner_id: str = "",
     speaker_id: str = "",
     due_at: str = "",
-    time_semantics: Optional[dict[str, Any]] = None,
     source_refs: Optional[list[dict[str, Any]]] = None,
     source_excerpt: str = "",
     confidence: float = 0.0,
@@ -2326,22 +1639,10 @@ def add_item(
     review_status = _require_choice(review_status, REVIEW_STATUSES, "审核状态")
     epistemic_status = _require_choice(epistemic_status, EPISTEMIC_STATUSES, "认知状态")
     refs = list(source_refs or [])
-    temporal = _normalize_time_semantics(
-        time_semantics,
-        original_text=(title if item_type == "Deadline" else ""),
-        normalized_datetime=str(due_at or ""),
-    )
-    if item_type == "Deadline" and not refs:
-        raise ValueError("Deadline 必须带来源")
     if state == "AGREED" and not (refs and review_status in {"USER_CONFIRMED", "USER_EDITED", "SOURCE_CONFIRMED"}):
         raise ValueError("Decision 升级为 AGREED 需要来源与明确确认")
     if state == "COMMITTED" and not (owner_id and refs and review_status in {"USER_CONFIRMED", "USER_EDITED", "SOURCE_CONFIRMED"}):
         raise ValueError("Commitment 升级为 COMMITTED 需要 owner、来源与明确确认")
-    if item_type in {"Commitment", "Task"} and state == "COMMITTED" and temporal["original_text"] and temporal["ambiguity"] != "NOT_APPLICABLE" and not _time_semantics_resolved(temporal):
-        raise ValueError("Commitment 的时间仍有歧义；写入 COMMITTED 前请补 normalized datetime 与 timezone")
-    if item_type == "Deadline" and state in {"COMMITTED", "DONE"}:
-        if review_status not in {"USER_CONFIRMED", "USER_EDITED", "SOURCE_CONFIRMED"} or not _time_semantics_resolved(temporal):
-            raise ValueError("Deadline 写入长期状态前需要明确 review、normalized datetime 与 timezone")
     title = str(title or "").strip()
     if not title:
         raise ValueError("事项内容不能为空")
@@ -2372,8 +1673,7 @@ def add_item(
         "detail": str(detail or "")[:5000],
         "speaker_id": str(speaker_id or "")[:120],
         "owner_id": str(owner_id or "")[:120],
-        "due_at": str(due_at or temporal.get("normalized_datetime") or "")[:120],
-        "time_semantics": temporal,
+        "due_at": str(due_at or "")[:120],
         "source_refs": refs,
         "source_excerpt": str(source_excerpt or "")[:3000],
         "confidence": max(0.0, min(1.0, float(confidence or 0.0))),
@@ -2386,9 +1686,7 @@ def add_item(
         "updated_at": ts,
     }
     store.insert("conversation_item", row)
-    saved = require_item(row["id"])
-    _sync_open_thread(saved)
-    return saved
+    return require_item(row["id"])
 
 
 def review_item(item_id: str, action: str, patch: Optional[dict[str, Any]] = None) -> dict[str, Any]:
@@ -2396,14 +1694,6 @@ def review_item(item_id: str, action: str, patch: Optional[dict[str, Any]] = Non
     action = str(action or "").upper()
     patch = dict(patch or {})
     update: dict[str, Any] = {}
-    temporal = _normalize_time_semantics(
-        patch.get("time_semantics") if isinstance(patch.get("time_semantics"), dict) else item.get("time_semantics"),
-        original_text=str(item.get("title") or ""),
-        normalized_datetime=str(patch.get("due_at") or item.get("due_at") or ""),
-    )
-    if "time_semantics" in patch or "due_at" in patch:
-        update["time_semantics"] = temporal
-        update["due_at"] = temporal.get("normalized_datetime") or str(patch.get("due_at") or item.get("due_at") or "")
     if action == "CONFIRM":
         update["review_status"] = "USER_CONFIRMED"
         if item["type"] == "Decision" and item["state"] == "PROPOSED":
@@ -2414,23 +1704,12 @@ def review_item(item_id: str, action: str, patch: Optional[dict[str, Any]] = Non
             owner = str(patch.get("owner_id") or item.get("owner_id") or "")
             if not owner or not item.get("source_refs"):
                 raise ValueError("Commitment 确认前需要 owner 与来源")
-            if temporal["original_text"] and temporal["ambiguity"] != "NOT_APPLICABLE" and not _time_semantics_resolved(temporal):
-                raise ValueError("Commitment 的时间仍有歧义；确认前请补 normalized datetime 与 timezone")
             update["owner_id"] = owner
             update["state"] = "COMMITTED"
-        elif item["type"] == "Deadline" and item["state"] == "PROPOSED":
-            if not item.get("source_refs"):
-                raise ValueError("Deadline 确认前需要来源")
-            if not _time_semantics_resolved(temporal):
-                raise ValueError("Deadline 时间仍有歧义；确认前请补 normalized datetime 与 timezone")
-            update["state"] = "COMMITTED"
     elif action == "EDIT":
-        for key in ("title", "detail", "owner_id", "speaker_id", "source_excerpt"):
+        for key in ("title", "detail", "owner_id", "speaker_id", "due_at", "source_excerpt"):
             if key in patch:
                 update[key] = patch[key]
-        if "time_semantics" in patch or "due_at" in patch:
-            update["time_semantics"] = temporal
-            update["due_at"] = temporal.get("normalized_datetime") or str(patch.get("due_at") or "")
         update["review_status"] = "USER_EDITED"
     elif action == "REJECT":
         update.update({"review_status": "USER_REJECTED", "state": "UNKNOWN"})
@@ -2439,173 +1718,16 @@ def review_item(item_id: str, action: str, patch: Optional[dict[str, Any]] = Non
             raise ValueError("只有 COMMITTED 事项才能标记 DONE")
         update["state"] = "DONE"
         update["review_status"] = "USER_CONFIRMED"
-    elif action == "RESOLVE":
-        if item["type"] not in OPEN_THREAD_ITEM_TYPES:
-            raise ValueError("只有 OpenQuestion / Risk / Objection 可以标记已解决")
-        if item["review_status"] not in THREAD_CONFIRMED_REVIEW:
-            raise ValueError("未确认事项不能直接标记已解决")
-        update["state"] = "DONE"
-        update["review_status"] = "USER_CONFIRMED"
     elif action == "SUPERSEDE":
-        if item["type"] != "Decision":
-            raise ValueError("只有 Decision 可以建立 supersession 链")
-        if item["state"] != "PROPOSED":
-            raise ValueError("只有新的 Proposed Decision 可以确认并替代旧 Decision")
-        old_id = str(patch.get("supersedes_id") or "").strip()
-        if not old_id or old_id == item_id:
-            raise ValueError("必须选择一个不同的旧 Decision")
-        old = require_item(old_id)
-        if old["type"] != "Decision" or old["space_id"] != item["space_id"]:
-            raise ValueError("只能替代同一 Conversation Space 中的 Decision")
-        if old["state"] != "AGREED":
-            raise ValueError("只能替代当前仍为 AGREED 的旧 Decision")
-        if not item.get("source_refs"):
-            raise ValueError("新 Decision 确认并替代旧 Decision 前需要来源")
-        now = store.now()
-        # Direction is explicit: NEW.supersedes_id -> OLD.id, while OLD becomes
-        # SUPERSEDED. The old Decision remains queryable for provenance/history.
-        store.update("conversation_item", old_id, {
-            "state": "SUPERSEDED",
-            "updated_at": now,
-        })
-        update["state"] = "AGREED"
+        update["state"] = "SUPERSEDED"
         update["review_status"] = "USER_CONFIRMED"
-        update["supersedes_id"] = old_id
+        if patch.get("supersedes_id"):
+            update["supersedes_id"] = str(patch["supersedes_id"])
     else:
         raise ValueError("审核动作不支持")
     update["updated_at"] = store.now()
     store.update("conversation_item", item_id, update)
-    saved = require_item(item_id)
-    _sync_open_thread(saved)
-    return saved
-
-
-def _candidate_kinds_from_sentence(sentence: str) -> list[str]:
-    text = str(sentence or "").strip()
-    lower = text.lower()
-    kinds: list[str] = []
-
-    question_markers = (
-        "为什么", "怎么", "如何", "是否", "能不能", "有没有", "谁", "什么时候",
-        "哪一个", "哪个", "what ", "why ", "how ", "who ", "when ", "which ",
-    )
-    if (
-        "?" in text or "？" in text
-        or any(lower.startswith(marker) for marker in question_markers)
-    ):
-        kinds.append("OpenQuestion")
-
-    decision_markers = (
-        "决定", "就按", "确定采用", "确认采用", "最终采用", "we decided",
-        "we'll use", "we will use", "go with ", "decision is ",
-    )
-    if any(marker in lower for marker in decision_markers):
-        kinds.append("Decision")
-
-    commitment_markers = (
-        "我来", "我负责", "我会", "我去", "我今天", "我明天",
-        "i'll ", "i will ", "i can own ", "i'll own ",
-    )
-    if any(marker in lower for marker in commitment_markers):
-        kinds.append("Commitment")
-
-    deadline_markers = (
-        "截止", "之前完成", "前完成", "周一前", "周二前", "周三前", "周四前", "周五前", "周六前", "周日前",
-        "deadline", " by monday", " by tuesday", " by wednesday", " by thursday", " by friday",
-    )
-    if any(marker in lower for marker in deadline_markers):
-        kinds.append("Deadline")
-
-    risk_markers = (
-        "明确风险", "风险是", "主要风险", "blocker", "is blocked", "blocking issue",
-    )
-    if any(marker in lower for marker in risk_markers):
-        kinds.append("Risk")
-
-    # One sentence may legitimately encode a commitment plus deadline. Preserve
-    # distinct candidate types, but do not duplicate a type.
-    return list(dict.fromkeys(kinds))
-
-
-def extract_transcript_candidates(session_id: str) -> list[dict[str, Any]]:
-    """Extract conservative review-only candidates from final transcript.
-
-    Current beta uses deterministic explicit-language rules so inference stays
-    local and auditable. Future model extraction may replace/augment this, but
-    it must preserve the same PROPOSED + AI_EXTRACTED review boundary.
-    """
-    session = require_session(session_id)
-    policy = _normalize_session_policy(session.get("policy"))
-    if policy["ai_assistance"] not in {"AI_ALLOWED", "AI_EXPECTED"}:
-        return []
-
-    segments = store.select(
-        "conversation_transcript_segment",
-        where="session_id = ? AND is_final = 1",
-        params=(session_id,),
-        order="created_at ASC",
-        limit=1000,
-    )
-    existing = {
-        (str(item.get("type") or ""), str(item.get("title") or "").strip())
-        for item in store.select(
-            "conversation_item",
-            where="session_id = ?",
-            params=(session_id,),
-            order="created_at ASC",
-        )
-    }
-    created: list[dict[str, Any]] = []
-
-    for seg in segments:
-        raw = str(seg.get("text") or "").strip()
-        if not raw:
-            continue
-        sentences = [
-            part.strip(" \t\r\n。！？!?")
-            for part in re.split(r"(?<=[。！？!?])\s*|\n+", raw)
-            if part.strip()
-        ]
-        for sentence in sentences[:20]:
-            if len(sentence) < 4:
-                continue
-            for item_type in _candidate_kinds_from_sentence(sentence):
-                key = (item_type, sentence[:1000])
-                if key in existing:
-                    continue
-                ref = {
-                    "kind": "TRANSCRIPT_SEGMENT",
-                    "id": seg.get("id") or "",
-                    "session_id": session_id,
-                    "timestamp": seg.get("created_at"),
-                    "channel": seg.get("channel") or "",
-                    "visibility": "PRIVATE",
-                    "excerpt": sentence[:500],
-                }
-                owner_id = ""
-                if item_type == "Commitment" and str(seg.get("channel") or "").upper() == "SELF_MIC":
-                    owner_id = "me"
-                saved = add_item(
-                    session_id,
-                    item_type=item_type,
-                    title=sentence[:1000],
-                    state="PROPOSED",
-                    owner_id=owner_id,
-                    time_semantics=({
-                        "original_text": sentence[:1000],
-                        "normalized_datetime": "",
-                        "timezone": "",
-                        "ambiguity": "AMBIGUOUS",
-                    } if item_type == "Deadline" else None),
-                    source_refs=[ref],
-                    source_excerpt=sentence[:500],
-                    confidence=0.85,
-                    epistemic_status="INFERRED",
-                    review_status="AI_EXTRACTED",
-                )
-                created.append(saved)
-                existing.add(key)
-    return created
+    return require_item(item_id)
 
 
 def continue_summary(session_id: str) -> dict[str, Any]:
@@ -2613,46 +1735,21 @@ def continue_summary(session_id: str) -> dict[str, Any]:
     items = store.select("conversation_item", where="session_id = ?", params=(session_id,), order="created_at ASC")
     decisions = [i for i in items if i["type"] == "Decision" and i["state"] == "AGREED"]
     commitments = [i for i in items if i["type"] in {"Commitment", "Task"} and i["state"] in {"COMMITTED", "DONE"}]
-    open_questions = [i for i in items if i["type"] == "OpenQuestion" and i["state"] not in {"DONE", "SUPERSEDED", "UNKNOWN"}]
-    reviewed_open_questions = [i for i in open_questions if i["review_status"] in THREAD_CONFIRMED_REVIEW]
+    open_questions = [i for i in items if i["type"] == "OpenQuestion" and i["state"] not in {"DONE", "SUPERSEDED"}]
     candidates = [i for i in items if i["review_status"] == "AI_EXTRACTED"]
-    what_changed = [
-        i for i in items
-        if i["review_status"] in {"USER_CONFIRMED", "USER_EDITED", "SOURCE_CONFIRMED"}
-        and i["state"] in {"AGREED", "COMMITTED", "DONE", "SUPERSEDED"}
-    ]
-    pins = store.select(
-        "conversation_guidance_event",
-        where="session_id = ? AND user_action = 'PINNED'",
-        params=(session_id,),
-        order="created_at ASC",
-    )
     next_focus = None
-    if reviewed_open_questions:
-        next_focus = {"kind": "OPEN_QUESTION", "title": reviewed_open_questions[0]["title"], "source_ref": reviewed_open_questions[0]["id"]}
+    if open_questions:
+        next_focus = {"kind": "OPEN_QUESTION", "title": open_questions[0]["title"], "source_ref": open_questions[0]["id"]}
     else:
-        space_threads = store.select(
-            "conversation_open_thread",
-            where="space_id = ? AND status = 'OPEN'",
-            params=(session["space_id"],),
-            order="created_at DESC",
-            limit=1,
-        )
-        if space_threads:
-            next_focus = {"kind": "OPEN_THREAD", "title": space_threads[0]["text"], "source_ref": space_threads[0]["id"]}
-        else:
-            owed = [i for i in commitments if i["state"] == "COMMITTED" and i.get("owner_id") in {"me", "SELF", "我"}]
-            if owed:
-                next_focus = {"kind": "COMMITMENT", "title": owed[0]["title"], "source_ref": owed[0]["id"]}
+        owed = [i for i in commitments if i["state"] == "COMMITTED" and i.get("owner_id") in {"me", "SELF", "我"}]
+        if owed:
+            next_focus = {"kind": "COMMITMENT", "title": owed[0]["title"], "source_ref": owed[0]["id"]}
     return {
         "session": session,
-        "profile_outcome": _profile_outcome_evidence(session, items),
         "decisions": decisions,
         "commitments": commitments,
-        "open_questions": reviewed_open_questions,
+        "open_questions": open_questions,
         "candidates": candidates,
-        "what_changed": what_changed,
-        "pins": pins,
         "next_focus": next_focus,
         "review_required": len(candidates),
     }
@@ -2662,15 +1759,7 @@ def end_session(session_id: str) -> dict[str, Any]:
     session = require_session(session_id)
     ts = store.now()
     if session["status"] != "ENDED":
-        # Candidate extraction runs while transcript/source provenance is still
-        # available. It is idempotent and never upgrades truth state.
-        extract_transcript_candidates(session_id)
         store.update("conversation_session", session_id, {"status": "ENDED", "ended_at": ts, "updated_at": ts})
-    try:
-        from services import coach as human_coach
-        human_coach.registry.revoke_for_target(session_id, session_kind="conversation")
-    except Exception:
-        pass
     return continue_summary(session_id)
 
 
@@ -2681,73 +1770,7 @@ def _score(body: dict[str, Any]) -> OpportunityScore:
         "stale_context_risk",
     }
     values = {key: float(body.get(key) or 0.0) for key in keys}
-
-    # Stakeholder-aware expression uses only explicit user-provided context.
-    # Presence of a known audience modestly raises role relevance; textual
-    # overlap raises it further. We never infer hidden intent, emotion or
-    # personality from the other party.
-    audience_parts = [
-        str(body.get("audience_role") or ""),
-        str(body.get("audience_priority") or ""),
-        str(body.get("audience_concern") or ""),
-        str(body.get("decision_authority") or ""),
-        str(body.get("relationship_context") or ""),
-    ]
-    audience_text = " ".join(part for part in audience_parts if part).strip().lower()
-    candidate_text = " ".join([
-        str(body.get("candidate_text") or ""),
-        str(body.get("current_topic") or ""),
-        str(body.get("direct_question") or ""),
-    ]).lower()
-    if audience_text:
-        values["role_relevance"] = max(values["role_relevance"], 0.5)
-        tokens = {token for token in audience_text.replace("/", " ").replace("，", " ").split() if len(token) >= 2}
-        if any(token in candidate_text for token in tokens):
-            values["role_relevance"] = max(values["role_relevance"], 1.0)
     return OpportunityScore(**values)
-
-
-def _expression_plan_for_guidance(event: dict[str, Any]) -> dict[str, Any]:
-    """Derive the user-facing Expression Plan from the persisted Guidance event.
-
-    Guidance remains the only persisted realtime event truth. This read model
-    explains how the event should render, whom it targets, what sources justify
-    it, and why a SILENT decision stayed silent.
-    """
-    session = require_session(str(event.get("session_id") or ""))
-    state = dict(session.get("state") or {})
-    audience = dict(state.get("audience_context") or {})
-    status = str(event.get("status") or "")
-    reason = str(event.get("reason") or "")
-    source_refs = list(event.get("source_refs") or [])
-    text = str(event.get("text") or "")
-    kind = str(event.get("kind") or "")
-    action = str(event.get("expression_action") or ExpressionAction.SILENT.value)
-
-    suppressed = status != "SHOWN" or action == ExpressionAction.SILENT.value
-    warnings: list[str] = []
-    if suppressed and reason:
-        warnings.append(f"Suppressed: {reason}")
-    if not source_refs and kind in {"RECALL", "TALKING_POINT", "RISK", "CONTRIBUTION_OPPORTUNITY"} and not suppressed:
-        warnings.append("No provenance attached; treat as session-state guidance, not confirmed fact.")
-    if audience.get("explicit_concern"):
-        warnings.append("Expression may prioritize the participant's explicitly stated concern; facts remain unchanged.")
-
-    return {
-        "action": action,
-        "guidance_kind": kind or None,
-        "target_participant_id": str(state.get("audience_participant_id") or ""),
-        "text": text,
-        "source_refs": source_refs,
-        "warnings": warnings,
-        "max_length": 0 if suppressed else 1200,
-        "render_as": "SILENCE" if suppressed else "PRIMARY_CARD",
-        "suppression_reasons": [reason] if suppressed and reason else [],
-    }
-
-
-def _guidance_view(event: dict[str, Any]) -> dict[str, Any]:
-    return {**event, "expression_plan": _expression_plan_for_guidance(event)}
 
 
 def _persist_guidance(
@@ -2804,7 +1827,15 @@ def _guidance_kind_allowed(session: dict[str, Any], kind: str) -> bool:
 
 
 def _delivery_cue(session: dict[str, Any], body: dict[str, Any]) -> str:
-    expression = _expression_profile()
+    # COMPATIBILITY/CONTRACT:
+    # The v2.0-R1 runtime boundary freezes the Expression Profile into the
+    # Session Pack; Live delivery cues must keep using the frozen profile for
+    # this Session even if the user changes the global「我的表达」mid-session.
+    # Fall back to the live profile only when no pack has been frozen yet
+    # (e.g. preflight previews), so the pack remains the single authority
+    # once a Session is ACTIVE.
+    frozen = (_frozen_pack_payload(session) or {}).get("expression_profile") or {}
+    expression = frozen or _expression_profile()
     audience = {
         "role": str(body.get("audience_role") or "").strip(),
         "priority": str(body.get("audience_priority") or "").strip(),
@@ -2882,55 +1913,15 @@ def evaluate_guidance(session_id: str, body: dict[str, Any]) -> dict[str, Any]:
     session = require_session(session_id)
     if session["status"] != "ACTIVE":
         raise ValueError("只有进行中的会话可以生成实时提示")
-    policy = _normalize_session_policy(session.get("policy"))
-    if policy["ai_assistance"] == "AI_FORBIDDEN":
-        event = _persist_guidance(
-            session_id,
-            kind="RECALL",
-            action=ExpressionAction.SILENT.value,
-            text="",
-            source_refs=list(body.get("source_refs") or []),
-            status="SUPPRESSED",
-            reason="POLICY_AI_FORBIDDEN",
-        )
-        return {"guidance": None, "suppressed": "POLICY_AI_FORBIDDEN", "event": event}
     state = dict(session.get("state") or {})
     current_topic = str(body.get("current_topic") or "").strip()[:500]
     if current_topic:
         state["current_topic"] = current_topic
-    state["user_speaking"] = bool(body.get("user_speaking"))
-    state["direct_question_pending"] = bool(str(body.get("direct_question") or "").strip())
-    audience_context = {
-        "role": str(body.get("audience_role") or "")[:240],
-        "explicit_priority": str(body.get("audience_priority") or "")[:800],
-        "explicit_concern": str(body.get("audience_concern") or "")[:1200],
-        "decision_authority": str(body.get("decision_authority") or "")[:500],
-        "relationship_context": str(body.get("relationship_context") or "")[:800],
-    }
-    if any(audience_context.values()):
-        state["audience_context"] = {k: v for k, v in audience_context.items() if v}
-    if "audience_participant_id" in body:
-        # API model_dump always carries this key. An explicit empty value means
-        # "do not bind this guidance to a known participant" and must clear a
-        # prior target instead of leaking it across later turns.
-        state["audience_participant_id"] = str(body.get("audience_participant_id") or "").strip()[:160]
-    if current_topic or any(audience_context.values()) or "audience_participant_id" in body:
         store.update("conversation_session", session_id, {"state": state, "updated_at": store.now()})
 
     source_refs = list(body.get("source_refs") or [])
     direct_question = str(body.get("direct_question") or "").strip()
     if direct_question:
-        # A new direct question supersedes stale proactive opportunities in the
-        # presentation layer while preserving their audit trail.
-        for prior in store.select(
-            "conversation_guidance_event",
-            where="session_id = ? AND status = 'SHOWN' AND kind IN ('CONTRIBUTION_OPPORTUNITY','TALKING_POINT') "
-                  "AND user_action = 'NONE' AND created_at >= ?",
-            params=(session_id, store.now() - 120.0),
-            order="created_at DESC",
-            limit=10,
-        ):
-            store.update("conversation_guidance_event", prior["id"], {"user_action": "CANCELLED_BY_DIRECT_QUESTION"})
         event = _persist_guidance(
             session_id,
             kind="ANSWER_CUE",
@@ -2939,78 +1930,6 @@ def evaluate_guidance(session_id: str, body: dict[str, Any]) -> dict[str, Any]:
             source_refs=source_refs,
             status="SHOWN",
             reason="DIRECT_QUESTION",
-        )
-        latest_state = dict((require_session(session_id).get("state") or {}))
-        latest_state["direct_question_pending"] = False
-        latest_state["last_guidance_id"] = event["id"]
-        store.update("conversation_session", session_id, {"state": latest_state, "updated_at": store.now()})
-        return {"guidance": event, "suppressed": None}
-
-    critical_risk = str(body.get("critical_risk") or "").strip()
-    if critical_risk:
-        if not source_refs or not _source_visibility_allows_guidance(source_refs):
-            event = _persist_guidance(
-                session_id,
-                kind="RISK",
-                action=ExpressionAction.SILENT.value,
-                text="",
-                source_refs=source_refs,
-                status="SUPPRESSED",
-                reason="RISK_WITHOUT_ALLOWED_SOURCE",
-            )
-            return {"guidance": None, "suppressed": "RISK_WITHOUT_ALLOWED_SOURCE", "event": event}
-        event = _persist_guidance(
-            session_id,
-            kind="RISK",
-            action=ExpressionAction.FLAG_RISK.value,
-            text=critical_risk[:1200],
-            source_refs=source_refs,
-            status="SHOWN",
-            reason="CRITICAL_RISK",
-        )
-        return {"guidance": event, "suppressed": None}
-
-    talking_point = str(body.get("talking_point") or "").strip()
-    if talking_point:
-        if not _guidance_kind_allowed(session, "TALKING_POINT"):
-            event = _persist_guidance(
-                session_id, kind="TALKING_POINT", action=ExpressionAction.SILENT.value,
-                text="", source_refs=source_refs, status="SUPPRESSED", reason="PROFILE_GUIDANCE_NOT_ALLOWED",
-            )
-            return {"guidance": None, "suppressed": "PROFILE_GUIDANCE_NOT_ALLOWED", "event": event}
-        if not source_refs or not _source_visibility_allows_guidance(source_refs):
-            event = _persist_guidance(
-                session_id, kind="TALKING_POINT", action=ExpressionAction.SILENT.value,
-                text="", source_refs=source_refs, status="SUPPRESSED", reason="TALKING_POINT_WITHOUT_ALLOWED_SOURCE",
-            )
-            return {"guidance": None, "suppressed": "TALKING_POINT_WITHOUT_ALLOWED_SOURCE", "event": event}
-        event = _persist_guidance(
-            session_id,
-            kind="TALKING_POINT",
-            action=ExpressionAction.ADD_TALKING_POINT.value,
-            text=talking_point[:1200],
-            source_refs=source_refs,
-            status="SHOWN",
-            reason="MANUAL_TALKING_POINT",
-        )
-        return {"guidance": event, "suppressed": None}
-
-    delivery_focus = str(body.get("delivery_focus") or "").strip()
-    if delivery_focus:
-        if not _guidance_kind_allowed(session, "DELIVERY"):
-            event = _persist_guidance(
-                session_id, kind="DELIVERY", action=ExpressionAction.SILENT.value,
-                text="", source_refs=[], status="SUPPRESSED", reason="PROFILE_GUIDANCE_NOT_ALLOWED",
-            )
-            return {"guidance": None, "suppressed": "PROFILE_GUIDANCE_NOT_ALLOWED", "event": event}
-        event = _persist_guidance(
-            session_id,
-            kind="DELIVERY",
-            action=ExpressionAction.CLARIFY.value,
-            text=_delivery_cue(session, body),
-            source_refs=[],
-            status="SHOWN",
-            reason="EXPRESSION_PLANNER",
         )
         return {"guidance": event, "suppressed": None}
 
@@ -3024,36 +1943,6 @@ def evaluate_guidance(session_id: str, body: dict[str, Any]) -> dict[str, Any]:
     mode = str(session.get("assistance_mode") or "BALANCED").upper()
     candidate_text = str(body.get("candidate_text") or "").strip()
     if candidate_text:
-        if not _source_visibility_allows_guidance(source_refs):
-            event = _persist_guidance(
-                session_id, kind="CONTRIBUTION_OPPORTUNITY", action=ExpressionAction.SILENT.value,
-                text="", source_refs=source_refs, status="SUPPRESSED", reason="SOURCE_VISIBILITY_BLOCKED",
-            )
-            return {"guidance": None, "suppressed": "SOURCE_VISIBILITY_BLOCKED", "event": event}
-        if _recent_duplicate_guidance(session_id, candidate_text):
-            event = _persist_guidance(
-                session_id, kind="CONTRIBUTION_OPPORTUNITY", action=ExpressionAction.SILENT.value,
-                text="", source_refs=source_refs, status="SUPPRESSED", reason="DUPLICATE_GUIDANCE",
-            )
-            return {"guidance": None, "suppressed": "DUPLICATE_GUIDANCE", "event": event}
-        if float(body.get("social_risk") or 0.0) >= 1.5:
-            event = _persist_guidance(
-                session_id, kind="CONTRIBUTION_OPPORTUNITY", action=ExpressionAction.SILENT.value,
-                text="", source_refs=source_refs, status="SUPPRESSED", reason="SOCIAL_RISK",
-            )
-            return {"guidance": None, "suppressed": "SOCIAL_RISK", "event": event}
-        if float(body.get("stale_context_risk") or 0.0) >= 1.5:
-            event = _persist_guidance(
-                session_id, kind="CONTRIBUTION_OPPORTUNITY", action=ExpressionAction.SILENT.value,
-                text="", source_refs=source_refs, status="SUPPRESSED", reason="STALE_CONTEXT",
-            )
-            return {"guidance": None, "suppressed": "STALE_CONTEXT", "event": event}
-        if _suggestion_budget_exhausted(session_id, mode):
-            event = _persist_guidance(
-                session_id, kind="CONTRIBUTION_OPPORTUNITY", action=ExpressionAction.SILENT.value,
-                text="", source_refs=source_refs, status="SUPPRESSED", reason="SUGGESTION_BUDGET",
-            )
-            return {"guidance": None, "suppressed": "SUGGESTION_BUDGET", "event": event}
         if not source_refs:
             event = _persist_guidance(
                 session_id, kind="CONTRIBUTION_OPPORTUNITY", action=ExpressionAction.SILENT.value,
@@ -3068,30 +1957,16 @@ def evaluate_guidance(session_id: str, body: dict[str, Any]) -> dict[str, Any]:
                 text="", source_refs=source_refs, status="SUPPRESSED", reason="BELOW_THRESHOLD", score=score,
             )
             return {"guidance": None, "suppressed": "BELOW_THRESHOLD", "event": event}
-        preferred_kind = "CONTRIBUTION_OPPORTUNITY"
-        if mode in {"ACTIVE", "ONE_ON_ONE"} and _guidance_kind_allowed(session, "TALKING_POINT"):
-            preferred_kind = "TALKING_POINT"
-        elif not _guidance_kind_allowed(session, preferred_kind):
-            if _guidance_kind_allowed(session, "TALKING_POINT"):
-                preferred_kind = "TALKING_POINT"
-            else:
-                event = _persist_guidance(
-                    session_id, kind="CONTRIBUTION_OPPORTUNITY", action=ExpressionAction.SILENT.value,
-                    text="", source_refs=source_refs, status="SUPPRESSED", reason="PROFILE_GUIDANCE_NOT_ALLOWED", score=score,
-                )
-                return {"guidance": None, "suppressed": "PROFILE_GUIDANCE_NOT_ALLOWED", "event": event}
         event = _persist_guidance(
-            session_id, kind=preferred_kind, action=ExpressionAction.ADD_TALKING_POINT.value,
-            text=candidate_text[:1200], source_refs=source_refs, status="SHOWN",
-            reason="HIGH_VALUE_OPPORTUNITY" if preferred_kind == "CONTRIBUTION_OPPORTUNITY" else "HIGH_VALUE_TALKING_POINT",
-            score=score,
+            session_id, kind="CONTRIBUTION_OPPORTUNITY", action=ExpressionAction.ADD_TALKING_POINT.value,
+            text=candidate_text[:1200], source_refs=source_refs, status="SHOWN", reason="HIGH_VALUE_OPPORTUNITY", score=score,
         )
         return {"guidance": event, "suppressed": None}
 
     recall = _recall_for_topic(session["space_id"], state.get("current_topic") or "")
     budget_exhausted = _suggestion_budget_exhausted(session_id, mode)
     if mode != "QUIET" and not budget_exhausted and _guidance_kind_allowed(session, "RECALL") and recall:
-        refs = list(recall.get("source_refs") or [])
+        refs = _confirmed_item_source_refs(recall)
         if refs and _source_visibility_allows_guidance(refs):
             event = _persist_guidance(
                 session_id, kind="RECALL", action=ExpressionAction.RECALL.value,
@@ -3101,27 +1976,25 @@ def evaluate_guidance(session_id: str, body: dict[str, Any]) -> dict[str, Any]:
 
     open_questions = store.select(
         "conversation_item",
-        where="space_id = ? AND type = 'OpenQuestion' "
-              "AND state NOT IN ('DONE','SUPERSEDED','UNKNOWN') "
-              "AND review_status IN ('USER_CONFIRMED','USER_EDITED','SOURCE_CONFIRMED')",
+        where="space_id = ? AND type = 'OpenQuestion' AND state NOT IN ('DONE','SUPERSEDED')",
         params=(session["space_id"],), order="created_at DESC", limit=1,
     )
-    if mode != "QUIET" and not budget_exhausted and _guidance_kind_allowed(session, "QUESTION") and open_questions:
+    if mode != "QUIET" and open_questions:
         item = open_questions[0]
-        refs = list(item.get("source_refs") or [])
-        if refs and _source_visibility_allows_guidance(refs):
-            event = _persist_guidance(
-                session_id, kind="QUESTION", action=ExpressionAction.ASK_QUESTION.value,
-                text=item["title"], source_refs=refs, status="SHOWN", reason="OPEN_QUESTION",
-            )
-            return {"guidance": event, "suppressed": None}
+        event = _persist_guidance(
+            session_id, kind="QUESTION", action=ExpressionAction.ASK_QUESTION.value,
+            text=item["title"], source_refs=item.get("source_refs") or [], status="SHOWN", reason="OPEN_QUESTION",
+        )
+        return {"guidance": event, "suppressed": None}
 
-    reason = "SUGGESTION_BUDGET" if budget_exhausted and mode != "QUIET" else "NO_HIGH_VALUE_GUIDANCE"
     event = _persist_guidance(
         session_id, kind="RECALL", action=ExpressionAction.SILENT.value,
-        text="", source_refs=[], status="SUPPRESSED", reason=reason,
+        text="", source_refs=[], status="SUPPRESSED", reason="NO_HIGH_VALUE_GUIDANCE",
     )
-    return {"guidance": None, "suppressed": reason, "event": event}
+    return {"guidance": None, "suppressed": "NO_HIGH_VALUE_GUIDANCE", "event": event}
+
+
+DIRECT_QUESTION_DETECTOR_VERSION = "heuristic-v1"
 
 
 DIRECT_QUESTION_DETECTOR_VERSION = "heuristic-v1"
@@ -3176,69 +2049,12 @@ def direct_question_prediction(
     }
 
 
-def _transcript_auto_origin(
-    *,
-    transcript_segment_id: str,
-    channel: str,
-    session: dict[str, Any],
-    decision_class: str = "SHOWN",
-) -> dict[str, Any]:
-    """Immutable provenance for Stable-eligible automatic Guidance evidence."""
-    segment_id = str(transcript_segment_id or "").strip()
-    if not segment_id:
-        return {}
-    policy = _normalize_session_policy(session.get("policy"))
-    return {
-        "kind": "TRANSCRIPT_AUTO",
-        "runtime": "AUTOMATIC_TRANSCRIPT_GUIDANCE",
-        "transcript_segment_id": segment_id,
-        "channel": str(channel or "PRIMARY_AUDIO").upper(),
-        "ai_assistance": str(policy.get("ai_assistance") or ""),
-        "assistance_mode": str(session.get("assistance_mode") or "BALANCED").upper(),
-        "decision_class": str(decision_class or "SHOWN").upper(),
-    }
-
-
-def _persist_transcript_silence(
-    session_id: str,
-    *,
-    session: dict[str, Any],
-    transcript_segment_id: str,
-    channel: str,
-    reason: str,
-    decision_class: str,
-    kind: str = "RECALL",
-    source_refs: Optional[list[dict[str, Any]]] = None,
-) -> None:
-    # Direct unit/dogfood calls that are not attached to a persisted transcript
-    # remain engineering-only and do not manufacture Stable evidence.
-    origin = _transcript_auto_origin(
-        transcript_segment_id=transcript_segment_id,
-        channel=channel,
-        session=session,
-        decision_class=decision_class,
-    )
-    if not origin:
-        return
-    _persist_guidance(
-        session_id,
-        kind=kind,
-        action=ExpressionAction.SILENT.value,
-        text="",
-        source_refs=list(source_refs or []),
-        status="SUPPRESSED",
-        reason=reason,
-        origin=origin,
-    )
-
-
 def guidance_from_transcript(
     session_id: str,
     text: str,
     *,
     channel: str = "PRIMARY_AUDIO",
     frozen_direct_question: Optional[dict[str, Any]] = None,
-    transcript_segment_id: str = "",
 ) -> Optional[dict[str, Any]]:
     """Conservative automatic guidance from a final Conversation ASR segment.
 
@@ -3249,15 +2065,8 @@ def guidance_from_transcript(
     session = require_session(session_id)
     if session["status"] != "ACTIVE":
         return None
-    policy = _normalize_session_policy(session.get("policy"))
-    if policy["ai_assistance"] not in {"AI_ALLOWED", "AI_EXPECTED"}:
-        return None
-
-    cleaned = str(text or "").strip()[:500]
-    if not cleaned:
-        return None
     state = dict(session.get("state") or {})
-    state["current_topic"] = cleaned
+    state["current_topic"] = str(text or "").strip()[:500]
     store.update("conversation_session", session_id, {"state": state, "updated_at": store.now()})
 
     normalized_channel = str(channel or "PRIMARY_AUDIO").upper()
@@ -3371,17 +2180,15 @@ def guidance_from_transcript(
             decision_class="ARBITER",
         )
         return None
-
-    # Reuse the frozen-context retrieval ranking. Only confirmed truth and
-    # frozen Ready sources may become proactive cards. Quick Notes and current
-    # transcript remain queryable through Manual Ask but are not promoted.
-    result = ask(session_id, cleaned)
-    useful = next(
-        (
-            match for match in result.get("matches") or []
-            if match.get("authority") in {"CONFIRMED_TRUTH", "PERSONAL_EVIDENCE", "REFERENCE_SOURCE"}
-        ),
-        None,
+    refs = list(recall.get("source_refs") or [])
+    if not refs:
+        return None
+    recent = store.select(
+        "conversation_guidance_event",
+        where="session_id = ? AND kind = 'RECALL' AND text = ? AND created_at >= ?",
+        params=(session_id, recall["title"], store.now() - 45.0),
+        order="created_at DESC",
+        limit=1,
     )
     if not useful:
         _persist_transcript_silence(
@@ -3395,6 +2202,11 @@ def guidance_from_transcript(
         return None
 
     refs = list(useful.get("source_refs") or [])
+    if str(useful.get("authority") or "") == "CONFIRMED_TRUTH":
+        item_id = str(useful.get("id") or "")
+        item = store.get("conversation_item", item_id) if item_id else None
+        if item and str(item.get("space_id") or "") == str(session.get("space_id") or ""):
+            refs = _confirmed_item_source_refs(item)
     if not refs or not _source_visibility_allows_guidance(refs):
         _persist_transcript_silence(
             session_id,
@@ -3473,9 +2285,9 @@ def guidance_from_transcript(
         return None
     return _persist_guidance(
         session_id,
-        kind=kind,
-        action=action,
-        text=cue,
+        kind="RECALL",
+        action=ExpressionAction.RECALL.value,
+        text=recall["title"],
         source_refs=refs,
         status="SHOWN",
         reason=reason,
@@ -3520,14 +2332,206 @@ def record_human_coach_cue(
 
 def guidance_history(session_id: str, limit: int = 30) -> list[dict[str, Any]]:
     require_session(session_id)
-    rows = store.select(
+    return store.select(
         "conversation_guidance_event",
         where="session_id = ?",
         params=(session_id,),
         order="created_at DESC",
         limit=max(1, min(100, int(limit))),
     )
-    return [_guidance_view(row) for row in rows]
+
+
+GUIDANCE_FEEDBACK_LABELS = {
+    "USEFUL",
+    "NOT_USEFUL",
+    "WRONG",
+    "SOURCE_WRONG",
+    "INTERRUPTING",
+    "TOO_EARLY",
+    "TOO_LATE",
+    "ALREADY_KNEW",
+}
+MISSED_MOMENT_LABELS = {
+    "SHOULD_HAVE_RECALLED",
+    "SHOULD_HAVE_WARNED_RISK",
+    "SHOULD_HAVE_ASKED",
+    "SHOULD_HAVE_SURFACED_SOURCE",
+    "OTHER",
+}
+SESSION_FEEDBACK_LABELS = {
+    "CONTINUE_HELPED_NEXT_PREP",
+    "CONTINUE_PARTLY_HELPED",
+    "CONTINUE_DID_NOT_HELP",
+    "WOULD_REUSE_SPACE",
+    "WOULD_NOT_REUSE_SPACE",
+}
+
+
+def _feedback_event(
+    session: dict[str, Any],
+    *,
+    kind: str,
+    label: str,
+    detail: str = "",
+    guidance_id: str = "",
+    context: Optional[dict[str, Any]] = None,
+    source_refs: Optional[list[dict[str, Any]]] = None,
+) -> dict[str, Any]:
+    row = {
+        "id": store.new_id("cfe_"),
+        "space_id": session["space_id"],
+        "session_id": session["id"],
+        "guidance_id": guidance_id or None,
+        "kind": str(kind or "")[:80],
+        "label": str(label or "")[:120],
+        "detail": str(detail or "")[:4000],
+        "context": dict(context or {}),
+        "source_refs": list(source_refs or []),
+        "created_at": store.now(),
+    }
+    store.insert("conversation_feedback_event", row)
+    return store.get("conversation_feedback_event", row["id"]) or row
+
+
+def record_guidance_feedback(guidance_id: str, label: str, detail: str = "") -> dict[str, Any]:
+    guidance = store.get("conversation_guidance_event", guidance_id)
+    if not guidance:
+        raise ValueError("实时提示不存在")
+    if guidance.get("status") != "SHOWN":
+        raise ValueError("只有实际显示给用户的 Guidance 才能做人类质量标注")
+    normalized = str(label or "").upper()
+    if normalized not in GUIDANCE_FEEDBACK_LABELS:
+        raise ValueError("Guidance 反馈标签不支持")
+    session = require_session(guidance["session_id"])
+    return _feedback_event(
+        session,
+        kind="GUIDANCE_QUALITY",
+        label=normalized,
+        detail=detail,
+        guidance_id=guidance_id,
+        context={
+            "guidance_kind": guidance.get("kind") or "",
+            "expression_action": guidance.get("expression_action") or "",
+            "reason": guidance.get("reason") or "",
+            "text": guidance.get("text") or "",
+            "status": guidance.get("status") or "",
+            "user_action": guidance.get("user_action") or "NONE",
+        },
+        source_refs=list(guidance.get("source_refs") or []),
+    )
+
+
+def record_missed_moment(
+    session_id: str,
+    label: str,
+    detail: str = "",
+    *,
+    current_topic: str = "",
+    source_refs: Optional[list[dict[str, Any]]] = None,
+) -> dict[str, Any]:
+    session = require_session(session_id)
+    normalized = str(label or "").upper()
+    if normalized not in MISSED_MOMENT_LABELS:
+        raise ValueError("Missed Moment 标签不支持")
+    return _feedback_event(
+        session,
+        kind="MISSED_MOMENT",
+        label=normalized,
+        detail=detail,
+        context={
+            "current_topic": str(current_topic or "")[:500],
+            "profile": session.get("template") or "",
+            "assistance_mode": session.get("assistance_mode") or "",
+            "status": session.get("status") or "",
+        },
+        source_refs=source_refs,
+    )
+
+
+def record_session_feedback(session_id: str, label: str, detail: str = "") -> dict[str, Any]:
+    session = require_session(session_id)
+    if session.get("status") != "ENDED":
+        raise ValueError("Session outcome 反馈只能在会话结束后记录")
+    normalized = str(label or "").upper()
+    if normalized not in SESSION_FEEDBACK_LABELS:
+        raise ValueError("Session 反馈标签不支持")
+    return _feedback_event(
+        session,
+        kind="SESSION_OUTCOME",
+        label=normalized,
+        detail=detail,
+        context={
+            "profile": session.get("template") or "",
+            "assistance_mode": session.get("assistance_mode") or "",
+            "capture_mode": session.get("capture_mode") or "",
+            "processing_mode": session.get("processing_mode") or "",
+            "status": session.get("status") or "",
+        },
+    )
+
+
+def feedback_events(
+    *,
+    session_id: str = "",
+    space_id: str = "",
+    limit: int = 500,
+) -> list[dict[str, Any]]:
+    if session_id:
+        require_session(session_id)
+        return store.select(
+            "conversation_feedback_event",
+            where="session_id = ?",
+            params=(session_id,),
+            order="created_at DESC",
+            limit=max(1, min(2000, int(limit))),
+        )
+    if space_id:
+        require_space(space_id)
+        return store.select(
+            "conversation_feedback_event",
+            where="space_id = ?",
+            params=(space_id,),
+            order="created_at DESC",
+            limit=max(1, min(2000, int(limit))),
+        )
+    return store.select(
+        "conversation_feedback_event",
+        order="created_at DESC",
+        limit=max(1, min(2000, int(limit))),
+    )
+
+
+def evaluation_export(space_id: str = "") -> dict[str, Any]:
+    if space_id:
+        require_space(space_id)
+    events = feedback_events(space_id=space_id, limit=2000)
+    guidance_labels = [event for event in events if event.get("kind") == "GUIDANCE_QUALITY"]
+    missed = [event for event in events if event.get("kind") == "MISSED_MOMENT"]
+    session_labels = [event for event in events if event.get("kind") == "SESSION_OUTCOME"]
+    label_counts: dict[str, int] = {}
+    for event in events:
+        key = f"{event.get('kind')}:{event.get('label')}"
+        label_counts[key] = label_counts.get(key, 0) + 1
+    return {
+        "kind": "CONVERSATION_BETA_EVALUATION_EXPORT",
+        "contract": "v2.1-R1",
+        "scope": {"space_id": space_id or "ALL_LOCAL_SPACES"},
+        "evidence_boundary": {
+            "storage": "LOCAL_PRODUCT_DB",
+            "remote_telemetry": False,
+            "human_labels": True,
+            "synthetic_or_dogfood_labels_are_not_pmf": True,
+            "interpretation": "These events are explicit human/dogfood labels, not automatic precision or PMF claims.",
+        },
+        "summary": {
+            "feedback_events": len(events),
+            "guidance_quality_labels": len(guidance_labels),
+            "missed_moments": len(missed),
+            "session_outcome_labels": len(session_labels),
+            "label_counts": label_counts,
+        },
+        "events": events,
+    }
 
 
 def set_guidance_action(guidance_id: str, action: str) -> dict[str, Any]:
@@ -3538,70 +2542,33 @@ def set_guidance_action(guidance_id: str, action: str) -> dict[str, Any]:
     if action not in {"EXPANDED", "PINNED", "DISMISSED", "SNOOZED", "USED", "NONE"}:
         raise ValueError("提示动作不支持")
     store.update("conversation_guidance_event", guidance_id, {"user_action": action})
-    return _guidance_view(store.get("conversation_guidance_event", guidance_id) or row)
+    return store.get("conversation_guidance_event", guidance_id) or row
 
 
 def space_detail(space_id: str) -> dict[str, Any]:
     space = require_space(space_id)
     goals = store.select("conversation_goal", where="space_id = ?", params=(space_id,), order="priority DESC, created_at ASC")
-    sessions = [
-        {**session, "source_calendar_event": _calendar_source_status(session)}
-        for session in list_sessions(space_id)
-    ]
+    sessions = list_sessions(space_id)
     participants = store.select("conversation_participant", where="space_id = ?", params=(space_id,), order="created_at ASC")
     items = store.select("conversation_item", where="space_id = ?", params=(space_id,), order="created_at DESC", limit=200)
     threads = store.select("conversation_open_thread", where="space_id = ? AND status = 'OPEN'", params=(space_id,), order="created_at DESC")
-    decisions = [i for i in items if i["type"] == "Decision"]
-    commitments = [i for i in items if i["type"] in {"Commitment", "Task"}]
-    open_questions = [i for i in items if i["type"] == "OpenQuestion"]
-    objections = [i for i in items if i["type"] == "Objection"]
-    upcoming = [s for s in sessions if s["status"] == "UPCOMING"]
-    upcoming.sort(key=lambda s: s.get("scheduled_at") or float("inf"))
-    ended = [s for s in sessions if s["status"] == "ENDED"]
-    ended.sort(key=lambda s: s.get("ended_at") or 0, reverse=True)
-    last_delta = None
-    if ended:
-        last = continue_summary(ended[0]["id"])
-        last_delta = {
-            "session_id": ended[0]["id"],
-            "title": ended[0]["title"],
-            "what_changed": last["what_changed"],
-            "pins": last["pins"],
-            "review_required": last["review_required"],
-        }
     return {
         **space,
-        "default_goal": next((g["title"] for g in goals if g["status"] == "ACTIVE"), ""),
         "goals": goals,
         "sessions": sessions,
         "participants": participants,
-        "decisions": decisions,
-        "commitments": commitments,
-        "open_questions": open_questions,
-        "objections": objections,
-        "next_session": upcoming[0] if upcoming else None,
-        "recent_decisions": [i for i in decisions if i["state"] == "AGREED"][:5],
-        "last_session_delta": last_delta,
+        "decisions": [i for i in items if i["type"] == "Decision"],
+        "commitments": [i for i in items if i["type"] in {"Commitment", "Task"}],
+        "open_questions": [i for i in items if i["type"] == "OpenQuestion"],
         "threads": threads,
     }
 
 
 def prepare_space(space_id: str) -> dict[str, Any]:
     detail = space_detail(space_id)
-    active = [
-        i for i in detail["commitments"]
-        if i["state"] == "COMMITTED"
-        and i["review_status"] in THREAD_CONFIRMED_REVIEW
-    ]
-    unresolved = [
-        i for i in detail["open_questions"]
-        if i["state"] not in {"DONE", "SUPERSEDED", "UNKNOWN"}
-        and i["review_status"] in THREAD_CONFIRMED_REVIEW
-    ]
-    decisions = [
-        i for i in detail["decisions"]
-        if i["state"] == "AGREED" and i["review_status"] in THREAD_CONFIRMED_REVIEW
-    ]
+    active = [i for i in detail["commitments"] if i["state"] not in {"DONE", "SUPERSEDED"}]
+    unresolved = [i for i in detail["open_questions"] if i["state"] not in {"DONE", "SUPERSEDED"}]
+    decisions = [i for i in detail["decisions"] if i["state"] == "AGREED"]
     next_sessions = [s for s in detail["sessions"] if s["status"] == "UPCOMING"]
     next_sessions.sort(key=lambda s: s.get("scheduled_at") or float("inf"))
     return {
@@ -3610,26 +2577,10 @@ def prepare_space(space_id: str) -> dict[str, Any]:
         "next_session": next_sessions[0] if next_sessions else None,
         "open_commitments": active,
         "open_questions": unresolved,
-        "open_threads": detail["threads"],
         "related_decisions": decisions[:12],
         "participants": detail["participants"],
         "selected_sources": detail.get("selected_source_ids") or [],
         "selected_quick_notes": detail.get("selected_quick_note_ids") or [],
-        "brief": {
-            "last_change": decisions[0] if decisions else None,
-            "unresolved_count": len(active) + len(detail["threads"]),
-            "known_participants": len(detail["participants"]),
-        },
-        "agenda": (
-            [item["title"] for item in active[:3]]
-            + [thread["text"] for thread in detail["threads"][:4]]
-        ),
-        "expected_questions": [item["title"] for item in unresolved[:5]],
-        "contribution_candidates": [
-            {"text": item["title"], "source_refs": item.get("source_refs") or [], "kind": "RECALL"}
-            for item in decisions[:5] if item.get("source_refs")
-        ],
-        "profile_playbook": profile_playbook(detail["profile"]),
     }
 
 
@@ -3681,58 +2632,6 @@ def search_items(
         tuple(params),
     )
     return rows
-
-
-def _public_connections_for_ids(connection_ids: set[str]) -> list[dict[str, Any]]:
-    return [
-        row for row in conversation_integrations.list_connections()
-        if row["id"] in connection_ids
-    ]
-
-
-def _space_integration_export(space_id: str) -> dict[str, Any]:
-    snapshots = conversation_integrations.list_snapshots(space_id, limit=1000)
-    drafts = list_draft_actions(space_id)
-    draft_ids = {row["id"] for row in drafts}
-    executions = [
-        row for row in conversation_integrations.list_executions(limit=1000)
-        if row.get("draft_action_id") in draft_ids
-    ]
-    connection_ids = {
-        str(row.get("connection_id") or "")
-        for row in [*snapshots, *executions]
-        if row.get("connection_id")
-    }
-    return {
-        "connections": _public_connections_for_ids(connection_ids),
-        "connector_snapshots": snapshots,
-        "external_execution_audit": executions,
-    }
-
-
-def _session_integration_export(
-    packs: list[dict[str, Any]],
-    drafts: list[dict[str, Any]],
-) -> dict[str, Any]:
-    frozen_snapshots: list[dict[str, Any]] = []
-    for pack in packs:
-        payload = dict(pack.get("payload") or {})
-        frozen_snapshots.extend(list(payload.get("connector_snapshots") or []))
-    draft_ids = {row["id"] for row in drafts}
-    executions = [
-        row for row in conversation_integrations.list_executions(limit=1000)
-        if row.get("draft_action_id") in draft_ids
-    ]
-    connection_ids = {
-        str(row.get("connection_id") or "")
-        for row in [*frozen_snapshots, *executions]
-        if row.get("connection_id")
-    }
-    return {
-        "connections": _public_connections_for_ids(connection_ids),
-        "connector_snapshots": frozen_snapshots,
-        "external_execution_audit": executions,
-    }
 
 
 def export_session(session_id: str) -> dict[str, Any]:
@@ -3806,7 +2705,7 @@ def export_session(session_id: str) -> dict[str, Any]:
                 "content": note.get("content") or "",
                 "kind": "USER_NOTE",
             })
-    integration = _session_integration_export(packs, drafts)
+
     return {
         "kind": "CONVERSATION_SESSION",
         "contract": "v2.0-R1",
@@ -3819,7 +2718,6 @@ def export_session(session_id: str) -> dict[str, Any]:
             ],
             "privacy": "LOCAL_EXPORT",
             "contains_external_secrets": False,
-            "credential_refs_exported": False,
         },
         "space": {
             "id": space["id"],
@@ -3835,12 +2733,10 @@ def export_session(session_id: str) -> dict[str, Any]:
         "guidance": guidance,
         "draft_actions": drafts,
         "source_manifest": source_manifest,
-        "connector_snapshots": integration["connector_snapshots"],
-        "connector_connections": integration["connections"],
-        "external_execution_audit": integration["external_execution_audit"],
         "session_packs": packs,
         "human_feedback": human_feedback,
     }
+
 
 def conversation_history(limit: int = 100) -> list[dict[str, Any]]:
     rows = store.rows(
@@ -3875,7 +2771,7 @@ def conversation_history(limit: int = 100) -> list[dict[str, Any]]:
 
 
 def home_summary() -> dict[str, Any]:
-    spaces = list_space_summaries("ACTIVE")
+    spaces = list_spaces("ACTIVE")
     if not spaces:
         return {
             "state": "EMPTY", "spaces": [], "next_session": None, "next_focus": None,
@@ -3894,8 +2790,7 @@ def home_summary() -> dict[str, Any]:
     )
     open_questions = store.select(
         "conversation_item",
-        where="type = 'OpenQuestion' AND state NOT IN ('DONE','SUPERSEDED','UNKNOWN') "
-              "AND review_status IN ('USER_CONFIRMED','USER_EDITED','SOURCE_CONFIRMED')",
+        where="type = 'OpenQuestion' AND state NOT IN ('DONE','SUPERSEDED')",
         order="created_at DESC", limit=8,
     )
     changes = store.select(
@@ -4053,12 +2948,36 @@ def retention_preview(space_id: str, now: Optional[float] = None) -> dict[str, A
     space = require_space(space_id)
     policy = dict(space.get("retention_policy") or RETENTION_PRESETS["STANDARD"])
     now_value = float(now if now is not None else store.now())
-    candidates = _retention_candidates(space_id, policy, now_value)
-    counts = {key: len(rows) for key, rows in candidates.items()}
+    transcript_days = int(policy.get("transcript_days", 30) or 0)
+    guidance_days = int(policy.get("guidance_days", 30) or 0)
+    draft_days = int(policy.get("draft_days", 30) or 0)
+    transcript_count = int(store.scalar(
+        "SELECT COUNT(*) FROM conversation_transcript_segment WHERE space_id = ? AND created_at <= ?",
+        (space_id, _retention_cutoff(transcript_days, now_value)),
+    ) or 0)
+    guidance_count = int(store.scalar(
+        "SELECT COUNT(*) FROM conversation_guidance_event g "
+        "JOIN conversation_session s ON s.id = g.session_id "
+        "WHERE s.space_id = ? AND g.created_at <= ?",
+        (space_id, _retention_cutoff(guidance_days, now_value)),
+    ) or 0)
+    draft_count = int(store.scalar(
+        "SELECT COUNT(*) FROM conversation_draft_action WHERE space_id = ? AND created_at <= ?",
+        (space_id, _retention_cutoff(draft_days, now_value)),
+    ) or 0)
+    screen_count = int(store.scalar(
+        "SELECT COUNT(*) FROM conversation_screen_context WHERE space_id = ? AND created_at <= ?",
+        (space_id, _retention_cutoff(transcript_days, now_value)),
+    ) or 0)
     return {
         "space_id": space_id,
         "policy": policy,
-        "would_delete": counts,
+        "would_delete": {
+            "transcript_segments": transcript_count,
+            "guidance_events": guidance_count,
+            "draft_actions": draft_count,
+            "screen_context_observations": screen_count,
+        },
         "kept": {
             "confirmed_items": "KEEP",
             "session_packs": "KEEP",
@@ -4071,7 +2990,7 @@ def retention_preview(space_id: str, now: Optional[float] = None) -> dict[str, A
         "dependent_cleanup": {
             "guidance_or_silence_feedback": "DELETE_WITH_TARGET_GUIDANCE",
         },
-        "destructive": any(counts.values()),
+        "destructive": any((transcript_count, guidance_count, draft_count, screen_count)),
     }
 
 
@@ -4080,8 +2999,8 @@ def apply_retention(space_id: str, *, confirm: bool = False) -> dict[str, Any]:
     if preview["destructive"] and not confirm:
         raise ValueError("Retention 会删除本地数据；请先预览并明确确认")
     policy = preview["policy"]
-    candidates = _retention_candidates(space_id, policy, store.now())
-    deleted = {key: 0 for key in candidates}
+    now_value = store.now()
+    deleted = {"transcript_segments": 0, "guidance_events": 0, "draft_actions": 0, "screen_context_observations": 0}
 
     table_by_category = {
         "transcript_segments": "conversation_transcript_segment",
@@ -4097,6 +3016,7 @@ def apply_retention(space_id: str, *, confirm: bool = False) -> dict[str, Any]:
         for row in rows:
             deleted[category] += int(store.delete(table, row["id"]))
     return {"space_id": space_id, "deleted": deleted, "policy": policy}
+
 
 def delete_session(session_id: str, *, confirmed_policy: str = "BLOCK") -> dict[str, Any]:
     session = require_session(session_id)
@@ -4146,22 +3066,10 @@ def delete_session(session_id: str, *, confirmed_policy: str = "BLOCK") -> dict[
                     "deleted_at": ts,
                 }, conn=conn)
                 tombstones += 1
-            for thread_id in projected_thread_ids:
-                conn.execute("DELETE FROM conversation_open_thread WHERE id = ?", (thread_id,))
             conn.execute("DELETE FROM conversation_session WHERE id = ?", (session_id,))
     else:
         store.delete("conversation_session", session_id)
-    try:
-        from services import coach as human_coach
-        human_coach.registry.revoke_for_target(session_id, session_kind="conversation")
-    except Exception:
-        pass
-    return {
-        "deleted": True,
-        "session_id": session_id,
-        "provenance_tombstones": tombstones,
-        "removed_open_thread_projections": len(projected_thread_ids),
-    }
+    return {"deleted": True, "session_id": session_id, "provenance_tombstones": tombstones}
 
 
 def create_draft_action(
@@ -4175,9 +3083,6 @@ def create_draft_action(
     payload: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     session = require_session(session_id)
-    policy = _normalize_session_policy(session.get("policy"))
-    if policy["external_writeback"] == "OFF":
-        raise ValueError("本场 External Write-back 已关闭；不会创建 follow-up/task/issue/decision-log 草稿")
     kind = str(kind or "").upper()
     if kind not in DRAFT_ACTION_KINDS:
         raise ValueError("DraftAction 类型不支持")
@@ -4228,88 +3133,24 @@ def review_draft_action(action_id: str, action: str) -> dict[str, Any]:
 
 def followup_draft(session_id: str) -> dict[str, Any]:
     summary = continue_summary(session_id)
-    reviewed_open_questions = list(summary["open_questions"])
     lines = ["这场之后："]
     if summary["decisions"]:
         lines.append("Decisions：" + "；".join(x["title"] for x in summary["decisions"]))
     if summary["commitments"]:
         lines.append("Commitments：" + "；".join(x["title"] for x in summary["commitments"]))
-    if reviewed_open_questions:
-        lines.append("Open Questions：" + "；".join(x["title"] for x in reviewed_open_questions))
+    if summary["open_questions"]:
+        lines.append("Open Questions：" + "；".join(x["title"] for x in summary["open_questions"]))
     if len(lines) == 1:
-        lines.append("当前没有已确认的 Decision / Commitment / Open Question；建议先完成逐项确认。")
+        lines.append("当前没有已确认的 Decision / Commitment；建议先完成逐项确认。")
     sources: list[dict[str, Any]] = []
-    for item in summary["decisions"] + summary["commitments"] + reviewed_open_questions:
+    for item in summary["decisions"] + summary["commitments"] + summary["open_questions"]:
         sources.extend(item.get("source_refs") or [])
-    # Continue deliberately separates reviewed open questions from the
-    # AI_EXTRACTED review queue. Keep the excluded candidate ids in the draft
-    # provenance so users can audit what was *not* promoted into follow-up.
-    excluded = [item["id"] for item in summary["candidates"]]
     return create_draft_action(
         session_id,
         kind="FOLLOWUP_EMAIL_DRAFT",
         title=f"{summary['session']['title']} · Follow-up",
         content="\n".join(lines),
         source_refs=sources,
-        payload={
-            "excluded_unreviewed_item_ids": excluded,
-            "execution": "LOCAL_REVIEW_ONLY",
-            "external_execution": False,
-        },
-    )
-
-def derived_writeback_draft(session_id: str, kind: str) -> dict[str, Any]:
-    """Build a local review-only action draft from structured Continue state.
-
-    This does not execute a connector.  It preserves each source reference and,
-    for Open Questions, visibly carries review status so an AI-extracted
-    question cannot masquerade as a confirmed organizational fact.
-    """
-    summary = continue_summary(session_id)
-    requested = str(kind or "").upper()
-    if requested == "CREATE_TASK_DRAFT":
-        items = list(summary["commitments"])
-        label = "Task Draft"
-        lines = [
-            f"- {item['title']}"
-            + (f" · owner={item.get('owner_id')}" if item.get("owner_id") else "")
-            + (f" · due={item.get('due_at')}" if item.get("due_at") else "")
-            for item in items
-        ]
-    elif requested == "CREATE_ISSUE_DRAFT":
-        items = list(summary["open_questions"])
-        label = "Issue Draft"
-        lines = [
-            f"- {item['title']} · review={item.get('review_status') or 'UNKNOWN'}"
-            for item in items
-        ]
-    elif requested == "UPDATE_DECISION_LOG_DRAFT":
-        items = list(summary["decisions"])
-        label = "Decision Log Draft"
-        lines = [
-            f"- {item['title']} · state={item.get('state') or 'UNKNOWN'}"
-            for item in items
-        ]
-    else:
-        raise ValueError("只支持 CREATE_TASK_DRAFT / CREATE_ISSUE_DRAFT / UPDATE_DECISION_LOG_DRAFT")
-
-    if not items:
-        raise ValueError(f"当前没有可生成 {label} 的结构化事项")
-
-    sources: list[dict[str, Any]] = []
-    for item in items:
-        sources.extend(item.get("source_refs") or [])
-    return create_draft_action(
-        session_id,
-        kind=requested,
-        title=f"{summary['session']['title']} · {label}",
-        content="\n".join(lines),
-        source_refs=sources,
-        payload={
-            "derived_item_ids": [item["id"] for item in items],
-            "execution": "LOCAL_REVIEW_ONLY",
-            "external_execution": False,
-        },
     )
 
 
@@ -4461,8 +3302,27 @@ def diagnostics() -> dict[str, Any]:
         "SELECT COUNT(*) FROM conversation_guidance_event WHERE status = 'SUPPRESSED' "
         "AND reason IN ('POLICY_AI_FORBIDDEN','SOURCE_VISIBILITY_BLOCKED','SOCIAL_RISK','STALE_CONTEXT','SUGGESTION_BUDGET')"
     ) or 0)
+    feedback_total = int(store.scalar("SELECT COUNT(*) FROM conversation_feedback_event") or 0)
+    guidance_feedback = int(store.scalar(
+        "SELECT COUNT(*) FROM conversation_feedback_event WHERE kind = 'GUIDANCE_QUALITY'"
+    ) or 0)
+    missed_moments = int(store.scalar(
+        "SELECT COUNT(*) FROM conversation_feedback_event WHERE kind = 'MISSED_MOMENT'"
+    ) or 0)
+    session_feedback = int(store.scalar(
+        "SELECT COUNT(*) FROM conversation_feedback_event WHERE kind = 'SESSION_OUTCOME'"
+    ) or 0)
+    useful_labels = int(store.scalar(
+        "SELECT COUNT(*) FROM conversation_feedback_event WHERE kind = 'GUIDANCE_QUALITY' AND label = 'USEFUL'"
+    ) or 0)
+    wrong_labels = int(store.scalar(
+        "SELECT COUNT(*) FROM conversation_feedback_event WHERE kind = 'GUIDANCE_QUALITY' "
+        "AND label IN ('WRONG','SOURCE_WRONG')"
+    ) or 0)
+    interrupting_labels = int(store.scalar(
+        "SELECT COUNT(*) FROM conversation_feedback_event WHERE kind = 'GUIDANCE_QUALITY' AND label = 'INTERRUPTING'"
+    ) or 0)
     capture = conversation_capture.status()
-    integration = conversation_integrations.diagnostics()
     return {
         "contract": "v2.0-R1",
         "schema_version": store.schema_version(),
@@ -4489,8 +3349,22 @@ def diagnostics() -> dict[str, Any]:
             "orphan_guidance_feedback_rows": orphan_guidance_feedback,
             "duplicate_suppressed": duplicate_suppressed,
             "policy_suppressed": policy_suppressed,
+            "feedback_events": feedback_total,
+            "guidance_quality_labels": guidance_feedback,
+            "missed_moments": missed_moments,
+            "session_outcome_labels": session_feedback,
         },
         "evaluation": {
+            "human_label_ledger": {
+                "total": feedback_total,
+                "guidance_quality": guidance_feedback,
+                "useful": useful_labels,
+                "wrong_or_source_wrong": wrong_labels,
+                "interrupting": interrupting_labels,
+                "missed_moments": missed_moments,
+                "session_outcomes": session_feedback,
+                "interpretation": "Explicit local labels can support later precision/regret studies; counts alone are not quality or PMF.",
+            },
             "observed_proxies": {
                 "source_attribution_coverage": (sourced_shown / shown) if shown else None,
                 "guidance_adoption_rate": (adopted_guidance / shown) if shown else None,
@@ -4520,16 +3394,8 @@ def diagnostics() -> dict[str, Any]:
                 "prediction_unavailable": direct_question_prediction_unavailable,
                 "historical_reclassification": "FORBIDDEN",
             },
-            "auto_runtime_guidance_provenance": {
-                "auto_shown": auto_guidance_shown,
-                "auto_arbiter_silent": auto_arbiter_silent,
-                "auto_forced_silent": auto_forced_silent,
-                "manual_or_pre_v12_unclassified": guidance_without_auto_origin,
-                "stable_live_population": "TRANSCRIPT_AUTO_ONLY",
-                "useful_silence_population": "TRANSCRIPT_AUTO_DECISION_CLASS_ARBITER_ONLY",
-            },
             "explicit_feedback_boundary": "LOCAL_EXPLICIT_SELF_REPORT; reviewer identity and authorized real-use status are not system-verified.",
-            "interpretation": "Observed proxies are not precision/quality/PMF claims. Direct-question precision/recall uses only capture-time frozen predictions plus independent human actual labels. Stable live-guidance metrics use only v12 TRANSCRIPT_AUTO origin; Useful Silence counts only ARBITER silence, while manual/pre-v12 and forced silence remain audit history outside that denominator. Local self-report rows are evidence inputs only; they are not real-user identity proof or release evidence until independently labeled and paired with an authorized pilot manifest.",
+            "interpretation": "Observed proxies are not precision/quality/PMF claims. Direct-question precision/recall uses only capture-time frozen predictions plus independent human actual labels; historical rows without frozen predictions stay unavailable. Local self-report rows are evidence inputs only; they are not real-user identity proof or release evidence until independently labeled and paired with an authorized pilot manifest.",
         },
         "health": {
             "database": "AVAILABLE" if store.schema_version() == LATEST_SCHEMA_VERSION else "NEEDS_ACTION",
@@ -4567,16 +3433,9 @@ def diagnostics() -> dict[str, Any]:
             "speaker_biometric_identity": "OFF",
             "emotion_sentiment_profiling": "OFF",
             "hidden_intent_claims": "OFF",
-            "screen_raw_image_persistence": "OFF",
-            "share_privacy_default": "OFF",
-            "share_privacy_runtime": "ELECTRON_CONTENT_PROTECTION_BEST_EFFORT",
-            "share_privacy_undetectability_claim": "NEVER",
-            "human_coach_default": "OFF_EXPLICIT_START_ONLY",
-            "human_coach_truth_authority": "ADVICE_ONLY_NOT_EVIDENCE",
-            "human_coach_public_relay": "BLOCKED_UNLESS_CONFIGURED",
+            "dogfood_feedback_storage": "LOCAL_PRODUCT_DB",
+            "remote_feedback_telemetry": "OFF",
         },
-        "connectors": conversation_connectors.diagnostics(),
-        "integrations": integration,
     }
 
 
@@ -4629,8 +3488,8 @@ def export_space(space_id: str) -> dict[str, Any]:
         params=(space_id,),
         order="deleted_at ASC",
     )
-    integration = _space_integration_export(space_id)
-    packs = store.select("conversation_session_pack", where="space_id = ?", params=(space_id,), order="created_at ASC")
+    # Explicit categories are primary. Legacy aggregate keys stay for tooling
+    # compatibility but point to the same local data, not a second truth store.
     return {
         "kind": "CONVERSATION_SPACE",
         "contract": "v2.0-R1",
@@ -4643,7 +3502,6 @@ def export_space(space_id: str) -> dict[str, Any]:
             ],
             "privacy": "LOCAL_EXPORT",
             "contains_external_secrets": False,
-            "credential_refs_exported": False,
         },
         "space": {k: v for k, v in detail.items() if k not in {"goals", "sessions", "participants", "decisions", "commitments", "open_questions", "threads"}},
         "goals": detail["goals"],
@@ -4657,14 +3515,9 @@ def export_space(space_id: str) -> dict[str, Any]:
         "guidance": guidance,
         "human_feedback": human_feedback,
         "source_manifest": source_manifest,
-        "connector_snapshots": integration["connector_snapshots"],
-        "connector_connections": integration["connections"],
-        "external_execution_audit": integration["external_execution_audit"],
         "draft_actions": list_draft_actions(space_id),
         "provenance_tombstones": tombstones,
         "items": items,
-        "open_threads": detail["threads"],
         "threads": detail["threads"],
-        "session_packs": packs,
-        "packs": packs,
+        "packs": store.select("conversation_session_pack", where="space_id = ?", params=(space_id,), order="created_at ASC"),
     }

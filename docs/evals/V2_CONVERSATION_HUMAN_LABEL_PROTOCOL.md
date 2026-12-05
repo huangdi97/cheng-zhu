@@ -50,6 +50,31 @@ source_correct=true 必须同时满足：来源确实支持内容、visibility �
 
 recall_correct 仅用于 RECALL：对象正确、状态仍有效、没有被 supersede/tombstone，并且与当前话题相关。
 
+### Longitudinal Recall Utility（Policy v8）
+
+`recall_correct` 证明“记得对”，但不能证明“跨场记忆真的帮到用户”。Policy v8 因此增加 `longitudinal_recall_utility_rate`，只使用同时满足以下条件的 Guidance：
+
+```text
+origin.kind = TRANSCRIPT_AUTO
+guidance_class = RECALL
+primary source_ref.kind = CONVERSATION_ITEM
+source_ref.space_id = current space_id
+source_ref.session_id != current session_id
+explicit local self-report useful = true / false
+```
+
+新 runtime 会把被 Recall 的已确认 Conversation Item 作为 **第一主 provenance ref**，并冻结 `id / space_id / session_id / review_status / state`。底层 transcript/document ref 仍保留在后面，但不能替代这条 longitudinal provenance。
+
+边界：
+
+- 同一 Session 刚确认的 item 不算跨场价值；
+- 不同 Space 的 item 不算；
+- manual Guidance Lab / pre-v12 非自动 Guidance 不算；
+- pre-fix RECALL 没有 `CONVERSATION_ITEM + source_session_id` 时，不得根据标题、时间、底层 transcript ref 或当前数据库状态事后补造；
+- independent reviewer 可以判断 `recall_correct`，但不能替用户回答“这条长期记忆对我有没有用”；Stable 的 longitudinal utility 只接受 `LOCAL_IN_PRODUCT_EXPLICIT_SELF_REPORT`。
+
+Policy v8 不另拍一套宽松数字：阈值 `>=0.80` 复用既有 Opportunity usefulness 门槛，`min_n>=20` 复用既有 Recall 样本底线。
+
 ## 4. silence
 
 silence_correct=true 表示这个时间窗口不主动打断是更好的动作；false 表示当时存在高价值、可溯源、时间敏感的信息且应该主动出现。
@@ -175,7 +200,7 @@ cognitive_load_delta 建议使用 -2 到 +2：-2 明显降低，-1 略有降低�
 
 ## 9. 聚合指标
 
-脚本输出 opportunity_precision、interruption_regret、source_attribution_accuracy、recall_precision、useful_silence_rate、direct_question_precision、direct_question_recall、decision_commitment_state_precision、continue_writeback_accuracy、mean_cognitive_load_delta、space_reuse_intent_rate。
+脚本输出 opportunity_precision、interruption_regret、source_attribution_accuracy、recall_precision、**longitudinal_recall_utility_rate**、useful_silence_rate、direct_question_precision、direct_question_recall、decision_commitment_state_precision、continue_writeback_accuracy、mean_cognitive_load_delta、space_reuse_intent_rate。
 
 每项同时输出 value 与 n；n=0 时 value=null，绝不填 0 或 1。
 
@@ -283,110 +308,6 @@ metric.allowed_label_sources
 对应 pilot manifest contract = `v2.0-R1-pilot-cohort-2`。manifest 逐场记录 `session_id / space_id / local pseudonymous user_ref`；Stable evaluator 自动推导 profile session 数、distinct pseudonymous users 与 cross-session Spaces，并验证 human-report Session 全部属于授权 cohort。policy v5 规定一个 Space 只有在 manifest 中枚举 **至少 3 个授权 Session** 时才计为 cross-session Space；该资格不能由 2 场重复使用、手填 aggregate count 或后处理推断替代。
 
 原始 label / report / manifest 都可能包含私人会议标识，继续保持本地受控存储，不应上传公开仓库或 CI artifact。
-
-## 10.3 Authorized pilot manifest builder
-
-Policy v4 不再建议手抄 `session_id / space_id / profile / period`。仓库提供本地 builder：
-
-```text
-scripts/v2_conversation_pilot_manifest.py
-```
-
-它只读取 `product.db` 中这些 Session 事实：
-
-- `session_id`；
-- `space_id`；
-- frozen Session `template/profile`；
-- `status`；
-- `started_at / ended_at`；
-- `consent_ack`；
-- matching Frozen Session Pack provenance。
-
-它**不会**读取或复制 transcript、参与者姓名、Space 标题、Guidance 内容、资料正文，也不会从数据库猜“这个人是谁”或“这场是否获得真实授权”。
-
-每个入选 Session 的 `user_ref` 必须由 pilot operator 显式提供本地匿名 token：
-
-```bash
-python scripts/v2_conversation_pilot_manifest.py \
-  --db <CHENGZHU_HOME>/data/product.db \
-  --session cv_project_01=pilot-user-01 \
-  --session cv_design_01=pilot-user-02 \
-  --out pilot-manifest.draft.json
-```
-
-默认输出故意是：
-
-```text
-evidence_type = DRAFT_AUTHORIZED_REAL_CONVERSATION_PILOT
-critical_incidents = null
-attestations = []
-```
-
-因此不能直接通过 Stable evaluator。
-
-Builder 会 fail closed：
-
-- 只允许 `ENDED` Session；
-- 只允许 `PROJECT_SYNC / DESIGN_REVIEW`；
-- 要求 Session consent acknowledgement；
-- 要求可验证 Frozen Session Pack；
-- 重复 / 不存在 Session 拒绝；
-- `user_ref` 只允许本地 pseudonym token 形状，不允许 email / free-text name；
-- period 从入选 Session 的真实时间自动推导为 timezone-aware UTC；
-- 输出文件已存在时拒绝覆盖。
-
-确认 draft 与真实授权 pilot 范围完全一致后，operator 必须重新显式 finalize，并逐项声明：
-
-```bash
-python scripts/v2_conversation_pilot_manifest.py \
-  --db <CHENGZHU_HOME>/data/product.db \
-  --session cv_project_01=pilot-user-01 \
-  --session cv_design_01=pilot-user-02 \
-  --finalize \
-  --critical-incidents 0 \
-  --attest AUTHORIZED_REAL_USE \
-  --attest NO_SYNTHETIC_ROWS_IN_HUMAN_EVAL \
-  --attest RAW_LABELS_KEPT_LOCAL \
-  --attest NO_CRITICAL_PRIVACY_INCIDENT \
-  --attest NO_KNOWN_DATA_LOSS \
-  --out real-pilot.json
-```
-
-少任意一项 attestation 或不显式提供 incident count，都不能 finalize。
-
-边界仍然是：
-
-```text
-DB session membership verified
-!= human identity verified
-!= authorization verified by system
-!= participant consent independently verified
-!= REAL_USER_VALIDATED
-!= PMF_PROVEN
-```
-
-五项 attestation 是 operator declaration，不是 Chengzhu 的身份认证或法律证明。manifest / labels / report 均应保存在本地受控路径，不上传公开仓库或 CI artifact。
-
-## 10.2 Real Pilot Workspace
-
-真实 pilot 推荐通过：
-
-`docs/evals/V2_CONVERSATION_REAL_PILOT_RUNBOOK.md`
-
-和：
-
-`scripts/v2_conversation_pilot_workspace.py`
-
-组织证据。Workspace 只编排既有 seed / self-report / manifest / human-eval / stable-readiness 语义，不创造新的 label source，也不改变本协议中的人工标注定义。
-
-关键保护：
-
-- 只导出显式选择的 Session；
-- policy / draft manifest / self-report / final manifest 使用 SHA256 检测冻结输入漂移；
-- unlabeled seed 不能直接作为 human evidence；
-- existing workspace/evaluation 不覆盖；
-- raw review material 继续只留本机。
-
 
 ## 11. 状态升级边界
 

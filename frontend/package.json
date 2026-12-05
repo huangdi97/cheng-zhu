@@ -2,7 +2,7 @@
   "name": "cheng-zhu-frontend",
   "private": true,
   "license": "MIT",
-  "version": "2.0.0-beta.6",
+  "version": "2.0.0-beta.10",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -12,6 +12,9 @@
     "test:e2e:ui": "playwright test --config=playwright.config.mjs --ui",
     "test:e2e:install": "playwright install --with-deps chromium",
     "test:e2e:update-snapshots": "playwright test --config=playwright.config.mjs --grep @visual --update-snapshots",
+    "hva": "node ./scripts/ui-v2-hva.mjs",
+    "hva:sheet": "node ./scripts/ui-v2-hva-sheet.mjs",
+    "perf:budget": "node ./scripts/ui-v2-bundle-budget.mjs",
     "preview": "vite preview",
     "screenshots:readme": "node ./scripts/promote-readme-product-media.mjs",
     "demo:readme": "node ./scripts/promote-readme-product-media.mjs"
@@ -53,5 +56,8 @@
     "typescript": "^5.6.3",
     "vite": "^6.4.4",
     "vitest": "^4.1.11"
+  },
+  "overrides": {
+    "source-map-js": "^1.2.2"
   }
 }

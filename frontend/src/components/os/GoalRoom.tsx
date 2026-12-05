@@ -1,10 +1,11 @@
 /**
- * Goal Room (canonical §6) — the main Studio page. Header + 概览 / 准备 / 面试 / Offer.
- * [开始练习] is the page's primary action; [上场] opens Go Live → Preflight.
+ * Goal Room (canonical §6) — the main Studio page. Primary views are 概览 / 准备 / 会话.
+ * [进入面试] is the primary action; Offer remains a secondary lifecycle surface.
  */
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { navigate, paths, type GoalTab } from '@/lib/router'
 import { productApi, type GoalDetail } from '@/lib/productApi'
+import { formatInterviewRound } from '@/lib/interviewRound'
 import { useOsStore } from '@/stores/osStore'
 import { Dialog, fromLocalInput, toLocalInput } from './CreateGoalDialog'
 import { NextFocusList } from './NextFocusList'
@@ -18,13 +19,6 @@ const JobTracker = lazy(() => import('@/components/JobTracker'))
 const OFFER_STATES: Array<[string, string]> = [
   ['NONE', '暂无'], ['PENDING', '等待结果'], ['RECEIVED', '已收到'], ['NEGOTIATING', '谈判中'], ['ACCEPTED', '已接受'], ['DECLINED', '已拒绝'],
 ]
-
-const GOAL_STATUS_LABELS: Record<string, string> = {
-  ACTIVE: '进行中',
-  PAUSED: '已暂停',
-  COMPLETED: '已结束',
-  ARCHIVED: '已归档',
-}
 
 const ROUND_LABELS: Record<string, string> = {
   TECHNICAL: '技术面',
@@ -59,16 +53,18 @@ export default function GoalRoom({ goalId, tab }: { goalId: string; tab: GoalTab
 
   return (
     <Page testId="goal-room" wide>
-      <header className="flex flex-wrap items-start justify-between gap-3 pb-3">
+      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-bg-tertiary/80 pb-5 pt-1">
         <div className="min-w-0">
-          <h1 className="text-lg font-semibold text-text-primary break-words">{goal.title}</h1>
-          <p className="text-xs text-text-muted">{nextLine}{goal.status !== 'ACTIVE' ? ` · ${GOAL_STATUS_LABELS[goal.status] ?? goal.status}` : ''}</p>
+          <p className="mb-1 text-[11px] font-medium text-text-muted">求职目标</p>
+          <h1 className="text-[28px] font-semibold leading-tight tracking-[-0.02em] text-text-primary break-words md:text-[32px]">{goal.title}</h1>
+          <p className="mt-1.5 text-sm text-text-muted">{nextLine}{goal.status !== 'ACTIVE' ? ` · ${GOAL_STATUS_LABELS[goal.status] ?? goal.status}` : ''}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <PrimaryButton testId="goal-start-practice" onClick={() => startPractice(goal.id)}>开始练习</PrimaryButton>
-          <SecondaryButton testId="goal-go-live" onClick={() => goLive(goal.id)}>上场</SecondaryButton>
+          <SecondaryButton testId="goal-start-practice" onClick={() => startPractice(goal.id)}>练习模拟</SecondaryButton>
+          <PrimaryButton testId="goal-go-live" onClick={() => goLive(goal.id)}>进入面试</PrimaryButton>
           <ActionMenu label="目标操作" actions={[
             { key: 'edit', label: '编辑目标信息', onSelect: () => setEditOpen(true) },
+            { key: 'offer', label: goal.offer_state !== 'NONE' ? `录用状态 · ${OFFER_STATES.find(([key]) => key === goal.offer_state)?.[1] ?? goal.offer_state}` : '录用状态', onSelect: () => navigate(paths.goal(goal.id, 'offer')) },
             { key: 'settings', label: '目标默认设置', onSelect: () => navigate(`${paths.settings('language')}?goal=${goal.id}`) },
             { key: 'export', label: '导出这个目标', onSelect: () => void productApi.exportData({ kind: 'goal', goal_id: goal.id }).then((r) => window.alert(`已导出到 ${r.path}`)) },
             goal.status === 'ACTIVE'
@@ -83,8 +79,10 @@ export default function GoalRoom({ goalId, tab }: { goalId: string; tab: GoalTab
           ]} />
         </div>
       </header>
-      <Tabs<GoalTab> label="目标视图" value={tab} onChange={(t) => navigate(paths.goal(goal.id, t), { replace: true })}
-        tabs={[['overview', '概览'], ['prepare', '准备'], ['interviews', '面试', goal.interviews.filter((i) => i.status === 'UPCOMING').length], ['offer', '录用']]} />
+      <div className="pt-1">
+        <Tabs<GoalTab> label="目标视图" value={tab} onChange={(t) => navigate(paths.goal(goal.id, t), { replace: true })}
+          tabs={[['overview', '概览'], ['prepare', '准备'], ['interviews', '会话', goal.interviews.filter((i) => i.status === 'UPCOMING').length]]} />
+      </div>
       <div className="pt-3">
         {tab === 'overview' ? <Overview goal={goal} reload={reload} /> : null}
         {tab === 'prepare' ? <GoalPrepare goal={goal} reload={reload} /> : null}
@@ -102,17 +100,22 @@ function Overview({ goal, reload }: { goal: GoalDetail; reload: () => void }) {
   const jdLines = goal.jd.split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 4)
   const upcoming = goal.interviews.filter((i) => i.status === 'UPCOMING')
   return (
-    <div className="grid gap-x-6 md:grid-cols-[1.4fr_1fr]">
-      <div>
-        <Section title="下一步重点">
+    <div className="grid gap-x-10 lg:grid-cols-[minmax(0,1.55fr)_minmax(260px,0.7fr)]">
+      <div className="min-w-0">
+        <Section title="接下来最值得准备">
           <NextFocusList goalId={goal.id} items={goal.next_focus} onChanged={reload} />
         </Section>
-        <Section title="最近场次" action={<SecondaryButton onClick={() => navigate(paths.goal(goal.id, 'interviews'))}>全部</SecondaryButton>}>
+        <Section title="最近的会话" action={<SecondaryButton onClick={() => navigate(paths.goal(goal.id, 'interviews'))}>全部</SecondaryButton>}>
           <SessionList items={goal.sessions.slice(0, 4)} emptyText="还没有练习或面试记录。" />
         </Section>
-        <ProgressTrends goalId={goal.id} />
+        <details className="border-t border-bg-tertiary/70 py-3">
+          <summary className="cursor-pointer list-none text-xs font-medium text-text-muted transition-colors hover:text-text-primary">
+            查看进展趋势
+          </summary>
+          <div className="pt-2"><ProgressTrends goalId={goal.id} /></div>
+        </details>
       </div>
-      <div>
+      <aside className="min-w-0 lg:border-l lg:border-bg-tertiary/70 lg:pl-7">
         <Section title="下一场">
           {upcoming.length ? (
             <ul className="space-y-1 text-sm">
@@ -122,7 +125,7 @@ function Overview({ goal, reload }: { goal: GoalDetail; reload: () => void }) {
             <SecondaryButton onClick={() => navigate(paths.goal(goal.id, 'interviews'))}>安排下一轮</SecondaryButton>
           )}
         </Section>
-        <Section title="已知信息">
+        <Section title="目标简介">
           <dl className="space-y-1.5 text-xs">
             <div><dt className="inline text-text-muted">岗位：</dt><dd className="inline text-text-primary">{goal.role || '未填写'}</dd></div>
             <div><dt className="inline text-text-muted">阶段：</dt><dd className="inline text-text-primary">{goal.stage || '未记录'}</dd></div>
@@ -148,7 +151,7 @@ function Overview({ goal, reload }: { goal: GoalDetail; reload: () => void }) {
             )}
           </div>
         </Section>
-      </div>
+      </aside>
     </div>
   )
 }
@@ -184,7 +187,7 @@ function ProgressTrends({ goalId }: { goalId: string }) {
                 </div>
                 <p className="mt-1 text-[11px] text-text-secondary">{d.text}</p>
                 {d.series.length >= 2 ? (
-                  <div className="mt-1 flex items-center gap-1.5 text-[10px] text-text-muted" aria-label={`${d.label} 趋势，从 ${first} 到 ${latest}`}>
+                  <div className="mt-1 flex items-center gap-1.5 text-[11px] text-text-muted" aria-label={`${d.label} 趋势，从 ${first} 到 ${latest}`}>
                     <span>{first}</span>
                     <span aria-hidden>→</span>
                     <span className="font-medium text-text-primary">{latest}</span>
@@ -207,7 +210,7 @@ function ProgressTrends({ goalId }: { goalId: string }) {
           ) : null}
         </ul>
       ) : null}
-      <p className="mt-2 text-[10px] text-text-muted">这些只反映同一求职目标下的练习和复盘变化，不是录用概率，也不和其他候选人比较。</p>
+      <p className="mt-2 text-[10px] text-text-muted">这些是同一求职目标内的练习/复盘观察，不是录用概率，也不和其他候选人比较。</p>
     </Section>
   )
 }
@@ -251,7 +254,7 @@ function Interviews({ goal, reload }: { goal: GoalDetail; reload: () => void }) 
       <Section title={`已处理复盘 · ${reflected.length}`}><SessionList items={reflected} emptyText="复盘中执行过的动作会在这里汇总。" /></Section>
       {goal.application_id ? (
         <Section title="投递记录（旧版看板）" action={<SecondaryButton onClick={() => setBoardOpen((v) => !v)}>{boardOpen ? '收起' : '打开'}</SecondaryButton>}>
-          {boardOpen ? <div className="h-[520px] flex flex-col rounded-2xl border border-bg-hover/50 overflow-hidden"><Suspense fallback={<Loading />}><JobTracker /></Suspense></div> : null}
+          {boardOpen ? <div className="h-[520px] flex flex-col rounded-xl border border-bg-hover/50 overflow-hidden"><Suspense fallback={<Loading />}><JobTracker /></Suspense></div> : null}
         </Section>
       ) : null}
     </div>

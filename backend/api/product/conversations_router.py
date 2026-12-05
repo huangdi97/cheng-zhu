@@ -37,26 +37,6 @@ def _stop_capture_for_space(space_id: str) -> None:
         conversation_capture.stop(active_session_id)
 
 
-def _stop_screen_auto_for_session(session_id: str) -> None:
-    state = conversation_screen.auto_status(session_id)
-    if state.get("owns_requested_session"):
-        conversation_screen.stop_auto(session_id)
-
-
-def _stop_screen_auto_for_space(space_id: str) -> None:
-    state = conversation_screen.auto_status()
-    active_session_id = str(state.get("session_id") or "")
-    if not active_session_id:
-        return
-    try:
-        session = conversations.require_session(active_session_id)
-    except ValueError:
-        conversation_screen.stop_auto(active_session_id)
-        return
-    if session.get("space_id") == space_id:
-        conversation_screen.stop_auto(active_session_id)
-
-
 class SpaceCreate(BaseModel):
     title: str = Field(max_length=160)
     profile: str = "PROJECT_SYNC"
@@ -67,7 +47,6 @@ class SpaceCreate(BaseModel):
     relationship_key: str = Field(default="", max_length=200)
     selected_source_ids: list[str] = Field(default_factory=list)
     selected_quick_note_ids: list[str] = Field(default_factory=list)
-    selected_connector_snapshot_ids: list[str] = Field(default_factory=list)
 
 
 class SpacePatch(BaseModel):
@@ -80,7 +59,6 @@ class SpacePatch(BaseModel):
     relationship_key: Optional[str] = Field(default=None, max_length=200)
     selected_source_ids: Optional[list[str]] = None
     selected_quick_note_ids: Optional[list[str]] = None
-    selected_connector_snapshot_ids: Optional[list[str]] = None
     retention_policy: Optional[dict[str, Any]] = None
 
 
@@ -94,156 +72,9 @@ def home():
     return conversations.home_summary()
 
 
-@router.get("/history")
-def history(limit: int = 100):
-    with domain_errors():
-        return {"items": conversations.conversation_history(limit)}
-
-
-@router.get("/reminders")
-def reminders(horizon_days: int = 30, limit: int = 100):
-    with domain_errors():
-        return {"items": conversations.upcoming_reminders(horizon_days=horizon_days, limit=limit)}
-
-
-@router.get("/search")
-def search(query: str = "", item_type: str = "", limit: int = 50):
-    with domain_errors():
-        return {"items": conversations.search_items(query=query, item_type=item_type, limit=limit)}
-
-
 @router.get("/diagnostics")
 def diagnostics():
     return conversations.diagnostics()
-
-
-class IntegrationConnectionCreate(BaseModel):
-    provider_id: str = Field(max_length=100)
-    display_name: str = Field(default="", max_length=200)
-    granted_capabilities: list[str] = Field(default_factory=list)
-    provider_scopes: list[str] = Field(default_factory=list)
-    credential_ref: str = Field(default="", max_length=300)
-    account_hint: str = Field(default="", max_length=300)
-
-
-class IntegrationSync(BaseModel):
-    space_id: str = Field(max_length=200)
-    capabilities: list[str] = Field(default_factory=list)
-    query: dict[str, Any] = Field(default_factory=dict)
-    limit: int = Field(default=100, ge=1, le=500)
-
-
-class IntegrationExecutionRequest(BaseModel):
-    connection_id: str = Field(max_length=200)
-    target: str = Field(default="", max_length=1000)
-
-
-class IntegrationReconcileRequest(BaseModel):
-    outcome: str = Field(max_length=80)
-    note: str = Field(min_length=1, max_length=4000)
-    provider_reference: str = Field(default="", max_length=1000)
-
-
-@router.get("/integrations/catalog")
-def integration_catalog():
-    return {"items": conversation_integrations.catalog()}
-
-
-@router.get("/integrations/connections")
-def integration_connections():
-    return {"items": conversation_integrations.list_connections()}
-
-
-@router.post("/integrations/connections")
-def create_integration_connection(body: IntegrationConnectionCreate):
-    with domain_errors():
-        return conversation_integrations.create_connection(**body.model_dump())
-
-
-@router.post("/integrations/connections/{connection_id}/verify")
-def verify_integration_connection(connection_id: str):
-    with domain_errors():
-        return conversation_integrations.verify_and_connect(connection_id)
-
-
-@router.post("/integrations/connections/{connection_id}/disconnect")
-def disconnect_integration_connection(connection_id: str):
-    with domain_errors():
-        return conversation_integrations.disconnect(connection_id)
-
-
-@router.post("/integrations/connections/{connection_id}/revoke")
-def revoke_integration_connection(connection_id: str):
-    with domain_errors():
-        return conversation_integrations.revoke(connection_id)
-
-
-@router.post("/integrations/connections/{connection_id}/sync")
-def sync_integration_connection(connection_id: str, body: IntegrationSync):
-    with domain_errors():
-        return conversation_integrations.sync_connection(
-            connection_id,
-            body.space_id,
-            capabilities=body.capabilities,
-            query=body.query,
-            limit=body.limit,
-        )
-
-
-@router.get("/spaces/{space_id}/connector-snapshots")
-def connector_snapshots(space_id: str, connection_id: str = "", limit: int = 200):
-    with domain_errors():
-        return {
-            "items": conversation_integrations.list_snapshots(
-                space_id,
-                connection_id=connection_id,
-                limit=limit,
-            )
-        }
-
-
-@router.post("/spaces/{space_id}/calendar-snapshots/{snapshot_id}/schedule")
-def schedule_calendar_snapshot(space_id: str, snapshot_id: str):
-    with domain_errors():
-        return conversations.schedule_from_calendar_snapshot(space_id, snapshot_id)
-
-
-@router.post("/draft-actions/{action_id}/execution")
-def request_external_execution(action_id: str, body: IntegrationExecutionRequest):
-    with domain_errors():
-        return conversation_integrations.request_execution(
-            action_id,
-            body.connection_id,
-            target=body.target,
-        )
-
-
-@router.get("/integrations/executions")
-def integration_executions(draft_action_id: str = "", limit: int = 200):
-    with domain_errors():
-        return {
-            "items": conversation_integrations.list_executions(
-                draft_action_id=draft_action_id,
-                limit=limit,
-            )
-        }
-
-
-@router.post("/integrations/executions/{execution_id}/execute")
-def execute_integration_request(execution_id: str):
-    with domain_errors():
-        return conversation_integrations.execute_request(execution_id)
-
-
-@router.post("/integrations/executions/{execution_id}/reconcile")
-def reconcile_integration_request(execution_id: str, body: IntegrationReconcileRequest):
-    with domain_errors():
-        return conversation_integrations.reconcile_unknown_outcome(
-            execution_id,
-            body.outcome,
-            note=body.note,
-            provider_reference=body.provider_reference,
-        )
 
 
 @router.get("/demo")
@@ -287,12 +118,10 @@ def patch_space(space_id: str, body: SpacePatch):
 
 
 @router.delete("/spaces/{space_id}")
-def delete_space(space_id: str, confirm: bool = False):
+def delete_space(space_id: str):
     with domain_errors():
-        if confirm:
-            _stop_capture_for_space(space_id)
-            _stop_screen_auto_for_space(space_id)
-        return {"deleted": conversations.delete_space(space_id, confirm=confirm)}
+        _stop_capture_for_space(space_id)
+        return {"deleted": conversations.delete_space(space_id)}
 
 
 @router.get("/spaces/{space_id}/prepare")
@@ -335,19 +164,6 @@ def add_goal(space_id: str, body: GoalCreate):
         return conversations.create_goal(space_id, **body.model_dump())
 
 
-class GoalPatch(BaseModel):
-    title: Optional[str] = Field(default=None, max_length=240)
-    outcome_definition: Optional[str] = Field(default=None, max_length=2000)
-    priority: Optional[int] = Field(default=None, ge=0, le=100)
-    status: Optional[str] = None
-
-
-@router.patch("/goals/{goal_id}")
-def patch_goal(goal_id: str, body: GoalPatch):
-    with domain_errors():
-        return conversations.update_goal(goal_id, body.model_dump(exclude_unset=True))
-
-
 class ParticipantCreate(BaseModel):
     display_name: str = Field(default="", max_length=160)
     role: str = Field(default="", max_length=160)
@@ -368,24 +184,6 @@ def add_participant(space_id: str, body: ParticipantCreate):
         return conversations.add_participant(space_id, **body.model_dump())
 
 
-class ParticipantPatch(BaseModel):
-    display_name: Optional[str] = Field(default=None, max_length=160)
-    role: Optional[str] = Field(default=None, max_length=160)
-    organization: Optional[str] = Field(default=None, max_length=160)
-    explicit_priority: Optional[str] = Field(default=None, max_length=800)
-    explicit_concern: Optional[str] = Field(default=None, max_length=1200)
-    stated_position: Optional[str] = Field(default=None, max_length=1600)
-    decision_authority: Optional[str] = Field(default=None, max_length=500)
-    relationship_context: Optional[str] = Field(default=None, max_length=800)
-    source_refs: Optional[list[dict[str, Any]]] = None
-
-
-@router.patch("/participants/{participant_id}")
-def patch_participant(participant_id: str, body: ParticipantPatch):
-    with domain_errors():
-        return conversations.update_participant(participant_id, body.model_dump(exclude_unset=True))
-
-
 class SessionCreate(BaseModel):
     title: str = Field(default="", max_length=200)
     goal_ids: list[str] = Field(default_factory=list)
@@ -394,7 +192,6 @@ class SessionCreate(BaseModel):
     processing_mode: str = "LOCAL"
     assistance_mode: str = ""
     consent_ack: bool = False
-    policy: dict[str, Any] = Field(default_factory=dict)
 
 
 @router.post("/spaces/{space_id}/sessions")
@@ -409,18 +206,6 @@ def get_session(session_id: str):
         return conversations.require_session(session_id)
 
 
-@router.get("/sessions/{session_id}/context")
-def get_session_context(session_id: str):
-    with domain_errors():
-        return conversations.session_context(session_id)
-
-
-@router.get("/sessions/{session_id}/export")
-def export_session(session_id: str):
-    with domain_errors():
-        return conversations.export_session(session_id)
-
-
 class SessionDelete(BaseModel):
     confirmed_policy: str = "BLOCK"
 
@@ -429,7 +214,6 @@ class SessionDelete(BaseModel):
 def delete_session(session_id: str, body: SessionDelete):
     with domain_errors():
         _stop_capture_for_session(session_id)
-        _stop_screen_auto_for_session(session_id)
         return conversations.delete_session(session_id, confirmed_policy=body.confirmed_policy)
 
 
@@ -438,7 +222,6 @@ class SessionPatch(BaseModel):
     capture_mode: Optional[str] = None
     processing_mode: Optional[str] = None
     consent_ack: Optional[bool] = None
-    policy: Optional[dict[str, Any]] = None
 
 
 @router.patch("/sessions/{session_id}")
@@ -471,45 +254,6 @@ def list_screen_context(session_id: str, limit: int = 20):
 def capture_screen_context(session_id: str, body: ScreenContextCapture):
     with domain_errors():
         return conversations.capture_screen_context(session_id, region=body.region)
-
-
-class ScreenContextAutoStart(BaseModel):
-    interval_seconds: int = Field(default=30, ge=10, le=300)
-    region: str = Field(default="configured", max_length=40)
-
-
-@router.get("/sessions/{session_id}/screen-context/auto")
-def screen_context_auto_status(session_id: str):
-    with domain_errors():
-        return conversations.screen_auto_status(session_id)
-
-
-@router.post("/sessions/{session_id}/screen-context/auto/start")
-def screen_context_auto_start(session_id: str, body: ScreenContextAutoStart):
-    with domain_errors():
-        return conversations.start_auto_screen_context(
-            session_id,
-            interval_seconds=body.interval_seconds,
-            region=body.region,
-        )
-
-
-@router.post("/sessions/{session_id}/screen-context/auto/pause")
-def screen_context_auto_pause(session_id: str):
-    with domain_errors():
-        return conversations.pause_auto_screen_context(session_id)
-
-
-@router.post("/sessions/{session_id}/screen-context/auto/resume")
-def screen_context_auto_resume(session_id: str):
-    with domain_errors():
-        return conversations.resume_auto_screen_context(session_id)
-
-
-@router.post("/sessions/{session_id}/screen-context/auto/stop")
-def screen_context_auto_stop(session_id: str):
-    with domain_errors():
-        return conversations.stop_auto_screen_context(session_id)
 
 
 class CaptureStart(BaseModel):
@@ -560,24 +304,16 @@ def preflight(session_id: str):
         return conversations.preflight(session_id)
 
 
-class SessionStart(BaseModel):
-    share_privacy_runtime_proof: str = Field(default="", max_length=120)
-
-
 @router.post("/sessions/{session_id}/start")
-def start_session(session_id: str, body: Optional[SessionStart] = None):
+def start_session(session_id: str):
     with domain_errors():
-        return conversations.start_session(
-            session_id,
-            share_privacy_runtime_proof=(body.share_privacy_runtime_proof if body else ""),
-        )
+        return conversations.start_session(session_id)
 
 
 @router.post("/sessions/{session_id}/end")
 def end_session(session_id: str):
     with domain_errors():
         _stop_capture_for_session(session_id)
-        _stop_screen_auto_for_session(session_id)
         return conversations.end_session(session_id)
 
 
@@ -595,7 +331,6 @@ class ItemCreate(BaseModel):
     owner_id: str = Field(default="", max_length=120)
     speaker_id: str = Field(default="", max_length=120)
     due_at: str = Field(default="", max_length=120)
-    time_semantics: dict[str, Any] = Field(default_factory=dict)
     source_refs: list[dict[str, Any]] = Field(default_factory=list)
     source_excerpt: str = Field(default="", max_length=3000)
     confidence: float = Field(default=0.0, ge=0.0, le=1.0)
@@ -621,12 +356,6 @@ def review_item(item_id: str, body: ReviewBody):
         return conversations.review_item(item_id, body.action, body.patch)
 
 
-@router.post("/threads/{thread_id}/resolve")
-def resolve_open_thread(thread_id: str):
-    with domain_errors():
-        return conversations.resolve_open_thread(thread_id)
-
-
 class DraftActionCreate(BaseModel):
     kind: str
     title: str = Field(default="", max_length=300)
@@ -646,16 +375,6 @@ def create_draft_action(session_id: str, body: DraftActionCreate):
 def create_followup_draft(session_id: str):
     with domain_errors():
         return conversations.followup_draft(session_id)
-
-
-class DerivedDraftCreate(BaseModel):
-    kind: str
-
-
-@router.post("/sessions/{session_id}/derived-draft")
-def create_derived_draft(session_id: str, body: DerivedDraftCreate):
-    with domain_errors():
-        return conversations.derived_writeback_draft(session_id, body.kind)
 
 
 @router.get("/spaces/{space_id}/draft-actions")
@@ -706,9 +425,6 @@ class GuidanceBody(BaseModel):
     current_topic: str = Field(default="", max_length=500)
     direct_question: str = Field(default="", max_length=1200)
     answer_cue: str = Field(default="", max_length=1200)
-    critical_risk: str = Field(default="", max_length=1200)
-    talking_point: str = Field(default="", max_length=1200)
-    delivery_focus: str = Field(default="", max_length=1200)
     candidate_text: str = Field(default="", max_length=1200)
     source_refs: list[dict[str, Any]] = Field(default_factory=list)
     user_speaking: bool = False
@@ -752,3 +468,56 @@ def guidance_history(session_id: str, limit: int = 30):
 def guidance_action(guidance_id: str, body: GuidanceAction):
     with domain_errors():
         return conversations.set_guidance_action(guidance_id, body.action)
+
+
+class GuidanceFeedbackCreate(BaseModel):
+    label: str
+    detail: str = Field(default="", max_length=4000)
+
+
+@router.post("/guidance/{guidance_id}/feedback")
+def guidance_feedback(guidance_id: str, body: GuidanceFeedbackCreate):
+    with domain_errors():
+        return conversations.record_guidance_feedback(guidance_id, body.label, body.detail)
+
+
+class MissedMomentFeedbackCreate(BaseModel):
+    label: str
+    detail: str = Field(default="", max_length=4000)
+    current_topic: str = Field(default="", max_length=500)
+    source_refs: list[dict[str, Any]] = Field(default_factory=list)
+
+
+@router.post("/sessions/{session_id}/feedback/missed")
+def missed_moment_feedback(session_id: str, body: MissedMomentFeedbackCreate):
+    with domain_errors():
+        return conversations.record_missed_moment(
+            session_id,
+            body.label,
+            body.detail,
+            current_topic=body.current_topic,
+            source_refs=body.source_refs,
+        )
+
+
+class SessionFeedbackCreate(BaseModel):
+    label: str
+    detail: str = Field(default="", max_length=4000)
+
+
+@router.post("/sessions/{session_id}/feedback/session")
+def session_feedback(session_id: str, body: SessionFeedbackCreate):
+    with domain_errors():
+        return conversations.record_session_feedback(session_id, body.label, body.detail)
+
+
+@router.get("/sessions/{session_id}/feedback")
+def session_feedback_events(session_id: str, limit: int = 500):
+    with domain_errors():
+        return {"items": conversations.feedback_events(session_id=session_id, limit=limit)}
+
+
+@router.get("/evaluation/export")
+def evaluation_export(space_id: str = ""):
+    with domain_errors():
+        return conversations.evaluation_export(space_id)

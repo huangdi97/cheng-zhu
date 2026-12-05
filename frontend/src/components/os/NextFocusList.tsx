@@ -12,6 +12,7 @@ const SOURCE_LABEL: Record<string, string> = {
   FACT: '事实边界',
   GAP: '岗位要求',
   STORY: 'Story 缺口',
+  DERIVED: '综合建议',
 }
 
 /** 1–3 Next Focus items with their reason and real actions (no scores). */
@@ -33,9 +34,9 @@ export function NextFocusList({ goalId, items, onChanged, compact = false }: {
     runActionKey(key, { goalId, focusTitle: item.title })
   }
   return (
-    <ol className="space-y-2" aria-label="Next Focus">
+    <ol className="border-y border-bg-tertiary/70" aria-label="Next Focus">
       {items.slice(0, 3).map((item, idx) => (
-        <li key={item.id} className="rounded-2xl border border-bg-hover/60 bg-bg-secondary/60 p-3">
+        <li key={item.id} className="border-b border-bg-tertiary/70 px-1 py-3.5 last:border-b-0">
           <div className="flex items-start gap-2">
             <Target className="mt-0.5 h-4 w-4 flex-shrink-0 text-accent-blue" aria-hidden />
             <div className="min-w-0 flex-1">
@@ -49,8 +50,8 @@ export function NextFocusList({ goalId, items, onChanged, compact = false }: {
                   {(item.actions ?? []).slice(0, 3).map((a, i) => (
                     <button key={a.key} type="button" onClick={() => act(item, a.key)}
                       className={i === 0 && idx === 0
-                        ? 'btn-primary rounded-full px-3 py-1 text-xs font-semibold'
-                        : 'btn-subtle rounded-full px-3 py-1 text-xs'}>
+                        ? 'btn-primary rounded-lg px-3 py-1 text-xs font-semibold'
+                        : 'btn-subtle rounded-lg px-3 py-1 text-xs'}>
                       {a.label}
                     </button>
                   ))}

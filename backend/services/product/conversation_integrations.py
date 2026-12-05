@@ -38,36 +38,19 @@ PROVIDER_CATALOG: dict[str, dict[str, Any]] = {
         "capabilities": ["calendar.read"],
         "external_kinds": ["CALENDAR_EVENT"],
         "provider_scopes": {
-            "calendar.read": "https://www.googleapis.com/auth/calendar.events.readonly",
+            "calendar.read": "https://www.googleapis.com/auth/calendar.readonly",
         },
-        "sync": "NATIVE_SYNC_TOKEN",
-        "setup": {
-            "runtime_opt_in_env": "CHENGZHU_GOOGLE_CALENDAR_CONNECTOR_ENABLE=1",
-            "credential_ref_format": "provider:google-calendar:env:<ENV_VAR>",
-            "read_target": "calendar_id (default primary)",
-            "secret_storage": "PROCESS_ENV_ONLY",
-            "write_support": "NONE",
-        },
+        "sync": "INCREMENTAL_CURSOR",
     },
     "GOOGLE_MAIL": {
         "label": "Gmail",
-        "capabilities": ["email.send"],
-        "external_kinds": [],
+        "capabilities": ["mail.read", "email.send"],
+        "external_kinds": ["MAIL_THREAD"],
         "provider_scopes": {
+            "mail.read": "https://www.googleapis.com/auth/gmail.readonly",
             "email.send": "https://www.googleapis.com/auth/gmail.send",
         },
-        "identity_scopes": ["openid", "email"],
-        "sync": "WRITE_ONLY_NO_SYNC",
-        "setup": {
-            "runtime_opt_in_env": "CHENGZHU_GOOGLE_MAIL_CONNECTOR_ENABLE=1",
-            "credential_ref_format": "provider:google-mail:env:<ENV_VAR>",
-            "write_target": "single recipient email address",
-            "secret_storage": "PROCESS_ENV_ONLY",
-            "mailbox_read_support": "NONE",
-            "oauth_required_scopes": "openid email gmail.send",
-            "oauth_scope_classification": "GMAIL_SEND_SENSITIVE",
-            "public_release_gate": "GOOGLE_OAUTH_APP_VERIFICATION_REQUIRED",
-        },
+        "sync": "PROVIDER_CURSOR",
     },
     "GOOGLE_DRIVE": {
         "label": "Google Drive / Docs",
@@ -76,15 +59,7 @@ PROVIDER_CATALOG: dict[str, dict[str, Any]] = {
         "provider_scopes": {
             "docs.read": "https://www.googleapis.com/auth/drive.readonly",
         },
-        "sync": "FULL_TARGET_REFRESH",
-        "setup": {
-            "runtime_opt_in_env": "CHENGZHU_GOOGLE_DRIVE_CONNECTOR_ENABLE=1",
-            "credential_ref_format": "provider:google-drive:env:<ENV_VAR>",
-            "read_target": "folder_id (default root)",
-            "secret_storage": "PROCESS_ENV_ONLY",
-            "write_support": "NONE",
-            "workspace_export": "Docs/Slides=text/plain; Sheets=first-sheet CSV",
-        },
+        "sync": "PROVIDER_CURSOR",
     },
     "MICROSOFT_GRAPH": {
         "label": "Microsoft To Do",
@@ -111,13 +86,23 @@ PROVIDER_CATALOG: dict[str, dict[str, Any]] = {
             "project.read": "Issues: read",
             "issue.create": "Issues: write",
         },
-        "sync": "UPDATED_AT_CURSOR_WITH_OVERLAP",
+        "sync": "ETAG_OR_CURSOR",
+    },
+    "LOCAL_MARKDOWN": {
+        "label": "Local Markdown / Obsidian",
+        "capabilities": ["decision_log.write"],
+        "external_kinds": [],
+        "provider_scopes": {
+            "decision_log.write": "local.filesystem.markdown.write",
+        },
+        "sync": "WRITE_ONLY_NO_SYNC",
         "setup": {
-            "runtime_opt_in_env": "CHENGZHU_GITHUB_CONNECTOR_ENABLE=1",
-            "credential_ref_format": "provider:github:env:<ENV_VAR>",
-            "read_target": "owner/repo",
-            "write_target": "owner/repo",
-            "secret_storage": "PROCESS_ENV_ONLY",
+            "runtime_opt_in_env": "CHENGZHU_LOCAL_MARKDOWN_CONNECTOR_ENABLE=1",
+            "credential_ref_format": "provider:local-markdown:env:<ENV_VAR>",
+            "write_target": "relative .md path under configured root (default decisions.md)",
+            "secret_storage": "NONE_ROOT_PATH_FROM_PROCESS_ENV",
+            "read_support": "NONE",
+            "local_only": "true",
         },
     },
     "LOCAL_MARKDOWN": {
@@ -139,6 +124,10 @@ PROVIDER_CATALOG: dict[str, dict[str, Any]] = {
     },
     "MCP": {
         "label": "Model Context Protocol",
+        # The catalog remains protocol-generic, but the only concrete v2 adapter
+        # is deliberately narrow: reviewed decision_log.write. Runtime checks
+        # require every granted capability to be implemented by the registered
+        # adapter, so catalog metadata cannot manufacture a generic tool runner.
         "capabilities": sorted(conversation_connectors.KNOWN_CAPABILITIES),
         "external_kinds": ["DOCUMENT", "TASK", "ISSUE", "CALENDAR_EVENT", "MAIL_THREAD"],
         "provider_scopes": {
@@ -146,6 +135,16 @@ PROVIDER_CATALOG: dict[str, dict[str, Any]] = {
             for capability in sorted(conversation_connectors.KNOWN_CAPABILITIES)
         },
         "sync": "SERVER_DEFINED",
+        "setup": {
+            "runtime_opt_in_env": "CHENGZHU_MCP_DECISION_LOG_CONNECTOR_ENABLE=1",
+            "credential_ref_format": "provider:mcp:env:<CONFIG_ENV>",
+            "concrete_adapter_capabilities": "decision_log.write",
+            "protocol": "2026-07-28 Streamable HTTP",
+            "write_target": "explicit decision-log target",
+            "tool_mapping": "fixed in config env; frontend cannot choose arbitrary tool",
+            "secret_storage": "PROCESS_ENV_ONLY",
+            "read_support": "NONE_IN_CONCRETE_ADAPTER",
+        },
     },
 }
 
@@ -267,6 +266,15 @@ def _expected_provider_scopes(provider: str, granted: set[str]) -> list[str]:
             return ["Issues: write"]
         if "project.read" in granted:
             return ["Issues: read"]
+        return []
+    # Microsoft To Do uses User.Read only for signed-in identity. Tasks.ReadWrite
+    # already includes task-list/task read, so do not redundantly request
+    # Tasks.Read when task.create is granted.
+    if provider == "MICROSOFT_GRAPH":
+        if "task.create" in granted:
+            return ["Tasks.ReadWrite", "User.Read"]
+        if "project.read" in granted:
+            return ["Tasks.Read", "User.Read"]
         return []
     scope_map = dict(PROVIDER_CATALOG[provider].get("provider_scopes") or {})
     expected = {
@@ -405,10 +413,11 @@ def catalog() -> list[dict[str, Any]]:
             ],
             "external_kinds": list(spec["external_kinds"]),
             "provider_scopes": dict(spec["provider_scopes"]),
-            "identity_scopes": list(spec.get("identity_scopes") or []),
             "sync": spec["sync"],
-            "setup": dict(spec.get("setup") or {}),
             "adapter_available": provider in _ADAPTERS,
+            "adapter_capabilities": sorted(
+                set(getattr(_ADAPTERS.get(provider), "capabilities", set()) or set())
+            ) if provider in _ADAPTERS else [],
         })
     return rows
 
@@ -436,8 +445,15 @@ def create_connection(
         raise ValueError("Connector connection 至少需要一个 capability")
     if not granted <= supported:
         raise ValueError(
-            "provider 不支持 capability: " + ", ".join(sorted(granted - supported))
+            "Provider 不支持 capability: " + ", ".join(sorted(granted - supported))
         )
+    adapter = _ADAPTERS.get(provider)
+    if adapter is not None:
+        runtime_capabilities = set(getattr(adapter, "capabilities", set()) or set())
+        if not granted <= runtime_capabilities:
+            raise ValueError(
+                "当前 adapter 不支持 capability: " + ", ".join(sorted(granted - runtime_capabilities))
+            )
     credential_ref = _validate_credential_ref(credential_ref)
     validated_scopes = _validated_provider_scopes(provider, granted, provider_scopes)
     ts = store.now()
@@ -512,10 +528,8 @@ def verify_and_connect(connection_id: str) -> dict[str, Any]:
             "updated_at": store.now(),
         })
         raise ValueError(safe_error)
-    safe_account_hint = _redact_secret_values(str(health.get("account_hint") or row.get("account_hint") or ""))[:300]
     store.update("conversation_connector_connection", connection_id, {
         "status": "CONNECTED",
-        "account_hint": safe_account_hint,
         "last_error": "",
         "updated_at": store.now(),
     })
@@ -632,16 +646,16 @@ def _store_snapshot(
     kind = str(raw.get("external_kind") or "").upper()
     if kind not in set(PROVIDER_CATALOG[connection["provider_id"]]["external_kinds"]):
         raise ValueError(f"{connection['provider_id']} 不能提供 {kind or '空'} snapshot")
-    external_id = _redact_secret_values(str(raw.get("external_id") or raw.get("id") or "").strip())[:500]
+    external_id = str(raw.get("external_id") or raw.get("id") or "").strip()
     if not external_id:
         raise ValueError("Connector snapshot 缺少 external_id")
     canonical_metadata = _sanitize(dict(raw.get("metadata") or {}))
     normalized = {
         "capability": capability,
         "external_kind": kind,
-        "external_id": external_id,
-        "title": _redact_secret_values(str(raw.get("title") or ""))[:500],
-        "excerpt": _redact_secret_values(str(raw.get("excerpt") or raw.get("text") or ""))[:20_000],
+        "external_id": external_id[:500],
+        "title": str(raw.get("title") or "")[:500],
+        "excerpt": str(raw.get("excerpt") or raw.get("text") or "")[:20_000],
         "source_url": _safe_url(str(raw.get("source_url") or "")),
         "occurred_at": raw.get("occurred_at"),
         "visibility": str(raw.get("visibility") or "PRIVATE").upper()[:80],
@@ -651,7 +665,7 @@ def _store_snapshot(
     # control Chengzhu's immutable identity and therefore are not hash inputs.
     content_hash = _snapshot_hash(normalized)
     stored_metadata = dict(canonical_metadata)
-    provider_content_hash = _redact_secret_values(str(raw.get("content_hash") or "").strip())
+    provider_content_hash = str(raw.get("content_hash") or "").strip()
     if provider_content_hash:
         stored_metadata["provider_content_hash"] = provider_content_hash[:500]
     existing = store.rows(
@@ -692,26 +706,8 @@ def sync_connection(
     connection = _require_connection(connection_id)
     provider = str(connection["provider_id"])
     adapter = _ADAPTERS.get(provider)
-    if adapter is None or connection.get("status") != "CONNECTED":
+    if adapter is None or not _connection_usable(connection):
         raise ValueError("Connector 未连接或 adapter 不可用")
-    try:
-        health = _sanitize(dict(adapter.health(connection) or {}))
-    except Exception as exc:
-        safe_error = _redact_secret_values(str(exc))[:2000] or "Connector health check failed"
-        store.update("conversation_connector_connection", connection_id, {
-            "status": "ERROR",
-            "last_error": safe_error,
-            "updated_at": store.now(),
-        })
-        raise ValueError(safe_error) from None
-    if not bool(health.get("ok", False)):
-        safe_error = _redact_secret_values(str(health.get("error") or "health check failed"))[:2000]
-        store.update("conversation_connector_connection", connection_id, {
-            "status": "ERROR",
-            "last_error": safe_error,
-            "updated_at": store.now(),
-        })
-        raise ValueError(safe_error)
 
     requested = _capabilities(capabilities or list(connection.get("granted_capabilities") or []))
     requested = [cap for cap in requested if cap in conversation_connectors.READ_CAPABILITIES]
@@ -731,31 +727,16 @@ def sync_connection(
             effective_limit = 500 if (
                 (provider == "GOOGLE_CALENDAR" and capability == "calendar.read")
                 or (provider == "GOOGLE_DRIVE" and capability == "docs.read")
+                or (provider == "MICROSOFT_GRAPH" and capability == "project.read")
             ) else max(1, min(int(limit), 500))
             result = adapter.read_context(
                 connection=connection,
                 capability=capability,
                 query=dict(query or {}),
                 cursor=cursor,
-                limit=effective_limit,
+                limit=max(1, min(int(limit), 500)),
             ) or {}
-            if bool(result.get("full_sync_required")):
-                # Native provider sync tokens (e.g. Google Calendar) can be
-                # invalidated. Reset only this capability cursor, then perform
-                # one explicit full resync. Immutable historical snapshots are
-                # provenance/audit records rather than a mutable provider
-                # mirror, so they are not erased here.
-                cursors[capability] = ""
-                result = adapter.read_context(
-                    connection=connection,
-                    capability=capability,
-                    query=dict(query or {}),
-                    cursor="",
-                    limit=effective_limit,
-                ) or {}
-                if bool(result.get("full_sync_required")):
-                    raise RuntimeError("Provider full sync reset did not converge")
-            for raw in list(result.get("items") or [])[:effective_limit]:
+            for raw in list(result.get("items") or [])[:max(1, min(int(limit), 500))]:
                 snapshots.append(_store_snapshot(connection, space_id, capability, dict(raw or {})))
             if result.get("next_cursor") is not None:
                 cursors[capability] = str(result.get("next_cursor") or "")[:4000]
@@ -771,64 +752,30 @@ def sync_connection(
         return {"connection": public_connection(_require_connection(connection_id)), "snapshots": snapshots}
     except Exception as exc:
         safe_error = _redact_secret_values(str(exc))[:2000] or "Connector sync failed"
-        # A concrete provider may know that the failure belongs to one target
-        # repository/resource rather than to account authentication itself.
-        # Keep that account CONNECTED while recording the target failure.
-        connection_fatal = bool(getattr(exc, "connection_fatal", True))
         store.update("conversation_connector_connection", connection_id, {
-            "status": "ERROR" if connection_fatal else str(connection.get("status") or "CONNECTED"),
+            "status": "ERROR",
             "last_error": safe_error,
             "updated_at": store.now(),
         })
         raise ValueError(safe_error) from None
 
 
-def _snapshot_revision_view(snapshot: dict[str, Any]) -> dict[str, Any]:
-    """Annotate immutable provenance with current-provider revision truth.
-
-    Historical snapshots remain readable/exportable. is_latest_revision
-    answers whether this is the newest observed version of the same external
-    object inside this Space/connection/capability.
-    """
-    rows = store.rows(
-        "SELECT id FROM conversation_connector_snapshot "
-        "WHERE space_id = ? AND connection_id = ? AND capability = ? "
-        "AND external_kind = ? AND external_id = ? "
-        "ORDER BY created_at DESC, id DESC LIMIT 1",
-        (
-            snapshot.get("space_id"),
-            snapshot.get("connection_id"),
-            snapshot.get("capability"),
-            snapshot.get("external_kind"),
-            snapshot.get("external_id"),
-        ),
-    )
-    latest_id = str(rows[0]["id"]) if rows else str(snapshot.get("id") or "")
-    return {
-        **snapshot,
-        "is_latest_revision": str(snapshot.get("id") or "") == latest_id,
-        "latest_snapshot_id": latest_id,
-    }
-
-
 def list_snapshots(space_id: str, *, connection_id: str = "", limit: int = 200) -> list[dict[str, Any]]:
     if connection_id:
-        rows = store.select(
+        return store.select(
             "conversation_connector_snapshot",
             where="space_id = ? AND connection_id = ?",
             params=(space_id, connection_id),
             order="COALESCE(occurred_at, created_at) DESC",
             limit=max(1, min(int(limit), 1000)),
         )
-    else:
-        rows = store.select(
-            "conversation_connector_snapshot",
-            where="space_id = ?",
-            params=(space_id,),
-            order="COALESCE(occurred_at, created_at) DESC",
-            limit=max(1, min(int(limit), 1000)),
-        )
-    return [_snapshot_revision_view(row) for row in rows]
+    return store.select(
+        "conversation_connector_snapshot",
+        where="space_id = ?",
+        params=(space_id,),
+        order="COALESCE(occurred_at, created_at) DESC",
+        limit=max(1, min(int(limit), 1000)),
+    )
 
 
 def validate_snapshot_selection(space_id: str, snapshot_ids: list[str]) -> list[str]:
@@ -912,22 +859,6 @@ def request_execution(
     if existing:
         return existing[0]
 
-    raw_request = {
-        "draft_kind": draft["kind"],
-        "title": draft.get("title") or "",
-        "content": draft.get("content") or "",
-        "payload": draft.get("payload") or {},
-        "source_refs": draft.get("source_refs") or [],
-    }
-    outbound_redaction_applied = _contains_secret_value(
-        json.dumps(raw_request, ensure_ascii=False, sort_keys=True, default=str)
-    )
-    safe_request = _sanitize(raw_request)
-    if isinstance(safe_request, dict):
-        # This key intentionally avoids secret/token naming so the sanitizer
-        # does not remove the audit marker itself.
-        safe_request["outbound_redaction_applied"] = outbound_redaction_applied
-
     ts = store.now()
     row = {
         "id": store.new_id("cce_"),
@@ -938,7 +869,13 @@ def request_execution(
         "target": target_value,
         "idempotency_key": idempotency_key,
         "status": status,
-        "request": safe_request,
+        "request": _sanitize({
+            "draft_kind": draft["kind"],
+            "title": draft.get("title") or "",
+            "content": draft.get("content") or "",
+            "payload": draft.get("payload") or {},
+            "source_refs": draft.get("source_refs") or [],
+        }),
         "response": {},
         "error": error,
         "created_at": ts,
@@ -1194,5 +1131,5 @@ def diagnostics() -> dict[str, Any]:
         ) or 0),
         "orphaned_executions_recovered": recovered_orphans,
         "secret_storage": "OPAQUE_REFERENCE_ONLY",
-        "default": "PROVIDERS_REQUIRE_EXPLICIT_CONNECTION" if _ADAPTERS else "NO_PROVIDER_ADAPTERS_CONFIGURED",
+        "default": "NO_PROVIDER_ADAPTERS_CONFIGURED",
     }

@@ -2,9 +2,12 @@
 ## Personal Conversation Intelligence｜Implementation & Rollout Master Goal
 **日期**：2026-10-06  
 **状态**：CANONICAL IMPLEMENTATION GOAL  
-**工作分支**：`feat/chengzhu-v2-conversation-design-closure`  
-**当前 PR**：#19（承接已合入的 Conversation runtime PR #18）  
+**v2.0 设计/runtime closure**：PR #19 已合并  
+**当前 productization 分支**：`feat/chengzhu-v21-conversation-final-closure`  
+**当前 packaged-runtime gate PR**：#27  
 **最高设计依据**：`Chengzhu_v2.0-R1_PERSONAL_CONVERSATION_INTELLIGENCE.md`
+
+> PR #18 / #19 继续作为历史 provenance：#18 建立 Conversation runtime，#19 完成第一轮 design/runtime closure；它们不再代表当前工作分支或当前完成状态。
 
 ---
 
@@ -79,7 +82,7 @@ Interview v1.4.x 已有正式 Windows packaged release 与 release provenance ev
 
 ## 2.2 Conversation Profile
 
-PR #18 已建立真实 Conversation runtime：
+Conversation runtime 已经由历史 PR #18 建立，并在后续 main 持续扩展：
 
 - opt-in Conversation Beta；
 - Profile Switcher；
@@ -103,16 +106,16 @@ PR #18 已建立真实 Conversation runtime：
 - local DraftActions；
 - synthetic/runtime/E2E gates。
 
-PR #19 负责 canonical closure，不得重新定义成第三套产品。
+历史 PR #19 已完成第一轮 canonical/runtime closure。其后 main 又继续完成 packaged Beta、Profile Playbooks、auditable Expression Plan、AUTO Screen Context、desktop Share Privacy、Conversation Human Coach、connector capability registry、stable promotion evidence evaluator 与 privacy-safe local reminders。
 
-当前目标状态：
+当前仓库状态：
 
 ```text
 V2_DESIGN_COMPLETE = TRUE
 V2_CONTRACT_COMPLETE = TRUE
 V2_RUNTIME_AVAILABLE = TRUE
 V2_BETA_PACKAGED_ENGINEERING_EVIDENCE = TRUE
-V2_BETA_PRERELEASE_PUBLISHED = TRUE
+V2_BETA_PRERELEASE_CANDIDATE = TRUE
 V2_PRODUCTIZED_RELEASE = FALSE
 REAL_CONVERSATION_USER_EVIDENCE_PENDING = TRUE
 PMF_PROVEN = FALSE
@@ -190,6 +193,38 @@ Continue 只统计 review 后的 priority truth outputs；禁止生成：
 `runtime specialization exists != specialized behavior validated`。
 
 ---
+
+## 3.3 Profile Playbook Gate
+
+所有 Profile 在 shared runtime 之上必须拥有真实、冻结、可测试的 Playbook，而不是只修改 label / default mode / Guidance allowlist。
+
+每个 Playbook 至少定义：
+
+- success conditions；
+- priority truth types；
+- Prepare prompts；
+- closing objective；
+- boundaries。
+
+必须贯穿：
+
+```text
+Template Picker
+→ Prepare
+→ Frozen Session Pack
+→ Live Session Pulse
+→ Continue Reviewed Outcome Evidence
+```
+
+Continue 只统计 review 后的 priority truth outputs；禁止生成：
+
+- meeting quality score；
+- success percentage；
+- pseudo-readiness；
+- 未经真实会话证据支持的“该模板已验证”。
+
+`runtime specialization exists != specialized behavior validated`。
+
 
 # 4. 必须存在的用户主循环
 
@@ -568,7 +603,7 @@ Capture start 必须二次校验，防止 Preflight 后配置改变。
 本节同时记录已经进入 beta.2 的真实 runtime，以及仍必须保持 unavailable / external-gated 的能力。禁止把“曾经 blocked”当成当前事实，也禁止把 external dependency 用 placeholder 冒充完成。
 
 ## Conversation Screen Context
-MANUAL 与 explicit-start AUTO 都已实现为 Conversation-owned capability。MANUAL 每次由用户主动抓取；AUTO 的 policy 选择不会启动捕获，必须进入 Live 后再次显式 start，并持续显示 ACTIVE / OFF THE RECORD / AUTO STOPPED。AUTO 要求 participant consent/allowance status 与 transparency plan（均为用户报告），支持 duplicate-frame suppression、rate limit、bounded error fail-stop，Session end/delete/Space erase 强制停止。两种模式都不落原图，只保存 observation text + image/model-route provenance；LOCAL processing 下 remote vision fail-closed，冻结 vision fingerprint 在会中变化时拒绝继续抓取。
+MANUAL 已实现为 Conversation-owned capability：每次由用户主动抓取，原图不落库，保存的只是 observation text + image/model-route provenance；LOCAL processing 下 remote vision fail-closed，冻结 vision fingerprint 在会中变化时拒绝继续抓取。AUTO 仍未接线，不能直接假设 Interview screenshot pipeline 可以安全复用。
 
 ## Conversation Human Coach
 已形成独立 Conversation runtime，不直接映射 Interview global session：
@@ -585,7 +620,7 @@ MANUAL 与 explicit-start AUTO 都已实现为 Conversation-owned capability。M
 - 无键鼠远控；
 - public relay 未配置时继续 BLOCKED-EXTERNAL。
 
-当前允许声明 `RUNTIME_AVAILABLE`，且该能力已经进入公开发布的 `v2.0.0-beta.2` packaged Beta（tag/source SHA = `cac605edf413ec248babf02ea9f73da708d156f8`）。这只证明真实 runtime 与发布 provenance 成立；Human Coach 的真实会话价值仍需独立用户证据。
+当前允许声明 `RUNTIME_AVAILABLE`；只有 beta.2 exact-SHA Windows Release gate 与 public prerelease 完成后，才允许声明该能力已进入已发布的 packaged Beta。真实会话价值仍需独立用户证据。
 
 ## Conversation Private Overlay / Share Privacy
 已实现桌面 runtime：Conversation Session Policy 可请求 `PRIVATE_OVERLAY`；Preflight 只声明“Start 时验证”，点击开始前前端通过 Electron bridge 临时启用 `setContentProtection` 并再次读取状态，随后把 runtime proof 交给 backend。proof 缺失/无效时 Start fail-closed。verified state 冻结进 Session Pack，Live 显示保护状态；会话正常结束后恢复开始前的全局 Share Privacy 默认。Web fallback 没有 Electron bridge 时不得开始该 policy。该能力只降低受支持捕获路径中的意外暴露，不是安全、隐身或“不可检测”保证。
@@ -627,6 +662,8 @@ Conversation truth
 - Gmail / Microsoft To Do 的真实 success 仍需要各自真实账号 evidence；
 - Local Markdown decision_log.write 为本机 reviewed external execution，不代表云端同步。
 
+因为 concrete provider adapter / OAuth credential provisioning 仍是 external gate。
+
 ---
 
 # 15. Integration Rollout
@@ -644,17 +681,16 @@ Conversation truth
 - synthetic/runtime validation。
 
 ## Phase B — Read-only connectors
-仅在 connector 真实存在时进入：
-- Calendar；
-- Docs；
-- Mail；
-- project tracker。
+
+Provider-agnostic runtime 已落地；只有运行时注册了真实 adapter、health=ok、账户已连接且 capability 被用户显式选入 Session Policy 时，Calendar / Docs / Mail / project tracker 才可进入本场。
 
 规则：
-- connector 只是 source；
-- 不提升 truth authority；
-- permission 要进入 Session Pack；
-- source visibility 可阻止 Guidance。
+- product.db 只保存 non-secret connector metadata，不保存 OAuth token / API key；
+- connector 只是 source，不提升 truth authority；
+- capability permission 进入 Session Policy；
+- read context 在 Session start 时冻结进 Pack，后续外部变化不静默改写本场；
+- 没有真实 adapter / capability / health 时 Preflight fail-closed；
+- 默认仓库不捆绑或伪造任何 Gmail / Outlook / Calendar / Jira / Linear provider。
 
 ## Phase C — Reviewed write-back
 支持：
@@ -673,6 +709,14 @@ Draft
 → connector result / failure
 → audit trail
 ```
+
+Runtime state machine 已落地：
+- `APPROVED` 只表示本地草稿审核通过；
+- 只有 capability-matched real connector 才出现 execute；
+- execution 独立记录 `PENDING / SUCCEEDED / FAILED`；
+- 只有 `SUCCEEDED` 可声明 provider 接受了动作；
+- 同一 draft + connector + operation 的成功执行幂等；
+- provider 失败不会反写 Conversation truth 或把 DraftAction 改成“失败事实”。
 
 ## Phase D — Organization
 只有个人 v2 真实验证后再设计：
@@ -746,7 +790,16 @@ Draft
 
 ## Conversation Beta Runtime Candidate Gate
 
-PR 合并后至少要有：
+PR #27 已把 Conversation 纳入现有 Windows packaged / release 验证链。在该 PR 的 CI + Release Windows job 最终通过前，只允许声明：
+
+```text
+PACKAGED_CONVERSATION_GATE_IMPLEMENTED = TRUE
+PACKAGED_CONVERSATION_EVIDENCE_PROVEN = PENDING
+```
+
+该 gate 复用同一 `scripts/packaged_smoke.py` 与 packaged UI evidence harness，因此会同时覆盖 CI Windows sidecar smoke、Release PR build、clean-install replay、installed-layout smoke、download-back smoke、packaged BrowserWindow evidence，以及 hosted-runner packaged frontend fallback。
+
+必须证明：
 - clean source checkout；
 - Windows desktop startup；
 - Conversation opt-in；
@@ -767,7 +820,7 @@ PR 合并后至少要有：
 
 ## Public Conversation Beta Prerelease Gate
 
-`v2.0.0-beta.2`、`v2.0.0-beta.3`、`v2.0.0-beta.4` 与 `v2.0.0-beta.5` 均按同一 exact-SHA / clean-install / download-back / provenance 门禁公开为 prerelease；后续 Beta 不能因为版本递增而降低门禁：
+`v2.0.0-beta.2` 已按以下门禁公开发布；`v2.0.0-beta.3` 必须复用完全相同的 exact-SHA / clean-install / download-back / provenance 门禁，不能因为是后续 Beta 降级：
 
 - exact green main SHA；
 - Windows installer + portable；
@@ -783,7 +836,7 @@ PR 合并后至少要有：
 - `latest=false`；
 - GitHub Stable Latest 仍不是该 Beta tag。
 
-当前公开 release truth：
+截至 beta.3 candidate 合并前，公开 release truth 仍是：
 
 ```text
 V2_BETA_PRERELEASE_PUBLISHED = TRUE
@@ -806,7 +859,8 @@ PMF_PROVEN = TRUE
 ## Stable v2 Productized Release Gate
 
 在宣称 `V2_PRODUCTIZED_RELEASE=TRUE` 前还需要：
-- packaged Windows runtime evidence；
+- PR #27 packaged Conversation evidence 全绿；
+- packaged Windows runtime evidence（API + BrowserWindow/fallback UI）；
 - clean install replay；
 - installer/portable artifacts；
 - SHA256；
@@ -887,18 +941,24 @@ PMF_PROVEN = TRUE
 
 # 20. 当前下一阶段
 
-PR #19 后，以下已经进入 main，不再列为未来项：
+PR #19 已全绿并合并。当前正在进入：
 
-- Windows packaged Conversation Beta evidence；
-- independent Conversation screenshot evidence；
-- local human-evaluation tooling；
-- Manual Screen Context；
-- Conversation search/export；
-- long-lived Open Thread correctness。
+1. Windows packaged Conversation Beta runtime evidence（PR #27 已实现 gate，证据等待当前 CI/Release workflow）；
+2. Conversation 专属 packaged runtime screenshots（PR #27 已加入 BrowserWindow + fallback capture，等待 workflow 证据）；
+3. local dogfood；
+4. 真实 Project Sync / Design Review 小规模使用；
+5. human-labeled Guidance evaluation；
+6. 再决定：
+   - Screen Context；
+   - Human Coach；
+   - Private Overlay；
+   - Calendar / Docs connector；
+   - external write-back execution；
+   - Presentation / 1:1 / Client Call / Negotiation 的专属优化。
 
 当前下一阶段按顺序是：
 
-1. 使用当前公开发布的 `v2.0.0-beta.5` 进行授权 local dogfood / real pilot，优先 Project Sync / Design Review；
+1. 当前公开下载是 `v2.0.0-beta.9`；post-beta.9 source 已继续关闭 Stable release handoff / human GO / current-main、schema v13 packaged runtime provenance、exact Python 3.13.16 environment 与 exact wheel SHA256 replay。**新的 Stable-readiness pilot 不应再以 beta.9 作为当前 source Stable handoff 的 canonical runtime baseline**；等待 `v2.0.0-beta.10` exact-SHA prerelease 成功后，使用 beta.10（Workspace v7 / Runtime Baseline v2 / Python Artifact Provenance v1）创建新的授权 Project Sync / Design Review pilot evidence；
 2. 进行真实 Project Sync / Design Review 小规模使用；
 3. 用现有 human-label tooling 标注 Recall Precision、Opportunity Precision、Interruption Regret、Useful Silence、continuity value 与 cognitive load；
 4. 只有真实证据满足门槛后，才决定是否进入 stable v2 发布门禁；
@@ -916,3 +976,67 @@ PR #19 后，以下已经进入 main，不再列为未来项：
 已经进入 beta.2 的 Human Coach、Share Privacy、Manual/AUTO Screen Context 不再列为“待实现”；它们下一步需要的是 dogfood / real-session evidence 与成熟度验证，而不是重复补一套 runtime。
 
 以上剩余项不是“再补几个字段就能合法完成”的纯仓库 gap：要么依赖真实用户证据，要么依赖外部系统权限/执行结果，要么属于 stable release / platform governance。
+
+
+---
+
+## Beta.7 release-candidate freeze · 2026-10-13
+
+Current published Conversation Beta remains `v2.0.0-beta.6 @ 38a70b719b2d5b0c9e8273e6a908fed9229ab706`. The next candidate is `v2.0.0-beta.7`, created to package the post-beta.6 Stable Policy v7 single-user cross-session binding correction before real-pilot Stable-readiness evidence is accepted.
+
+Policy v7 changes no numerical quality threshold, no `min_n`, no launch-profile floor and no unique-event sample-unit rule. It only makes longitudinal continuity faithful to the product definition:
+
+```text
+same Space
++ same pseudonymous user_ref
++ >= 3 authorized Sessions
+= qualifying cross-session continuity
+
+mixed user_ref values inside one Space
+= FAIL_CLOSED
+```
+
+beta.7 also carries the current published-Release-page authoritative-status hardening. Publication is not complete until exact-main CI, Windows package build, clean-install, GitHub draft download-back, downloaded SHA256 verification, downloaded-installer replay, packaged smoke, prerelease-channel preservation and public tag/source equality all pass.
+
+```text
+PUBLISHED_BETA = v2.0.0-beta.6
+NEXT_BETA_CANDIDATE = v2.0.0-beta.7
+CANDIDATE_STABLE_POLICY = v2.0-R1-stable-promotion-7
+V2_STABLE_RELEASE = FALSE
+REAL_USER_VALIDATED = FALSE
+PMF_PROVEN = FALSE
+```
+
+Publication provenance: `docs/releases/V2_0_0_BETA_7_PUBLICATION_PROVENANCE.md`. Post-publication Policy v8 audit identified a material favorable-subset selection-bias defect in the Stable metric denominator, so the earlier “do not create beta.8” recommendation is superseded. `v2.0.0-beta.8` is now justified as an evidence-correctness prerelease candidate; it must complete a new exact-SHA release cycle before Policy v8 becomes packaged public truth.
+
+
+---
+
+## Post-beta.8 evaluator toolchain release step · 2026-10-13
+
+beta.8 已将 Stable Policy v8 打包为公开 prerelease；post-beta.8 source 又关闭了 evaluator implementation drift：
+
+```text
+PILOT_WORKSPACE_CONTRACT = v2.0-R1-pilot-workspace-5
+PILOT_TOOLCHAIN_FINGERPRINT_CONTRACT = v2.0-R1-pilot-toolchain-1
+FROZEN_TOOLCHAIN_FILES = 6
+FINALIZE_ON_TOOLCHAIN_DRIFT = FAIL_CLOSED
+EVALUATE_ON_TOOLCHAIN_DRIFT = FAIL_CLOSED
+```
+
+因此新的执行顺序调整为：
+
+1. 完成 `v2.0.0-beta.9` exact-SHA prerelease，把 workspace v5 / toolchain fingerprint 变成 packaged/public source truth；
+2. 以 beta.9（或以后显式包含同等/更严格 provenance contract 的 prerelease）初始化新的 Project Sync / Design Review Stable-readiness workspace；
+3. 运行真实授权 pilot、Quick Debrief、独立人工 review 与 complete frozen eligible-population coverage；
+4. 只有 Policy v8 Stable readiness 真正 PASS 后，才进入 stable v2 人工 release review；
+5. Stable release 仍不自动等于 REAL_USER_VALIDATED 或 PMF_PROVEN。
+
+在 beta.9 发布完成前：
+
+```text
+CURRENT_PUBLIC_BETA = v2.0.0-beta.8
+NEXT_BETA_CANDIDATE = v2.0.0-beta.9
+REAL_USER_VALIDATED = FALSE
+PMF_PROVEN = FALSE
+```

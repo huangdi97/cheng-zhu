@@ -11,35 +11,6 @@ export type AssistanceMode = 'QUIET' | 'BALANCED' | 'ACTIVE' | 'PRESENTATION' | 
 export type CaptureMode = 'TRANSCRIPT' | 'NOTES_ONLY' | 'NO_CAPTURE'
 export type ProcessingMode = 'LOCAL' | 'CLOUD' | 'OFF'
 
-export interface ConversationSessionPolicy {
-  transcript_retention: string
-  screen_context: 'OFF' | 'MANUAL' | 'AUTO'
-  ai_assistance: 'AI_FORBIDDEN' | 'AI_LIMITED' | 'AI_ALLOWED' | 'AI_EXPECTED'
-  human_assistance: 'HUMAN_FORBIDDEN' | 'HUMAN_PRACTICE_ONLY' | 'HUMAN_ALLOWED'
-  share_privacy: 'OFF' | 'PRIVATE_OVERLAY'
-  external_writeback: 'OFF' | 'REVIEW_REQUIRED'
-  participant_consent_status: 'NOT_RECORDED' | 'USER_REPORTS_ALLOWED' | 'USER_REPORTS_CONSENTED' | 'NOT_APPLICABLE'
-  participant_transparency_plan: 'NOT_RECORDED' | 'USER_WILL_NOTIFY_VERBALLY' | 'USER_WILL_NOTIFY_IN_CHAT' | 'USER_REPORTS_ALREADY_NOTIFIED' | 'NOT_APPLICABLE'
-  connector_permissions: string[]
-  speaker_biometric_identity: 'OFF'
-  emotion_sentiment_profiling: 'OFF'
-  hidden_intent_claims: 'OFF'
-}
-
-export interface CounterpartyState {
-  known_explicit: {
-    priority?: string
-    concern?: string
-    stated_position?: string
-    decision_authority?: string
-    relationship_context?: string
-  }
-  source_refs: SourceRef[]
-  confidence: number
-  temporary_inferences: Array<Record<string, unknown>>
-  unknown: string[]
-}
-
 export type GuidanceKind =
   | 'RECALL'
   | 'TALKING_POINT'
@@ -48,6 +19,7 @@ export type GuidanceKind =
   | 'RISK'
   | 'DELIVERY'
   | 'CONTRIBUTION_OPPORTUNITY'
+  | 'HUMAN_COACH'
 
 export type ExpressionAction =
   | 'SILENT'
@@ -90,12 +62,6 @@ export interface SourceRef {
   image_hash?: string
   vision_model?: string
   vision_route?: string
-  provider_id?: string
-  connection_id?: string
-  capability?: string
-  external_kind?: string
-  external_id?: string
-  occurred_at?: number | null
 }
 
 export interface ConversationTemplate {
@@ -103,13 +69,6 @@ export interface ConversationTemplate {
   label: string
   default_mode: AssistanceMode
   guidance: GuidanceKind[]
-  playbook: ConversationProfilePlaybook
-  runtime_available: boolean
-  launch_wedge: boolean
-  specialized_behavior_validated: boolean
-  stable_release: boolean
-  real_user_validated: boolean
-  maturity: 'BETA_WEDGE' | 'SHARED_RUNTIME_TEMPLATE'
 }
 
 export interface ConversationSpace {
@@ -124,7 +83,6 @@ export interface ConversationSpace {
   default_mode: AssistanceMode
   selected_source_ids: string[]
   selected_quick_note_ids: string[]
-  selected_connector_snapshot_ids: string[]
   retention_policy: Record<string, unknown>
   created_at: number
   updated_at: number
@@ -157,7 +115,29 @@ export interface ConversationParticipant {
   identity_source: string
   visibility: string
   observations: Array<Record<string, unknown>>
-  counterparty_state: CounterpartyState
+}
+
+export interface ConversationBuildProvenance {
+  contract_version: 'v2.0-R1-build-provenance-1' | string
+  app_version: string
+  source_sha: string
+  release_channel: 'PRERELEASE' | 'STABLE' | string
+  runtime_fingerprint: {
+    contract_version: 'v2.0-R1-runtime-fingerprint-1' | string
+    sha256: string
+    files: number
+  }
+  python_environment: {
+    contract_version: 'v2.0-R1-python-build-environment-1' | string
+    python_version: string
+    implementation: string
+    architecture: string
+    distributions: string[]
+    distributions_count: number
+    sha256: string
+  }
+  runtime_origin: 'PACKAGED_EMBEDDED' | 'SOURCE_CHECKOUT' | string
+  claim_boundary: string
 }
 
 export interface ConversationSession {
@@ -173,35 +153,12 @@ export interface ConversationSession {
   processing_mode: ProcessingMode
   assistance_mode: AssistanceMode
   consent_ack: boolean
-  policy: ConversationSessionPolicy
   pack_id: string
+  runtime_provenance: ConversationBuildProvenance | Record<string, never>
   status: 'UPCOMING' | 'ACTIVE' | 'ENDED'
-  state: { current_topic?: string; open_threads?: string[]; last_guidance_id?: string; calendar_imported?: boolean }
-  source_calendar_event: {
-    snapshot_id?: string
-    provider_id?: string
-    connection_id?: string
-    external_id?: string
-    content_hash?: string
-    calendar_id?: string
-    event_id?: string
-    imported_at?: number
-    revision_status?: 'CURRENT' | 'SOURCE_DRIFT' | 'CANCELLED_UPSTREAM' | 'SOURCE_MISSING'
-    latest_snapshot_id?: string
-    latest_content_hash?: string
-    latest_title?: string
-    latest_scheduled_at?: number | null
-    latest_cancelled?: boolean
-  }
+  state: { current_topic?: string; open_threads?: string[]; last_guidance_id?: string }
   created_at: number
   updated_at: number
-}
-
-export interface ConversationTimeSemantics {
-  original_text: string
-  normalized_datetime: string
-  timezone: string
-  ambiguity: 'EXACT' | 'AMBIGUOUS' | 'UNSPECIFIED_TIMEZONE' | 'NOT_PARSED' | 'NOT_APPLICABLE' | string
 }
 
 export interface ConversationItem {
@@ -215,7 +172,6 @@ export interface ConversationItem {
   speaker_id: string
   owner_id: string
   due_at: string
-  time_semantics: ConversationTimeSemantics
   source_refs: SourceRef[]
   source_excerpt: string
   confidence: number
@@ -236,18 +192,6 @@ export interface ConversationItem {
   visibility: string
   created_at: number
   updated_at: number
-}
-
-export interface ConversationExpressionPlan {
-  action: ExpressionAction
-  guidance_kind: GuidanceKind | null
-  target_participant_id: string
-  text: string
-  source_refs: SourceRef[]
-  warnings: string[]
-  max_length: number
-  render_as: 'PRIMARY_CARD' | 'SILENCE' | string
-  suppression_reasons: string[]
 }
 
 export interface ConversationGuidance {
@@ -272,7 +216,6 @@ export interface ConversationGuidance {
   }
   user_action: string
   rendered_at: number | null
-  expression_plan: ConversationExpressionPlan
   created_at: number
 }
 
@@ -333,35 +276,7 @@ export interface ConversationSpaceDetail extends ConversationSpace {
   decisions: ConversationItem[]
   commitments: ConversationItem[]
   open_questions: ConversationItem[]
-  objections: ConversationItem[]
-  next_session: ConversationSession | null
-  recent_decisions: ConversationItem[]
-  last_session_delta: null | {
-    session_id: string
-    title: string
-    what_changed: ConversationItem[]
-    pins: ConversationGuidance[]
-    review_required: number
-  }
-  threads: ConversationOpenThread[]
-}
-
-export interface ConversationProfilePlaybook {
-  profile: ConversationProfile
-  success_conditions: string[]
-  priority_truth_types: string[]
-  prepare_prompts: string[]
-  closing_objective: string
-  boundaries: string[]
-}
-
-export interface ConversationProfileOutcome {
-  profile: ConversationProfile
-  closing_objective: string
-  priority_truth_types: string[]
-  reviewed_counts: Record<string, number>
-  reviewed_outputs: Array<{ id: string; type: string; state: string; title: string; review_status: string }>
-  interpretation: string
+  threads: Array<Record<string, unknown>>
 }
 
 export interface ConversationPrepare {
@@ -370,16 +285,10 @@ export interface ConversationPrepare {
   next_session: ConversationSession | null
   open_commitments: ConversationItem[]
   open_questions: ConversationItem[]
-  open_threads: ConversationOpenThread[]
   related_decisions: ConversationItem[]
   participants: ConversationParticipant[]
   selected_sources: string[]
   selected_quick_notes: string[]
-  brief: { last_change: ConversationItem | null; unresolved_count: number; known_participants: number }
-  agenda: string[]
-  expected_questions: string[]
-  contribution_candidates: Array<{ text: string; source_refs: SourceRef[]; kind: string }>
-  profile_playbook: ConversationProfilePlaybook
 }
 
 export interface ConversationHome {
@@ -419,8 +328,6 @@ export interface ConversationScreenRuntime {
   model_id: string
   fingerprint: string
   raw_image_persisted: boolean
-  auto_requires_explicit_start?: boolean
-  auto_default_interval_seconds?: number
   blockers: string[]
 }
 
@@ -428,7 +335,7 @@ export interface ConversationScreenContext {
   id: string
   space_id: string
   session_id: string
-  capture_mode: 'MANUAL' | 'AUTO' | string
+  capture_mode: 'MANUAL' | string
   region: string
   text: string
   image_hash: string
@@ -437,20 +344,6 @@ export interface ConversationScreenContext {
   vision_fingerprint: string
   source: string
   created_at: number
-}
-
-export interface ConversationScreenAutoStatus {
-  active: boolean
-  session_id: string
-  owns_requested_session: boolean
-  paused: boolean
-  interval_seconds: number
-  region: string
-  last_capture_at: number | null
-  last_error: string
-  consecutive_errors: number
-  raw_image_persisted: boolean
-  explicit_start_required: boolean
 }
 
 export interface ConversationResolvedAiBehavior {
@@ -463,96 +356,6 @@ export interface ConversationResolvedAiBehavior {
   engine: string
 }
 
-export interface ConversationConnectorCatalogItem {
-  provider_id: string
-  label: string
-  capabilities: string[]
-  read_capabilities: string[]
-  write_capabilities: string[]
-  external_kinds: string[]
-  provider_scopes: Record<string, string>
-  identity_scopes: string[]
-  sync: string
-  setup: Record<string, string>
-  adapter_available: boolean
-}
-
-export interface ConversationConnectorConnection {
-  id: string
-  provider_id: string
-  display_name: string
-  status: 'DISCONNECTED' | 'CONNECTED' | 'ERROR' | 'REVOKED' | string
-  auth_mode: string
-  granted_capabilities: string[]
-  provider_scopes: string[]
-  account_hint: string
-  sync_cursor: string
-  sync_cursors: Record<string, string>
-  last_sync_at: number | null
-  last_error: string
-  created_at: number
-  updated_at: number
-  credential_ref_present: boolean
-  adapter_available: boolean
-}
-
-export interface ConversationConnectorSnapshot {
-  id: string
-  connection_id: string
-  space_id: string
-  capability: string
-  external_kind: string
-  external_id: string
-  title: string
-  excerpt: string
-  content_hash: string
-  source_url: string
-  occurred_at: number | null
-  visibility: string
-  metadata: Record<string, unknown>
-  provider_id?: string
-  is_latest_revision?: boolean
-  latest_snapshot_id?: string
-  created_at: number
-}
-
-export interface ConversationExternalExecution {
-  id: string
-  draft_action_id: string
-  connection_id: string
-  capability: string
-  operation: string
-  target: string
-  idempotency_key: string
-  status: 'PENDING' | 'EXECUTING' | 'SUCCEEDED' | 'FAILED' | 'UNKNOWN_OUTCOME' | 'BLOCKED' | 'CANCELLED' | string
-  request: Record<string, unknown>
-  response: Record<string, unknown>
-  error: string
-  created_at: number
-  updated_at: number
-  executed_at: number | null
-}
-
-export interface ConversationConnectorRuntime {
-  requested: string[]
-  grants: Array<{ capability: string; provider_id: string; connection_id: string; account_hint: string }>
-  blocked: Array<{ capability: string; reason: string }>
-  ok: boolean
-  providers: Array<{ provider_id: string; capabilities: string[]; health: string; account_label: string }>
-  write_execution_allowed: boolean
-}
-
-export interface ConversationSharePrivacyRuntime {
-  requested: 'OFF' | 'PRIVATE_OVERLAY'
-  available: boolean
-  requires_desktop: boolean
-  proof_required: boolean
-  verified: boolean
-  runtime: 'OFF' | 'ELECTRON_SET_CONTENT_PROTECTION' | string
-  proof_kind: string
-  note: string
-}
-
 export interface ConversationPreflight {
   session: ConversationSession
   space: ConversationSpace
@@ -563,15 +366,10 @@ export interface ConversationPreflight {
   resolved_ai_behavior: ConversationResolvedAiBehavior
   processing_runtime: ConversationProcessingRuntime
   screen_runtime: ConversationScreenRuntime
-  connector_runtime: ConversationConnectorRuntime
-  share_privacy_runtime: ConversationSharePrivacyRuntime
   pack_preview: {
     goal_ids: string[]
     selected_source_ids: string[]
     selected_quick_note_ids: string[]
-    selected_connector_snapshot_ids: string[]
-    connector_snapshots: Array<Pick<ConversationConnectorSnapshot, 'id' | 'connection_id' | 'capability' | 'external_kind' | 'external_id' | 'title' | 'content_hash' | 'visibility'>>
-    missing_connector_snapshot_ids: string[]
     sources: Array<{
       material_id: string
       version_id: string
@@ -590,8 +388,6 @@ export interface ConversationPreflight {
     resolved_ai_behavior: ConversationResolvedAiBehavior
     processing_runtime: ConversationProcessingRuntime
     screen_runtime: ConversationScreenRuntime
-    connector_runtime: ConversationConnectorRuntime
-    share_privacy_runtime: ConversationSharePrivacyRuntime
     policy: ConversationSessionPolicy & { capture_mode: CaptureMode; processing_mode: ProcessingMode; assistance_mode: AssistanceMode }
   }
   privacy_note: string
@@ -599,13 +395,10 @@ export interface ConversationPreflight {
 
 export interface ConversationContinue {
   session: ConversationSession
-  profile_outcome: ConversationProfileOutcome
   decisions: ConversationItem[]
   commitments: ConversationItem[]
   open_questions: ConversationItem[]
   candidates: ConversationItem[]
-  what_changed: ConversationItem[]
-  pins: ConversationGuidance[]
   next_focus: null | { kind: string; title: string; source_ref: string }
   review_required: number
 }
@@ -648,7 +441,7 @@ export interface ConversationTranscriptSegment {
 
 export interface ConversationAskMatch {
   id: string
-  kind: 'CONFIRMED_ITEM' | 'FROZEN_SOURCE' | 'CONNECTOR_SNAPSHOT' | 'QUICK_NOTE' | 'SCREEN_CONTEXT' | 'TRANSCRIPT_SEGMENT'
+  kind: 'CONFIRMED_ITEM' | 'FROZEN_SOURCE' | 'QUICK_NOTE' | 'SCREEN_CONTEXT' | 'TRANSCRIPT_SEGMENT'
   authority: 'CONFIRMED_TRUTH' | 'PERSONAL_EVIDENCE' | 'REFERENCE_SOURCE' | 'USER_NOTE_NOT_EVIDENCE' | 'OBSERVED_NOT_CONFIRMED'
   title: string
   excerpt: string
@@ -698,7 +491,6 @@ export interface ConversationSessionContext {
     known_participants?: number
     contribution_candidates?: Array<{ text: string; source_refs: SourceRef[]; kind: string }>
   }
-  profile_playbook: ConversationProfilePlaybook
   sources: Array<{
     material_id: string
     version_id: string
@@ -709,7 +501,6 @@ export interface ConversationSessionContext {
     is_personal_evidence: boolean
   }>
   quick_notes: Array<{ id: string; title: string }>
-  connector_snapshots: Array<Pick<ConversationConnectorSnapshot, 'id' | 'connection_id' | 'capability' | 'external_kind' | 'external_id' | 'title' | 'content_hash' | 'visibility'>>
   participants: Array<{
     id: string
     display_name: string
@@ -723,6 +514,7 @@ export interface ConversationSessionContext {
   screen_runtime: Partial<ConversationScreenRuntime>
   connector_runtime: Partial<ConversationConnectorRuntime>
   share_privacy_runtime: Partial<ConversationSharePrivacyRuntime>
+  runtime_provenance: ConversationBuildProvenance | Record<string, never>
   policy: ConversationSessionPolicy
   pack_digest: string
 }
@@ -752,7 +544,6 @@ export interface ConversationSessionExport {
     categories: string[]
     privacy: string
     contains_external_secrets: boolean
-    credential_refs_exported?: boolean
   }
   space: { id: string; title: string; profile: ConversationProfile }
   session: ConversationSession
@@ -765,20 +556,7 @@ export interface ConversationSessionExport {
   human_feedback: ConversationHumanFeedback[]
   draft_actions: ConversationDraftAction[]
   source_manifest: Array<Record<string, unknown>>
-  connector_snapshots: Array<Record<string, unknown>>
-  connector_connections: ConversationConnectorConnection[]
-  external_execution_audit: ConversationExternalExecution[]
   session_packs: Array<Record<string, unknown>>
-}
-
-export interface ConversationReminder {
-  session_id: string
-  space_id: string
-  title: string
-  space_title: string
-  space_profile: ConversationProfile
-  scheduled_at: number
-  assistance_mode: AssistanceMode
 }
 
 export interface ConversationHistoryItem extends ConversationSession {

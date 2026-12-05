@@ -29,6 +29,7 @@ from api import kb as kb_api
 from api import copilot as copilot_api
 from api import sessions as sessions_api
 from api import intelligence as intelligence_api
+from api import product_experience as product_experience_api
 
 setup_logging()
 _log = get_logger("app.main")
@@ -89,6 +90,14 @@ async def lifespan(app: FastAPI):
     dispatch_task = asyncio.create_task(ws.ws_dispatcher())
     heartbeat_task = asyncio.create_task(ws.ws_heartbeat())
     assist.init_background_workers()
+    try:
+        from services.stt import asr_pack
+
+        if asr_pack.activate():
+            _log.info("LOCAL_ASR pack active at %s", asr_pack.site_packages_dir())
+    except Exception as e:  # noqa: BLE001 - a missing pack is a normal state
+        _log.debug("LOCAL_ASR pack not activated: %s", e)
+
     threading.Thread(target=_preload_stt, daemon=True).start()
     assist.preload_candidate_asr_if_enabled()
     try:
@@ -180,6 +189,11 @@ _AUTH_PROTECTED_PREFIXES = (
     "/api/",
     "/docs/",   # FastAPI 子路径如 /docs/oauth2-redirect
     "/redoc/",
+    # The Human Coach helper also has a route on this app. It carries its own
+    # one-time coach token, but the page and its state endpoint must not be
+    # reachable over the LAN without the app token as well: two locks, because
+    # the payload behind it is someone's live transcript.
+    "/coach",
 )
 
 
@@ -259,6 +273,7 @@ app.include_router(copilot_api.router, prefix="/api")
 app.include_router(sessions_api.router, prefix="/api")
 app.include_router(intelligence_api.intelligence_router, prefix="/api/intelligence")
 app.include_router(intelligence_api.intelligence_r2_router, prefix="/api/intelligence")
+app.include_router(product_experience_api.router, prefix="/api")
 # R2 Human Coach: candidate routes under /api (loopback-authenticated like the
 # rest); the helper page + token-guarded helper endpoints under /coach.
 from api import coach as coach_api  # noqa: E402

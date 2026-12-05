@@ -2,9 +2,9 @@
 
 ## 这是什么版本
 
-v2.0.0-beta.5 是 **Personal Conversation Intelligence** 的 post-beta.4 hardening Windows Beta 候选。
+v2.0.0-beta.5 是 **Personal Conversation Intelligence** 的安全硬化 Windows Beta 候选。
 
-它不继续扩大 Conversation 用户功能面；它把 beta.4 发布后已经在当前 main 收口的两类 hardening 一起带进新的可下载安装包：**依赖安全分层审计 / Desktop builder / Frontend Vite hardening**，以及 **Stable Promotion evaluator 的 authorized-cohort binding policy v4**。beta.4 的 tag/source 与其发布时 policy v3 provenance 保持不可变。
+它不继续扩大 Conversation 功能面，也不修改 beta.4 已冻结的 Pilot Evidence / Stable Promotion 语义；它把 beta.4 发布后完成的 **依赖安全分层审计、Desktop builder toolchain 修复和 Frontend Vite patch** 带进新的可下载安装包。
 
 发布后仍必须保持：
 
@@ -17,7 +17,7 @@ REAL_USER_VALIDATED = FALSE
 PMF_PROVEN = FALSE
 ```
 
-beta.5 的目的，是让下一阶段真实 Project Sync / Design Review pilot 使用与当前 hardened main **以及当前 evaluator contract** 一致的二进制，而不是继续用 beta.4 的旧 build-tool surface / policy-v3 evaluator。
+beta.5 的目的，是让下一阶段真实 Project Sync / Design Review pilot 使用与当前 hardened main 一致的二进制，而不是继续用 beta.4 的旧 build-tool surface。
 
 ---
 
@@ -116,28 +116,7 @@ vite 6.4.4
 
 Release license gate 仍然保留，不因为 security upgrade 放松许可检查。
 
-### 5. Stable Promotion evaluator policy v4 cohort binding
-
-beta.4 发布后继续审计 Stable evaluator，发现旧 count-only pilot manifest 与 human-report cohort 可以在结构上被错误拼接，而且非首发 Conversation Profile 的漂亮指标理论上可以抬高首发 Stable Gate。
-
-当前 main 已升级为：
-
-```text
-STABLE_PROMOTION_POLICY = v2.0-R1-stable-promotion-4
-HUMAN_REPORT_CONTRACT = v2.0-R1-human-eval-4
-PILOT_MANIFEST_CONTRACT = v2.0-R1-pilot-cohort-2
-
-HAND_ENTERED_PROFILE_COUNTS = FORBIDDEN
-PROFILE_COUNTS = DERIVED_FROM_ENUMERATED_SESSIONS
-HUMAN_LABEL_SESSION_MEMBERSHIP = exact session_id + profile + space_id
-STABLE_METRIC_PROFILES = PROJECT_SYNC + DESIGN_REVIEW
-EACH_STABLE_METRIC_REQUIRES_BOTH_LAUNCH_PROFILES = TRUE
-OUT_OF_SCOPE_PROFILE_SCORE_INFLATION = FORBIDDEN
-```
-
-数值阈值没有因 v4 放宽。v4 只强化 evidence cohort / population binding，并继续保持本地匿名 `user_ref`；它不是身份认证，也不证明真实用户价值或 PMF。
-
-### 6. beta.4 provenance 保持不可变
+### 5. beta.4 provenance 保持不可变
 
 已发布 beta.4：
 
@@ -155,14 +134,14 @@ beta.5 必须从新的 exact green main SHA 重新 build、clean-install、downl
 
 ## beta.4 已有的 Conversation 能力保持不变
 
-beta.5 继承 beta.4 已发布的 Conversation runtime，同时采用 post-beta.4 的 Stable evaluator policy v4：
+beta.5 继承 beta.4 已发布的：
 
 - schema v10 immutable AI prediction snapshot；
 - local explicit Pilot Feedback Bridge；
 - schema v11 Direct Question capture-time prediction provenance；
 - schema v12 auto-runtime Guidance/SILENT provenance；
 - feedback retention integrity；
-- beta.4 runtime 中的 Stable Promotion Policy v3 provenance；beta.5 evaluator 使用 policy v4 cohort binding；
+- Stable Promotion Policy v3；
 - reviewed Draft 与 explicit second-step external execution 分离；
 - GitHub / Google Calendar / Google Drive / Gmail / Microsoft To Do / Local Markdown provider runtime；
 - Manual + explicit-start AUTO Screen Context；
@@ -209,7 +188,7 @@ beta.5 之后停止继续通过“更多 Beta 功能”替代真实验证。
 2. 授权真实 Design Review pilot；
 3. in-product explicit self-report；
 4. independent human review；
-5. frozen Stable Promotion Policy v4 cohort binding；
+5. frozen Stable Promotion Policy v3；
 6. real-account connector replay（有账号/凭据时）；
 7. critical privacy / data-loss incident = 0；
 8. Stable review only after evidence thresholds pass。

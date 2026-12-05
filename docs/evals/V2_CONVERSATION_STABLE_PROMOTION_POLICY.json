@@ -47,6 +47,14 @@
         "INDEPENDENT_HUMAN_REVIEW"
       ]
     },
+    "longitudinal_recall_utility_rate": {
+      "direction": "gte",
+      "threshold": 0.8,
+      "min_n": 20,
+      "allowed_label_sources": [
+        "LOCAL_IN_PRODUCT_EXPLICIT_SELF_REPORT"
+      ]
+    },
     "useful_silence_rate": {
       "direction": "gte",
       "threshold": 0.8,
@@ -132,7 +140,8 @@
         "opportunity_precision",
         "interruption_regret",
         "source_attribution_accuracy",
-        "recall_precision"
+        "recall_precision",
+        "longitudinal_recall_utility_rate"
       ],
       "required_origin_kind": "TRANSCRIPT_AUTO",
       "required_transcript_segment_id": true,

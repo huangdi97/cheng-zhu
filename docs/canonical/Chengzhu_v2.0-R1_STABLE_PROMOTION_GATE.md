@@ -62,12 +62,12 @@ Both launch-wedge profiles must independently satisfy:
 ### Project Sync
 - distinct users >= 5
 - real sessions >= 20
-- cross-session Spaces (>=3 sessions in same Space) >= 3
+- cross-session Spaces (same Space + same pseudonymous user_ref + >=3 authorized Sessions) >= 3
 
 ### Design Review
 - distinct users >= 5
 - real sessions >= 20
-- cross-session Spaces (>=3 sessions in same Space) >= 3
+- cross-session Spaces (same Space + same pseudonymous user_ref + >=3 authorized Sessions) >= 3
 
 These are **release acceptance floors**, not scientific population estimates.
 
@@ -83,6 +83,7 @@ Synthetic, CI, mock and Dry Run sessions do not count.
 | Interruption Regret | <= 0.15 | 30 | local explicit self-report |
 | Source Attribution Accuracy | >= 0.95 | 30 | independent human review |
 | Recall Precision | >= 0.90 | 20 | independent human review |
+| **Longitudinal Recall Utility Rate** | **>= 0.80** | **20** | **local explicit self-report** |
 | Useful Silence Rate | >= 0.80 | 30 | self-report or independent review |
 | Direct Question Precision | >= 0.90 | 20 | independent human review |
 | Direct Question Recall | >= 0.85 | 20 | independent human review |
@@ -266,23 +267,6 @@ policy value < 3 = fail closed
 
 No quality threshold, user floor, total Session floor or required cross-session-Space count is lowered. This is a denominator/cohort-definition correction, not a post-hoc attempt to create a PASS.
 
-## 5.6 Recommended operator workflow
-
-The low-level scripts remain canonical building blocks, but the recommended real-pilot path is now the fail-closed Pilot Workspace orchestrator:
-
-```text
-v2_conversation_pilot_workspace.py init
-→ independent review
-→ v2_conversation_pilot_workspace.py finalize
-→ v2_conversation_pilot_workspace.py evaluate
-```
-
-It freezes the exact policy snapshot, limits exports to explicitly selected Sessions, records local source/evidence hashes, refuses frozen-input drift and refuses overwrite of an existing workspace/evaluation. It does not create new evidence semantics and does not verify identity, real-world authorization, participant consent or PMF.
-
-Full operator procedure:
-
-`docs/evals/V2_CONVERSATION_REAL_PILOT_RUNBOOK.md`
-
 ## 6. Tooling
 
 ### Recommended
@@ -290,6 +274,10 @@ Full operator procedure:
 Use `scripts/v2_conversation_pilot_workspace.py` and the Real Pilot Runbook for end-to-end operator execution.
 
 ### Low-level / audit path
+
+The low-level scripts remain useful for inspection/debugging, but under Policy v8 they are **not sufficient by themselves for a Stable PASS** because `stable_metric_coverage` must be derived from the frozen workspace seed + frozen policy before aggregation. The canonical Stable-review path is the workspace orchestrator above.
+
+For audit/debug only:
 
 1. Export local label seed.
 2. Human reviewers label real sessions.

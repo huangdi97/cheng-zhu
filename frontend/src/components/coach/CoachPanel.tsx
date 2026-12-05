@@ -16,18 +16,13 @@ interface CoachSessionView {
   active: boolean
   cue_count: number
   connected: boolean
+  target_session_id?: string
 }
 
 const INTERVIEW_PERM_LABELS: Array<[string, string]> = [
   ['transcript', '转写'],
   ['ai_cue', 'AI Cue'],
   ['resume_jd', '简历 / 岗位'],
-]
-
-const CONVERSATION_PERM_LABELS: Array<[string, string]> = [
-  ['transcript', '本场转写'],
-  ['ai_cue', '当前 AI Guidance'],
-  ['session_context', '冻结 Session Context'],
 ]
 
 export default function CoachPanel({
@@ -67,12 +62,7 @@ export default function CoachPanel({
   const create = async () => {
     setError(null)
     try {
-      const r = await api.coachCreate({
-        session_kind: sessionKind,
-        target_session_id: sessionKind === 'conversation' ? targetSessionId : undefined,
-        permissions: perms,
-        lan,
-      })
+      const r = await api.coachCreate({ session_kind: sessionKind, target_session_id: targetSessionId || undefined, permissions: perms, lan })
       setLinks(r.urls)
       load()
     } catch (e) {
@@ -98,7 +88,7 @@ export default function CoachPanel({
       <p className="text-[11px] text-text-muted">教练通过一次性链接看到你逐项授权的内容，并给你发文字或语音建议。建议始终标注为 HUMAN_COACH，不会成为事实或证据；教练无法控制你的电脑。{sessionKind === 'conversation' ? ' 链接只绑定当前 Conversation Session，结束后自动撤销。' : ''}</p>
       <fieldset className="flex flex-wrap gap-3 text-xs text-text-secondary">
         <legend className="sr-only">授权内容</legend>
-        {(sessionKind === 'conversation' ? CONVERSATION_PERM_LABELS : INTERVIEW_PERM_LABELS).map(([key, label]) => (
+        {PERM_LABELS.filter(([key]) => sessionKind !== 'conversation' || key !== 'resume_jd').map(([key, label]) => (
           <label key={key} className="inline-flex items-center gap-1">
             <input type="checkbox" checked={Boolean(perms[key])} onChange={(e) => setPerms({ ...perms, [key]: e.target.checked })} />
             {label}
@@ -126,7 +116,7 @@ export default function CoachPanel({
       )}
       {sessions.length > 0 && (
         <ul className="space-y-1 text-xs">
-          {sessions.map((s) => (
+          {sessions.filter((s) => sessionKind !== 'conversation' || (s as CoachSessionView & { target_session_id?: string }).target_session_id === targetSessionId).map((s) => (
             <li key={s.id} className="flex items-center justify-between gap-2 rounded-lg bg-bg-tertiary/25 px-2 py-1">
               <span className="text-text-secondary">
                 {s.active ? (s.connected ? '已连接' : '等待连接') : s.revoked ? '已撤销' : '已过期'} · 建议 {s.cue_count} 条 · 至 {new Date(s.expires_at * 1000).toLocaleTimeString()}

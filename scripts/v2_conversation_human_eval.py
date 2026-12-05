@@ -60,13 +60,9 @@ def _reject_nonfinite_json(value: str) -> None:
     raise ValueError(f"non-finite JSON number {value!r} is not allowed")
 
 
-def load_rows(
-    path: Path,
-    *,
-    seen: set[tuple[str, str, str, str]] | None = None,
-) -> list[dict[str, Any]]:
+def load_rows(path: Path) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
-    seen = seen if seen is not None else set()
+    seen: set[tuple[str, str, str, str]] = set()
     for lineno, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
         text = raw.strip()
         if not text or text.startswith("#"):
@@ -292,6 +288,11 @@ def aggregate(
     interruption_labeled = [r for r in proactive if _boolean(r, "interruption_regret") is not None]
     source_labeled = [r for r in guidance_rows if _boolean(r, "source_correct") is not None]
     recall_labeled = [r for r in recall if _boolean(r, "recall_correct") is not None]
+    longitudinal_recall = [r for r in recall if _is_longitudinal_recall(r)]
+    longitudinal_recall_useful = [
+        r for r in longitudinal_recall
+        if _boolean(r, "useful") is not None
+    ]
 
     all_silence_rows = [r for r in rows if r["kind"] == "silence"]
     silence_rows = [
@@ -355,6 +356,13 @@ def aggregate(
             "value": _rate(sum(1 for r in recall_labeled if r["recall_correct"]), len(recall_labeled)),
             "n": len(recall_labeled),
         },
+        "longitudinal_recall_utility_rate": {
+            "value": _rate(
+                sum(1 for r in longitudinal_recall_useful if r["useful"]),
+                len(longitudinal_recall_useful),
+            ),
+            "n": len(longitudinal_recall_useful),
+        },
         "useful_silence_rate": {
             "value": _rate(sum(1 for r in silence_rows if r["silence_correct"]), len(silence_rows)),
             "n": len(silence_rows),
@@ -398,6 +406,9 @@ def aggregate(
             "duplicate_event_metric_policy": "FAIL_CLOSED",
             "auto_guidance_rows": len(guidance_rows),
             "excluded_non_auto_guidance_rows": len(all_guidance_rows) - len(guidance_rows),
+            "auto_recall_rows": len(recall),
+            "longitudinal_recall_rows": len(longitudinal_recall),
+            "excluded_recall_without_prior_session_item_provenance": len(recall) - len(longitudinal_recall),
             "arbiter_silence_rows": len(silence_rows),
             "excluded_non_arbiter_or_non_auto_silence_rows": len(all_silence_rows) - len(silence_rows),
             "decision_commitment_task_predicted_rows": len(decision_commitment_rows),
@@ -495,16 +506,13 @@ def main() -> int:
     parser.add_argument("--markdown-out", default="")
     args = parser.parse_args()
 
-    label_paths = [Path(value) for value in args.labels]
+    labels_path = Path(args.labels)
     output_paths = [Path(path) for path in (args.out, args.markdown_out) if path]
-    resolved = [*(path.resolve() for path in label_paths), *(path.resolve() for path in output_paths)]
+    resolved = [labels_path.resolve(), *(path.resolve() for path in output_paths)]
     if len(resolved) != len(set(resolved)):
-        parser.error("evaluation outputs must not overwrite labels, labels must be distinct, and outputs must differ")
+        parser.error("evaluation outputs must not overwrite the labels or each other")
 
-    rows: list[dict[str, Any]] = []
-    seen: set[tuple[str, str, str, str]] = set()
-    for labels_path in label_paths:
-        rows.extend(load_rows(labels_path, seen=seen))
+    rows = load_rows(labels_path)
     report = aggregate(rows)
     payload = json.dumps(report, ensure_ascii=False, indent=2)
     print(payload)

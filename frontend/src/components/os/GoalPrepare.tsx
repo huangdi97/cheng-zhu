@@ -9,7 +9,7 @@ import { productApi, type GoalDetail, type QuestionNode } from '@/lib/productApi
 import { NextFocusList } from './NextFocusList'
 import QuickNotesPanel from './QuickNotesPanel'
 import { MaterialStateBadge } from './MaterialStateBadge'
-import { EmptyState, ErrorState, Field, inputCls, Loading, PrimaryButton, SecondaryButton, Section, StatusBadge, useAsync } from './ui'
+import { EmptyState, ErrorState, Field, inputCls, Loading, PrimaryButton, SecondaryButton, StatusBadge, useAsync } from './ui'
 
 const PrepSpace = lazy(() => import('@/components/PrepSpace'))
 
@@ -66,9 +66,15 @@ export default function GoalPrepare({ goal, reload }: { goal: GoalDetail; reload
     void productApi.patchGoal(goal.id, { selected_material_ids: Array.from(set) }).then(() => { reload(); void reloadPrep() })
   }
 
+  const coveredStories = data.stories.coverage.categories.filter((item) => item.story_ids.length).length
+  const storyTotal = data.stories.coverage.categories.length
+  const storyGap = data.stories.coverage.missing[0] ?? null
+  const readyMaterials = data.pack_preview.materials.length
+  const selectedNotes = data.pack_preview.quick_notes.length
+
   return (
-    <div className="grid gap-x-6 lg:grid-cols-[1.3fr_1fr]">
-      <div>
+    <div className="grid gap-x-10 lg:grid-cols-[minmax(0,1.55fr)_minmax(260px,0.7fr)]">
+      <div className="min-w-0">
         <Section title="下一步重点"><NextFocusList goalId={goal.id} items={data.next_focus} onChanged={reload} /></Section>
         {!data.has_jd ? (
           <Section title="补充 JD">
@@ -84,7 +90,7 @@ export default function GoalPrepare({ goal, reload }: { goal: GoalDetail; reload
               {data.gap_map.map((g) => {
                 const meta = GAP_STATUS[g.status] ?? { label: g.status, tone: 'muted' as const }
                 return (
-                  <li key={g.topic} className="rounded-xl border border-bg-hover/50 px-3 py-2">
+                  <li key={g.topic} className="border-b border-bg-tertiary/70 px-1 py-2.5 last:border-b-0">
                     <div className="flex flex-wrap items-center gap-2"><span className="text-sm font-medium text-text-primary">{g.topic}</span><StatusBadge tone={meta.tone}>{meta.label}</StatusBadge></div>
                     <p className="text-[11px] text-text-muted">{g.reason}</p>
                   </li>
@@ -97,7 +103,7 @@ export default function GoalPrepare({ goal, reload }: { goal: GoalDetail; reload
           {data.attack_surface.length ? (
             <ul className="space-y-2">
               {data.attack_surface.map((a) => (
-                <li key={a.claim_id} className="rounded-xl border border-bg-hover/50 px-3 py-2">
+                <li key={a.claim_id} className="border-b border-bg-tertiary/70 px-1 py-2.5 last:border-b-0">
                   <p className="text-sm text-text-primary">{a.text}</p>
                   {a.risks.length ? <p className="text-[11px] text-status-inferred">{a.risks.join(' · ')}</p> : null}
                   {a.probes.length ? <ul className="mt-1 list-disc pl-4 text-[11px] text-text-secondary">{a.probes.map((p) => <li key={p}>{p}</li>)}</ul> : null}
@@ -107,10 +113,10 @@ export default function GoalPrepare({ goal, reload }: { goal: GoalDetail; reload
           ) : <EmptyState title="导入简历并确认事实后显示" action={<SecondaryButton onClick={() => navigate(paths.me('resume'))}>去导入简历</SecondaryButton>} />}
         </Section>
         <Section title="可能追问">
-          {data.question_graph.length ? <QuestionTree nodes={data.question_graph} /> : <EmptyState title="暂无追问建议" />}
+          {data.question_graph.length ? <QuestionTree nodes={data.question_graph} /> : <EmptyState title="暂无问题图" />}
         </Section>
       </div>
-      <div>
+      <aside className="min-w-0 lg:border-l lg:border-bg-tertiary/70 lg:pl-7">
         <Section title="技能与故事">
           <div className="flex flex-wrap gap-1.5">
             {data.stories.coverage.categories.map((c) => (
@@ -150,15 +156,15 @@ export default function GoalPrepare({ goal, reload }: { goal: GoalDetail; reload
           <QuickNotesPanel goalId={goal.id} context="goal" compact selectedIds={noteIds}
             onSelectionChange={(ids) => { setNoteIds(ids); void productApi.patchGoal(goal.id, { selected_quick_note_ids: ids }).then(() => void reloadPrep()) }} />
         </Section>
-        <Section title="本场带入内容">
-          <p className="text-[11px] text-text-muted">点击「上场」后，这些内容会在上场检查中确认并冻结。只有「就绪」的资料会带入；速记只是你的提醒，不会被当作经历证据。</p>
+        <Section title="本场上下文预览（InterviewPack）">
+          <p className="text-[11px] text-text-muted">点击「上场」后会在上场检查中冻结。只有「就绪」的资料会进入；速记以「你的提醒」身份进入，不是证据。</p>
           <ul className="mt-1.5 space-y-1 text-xs">
             <li>速记：{data.pack_preview.quick_notes.length ? data.pack_preview.quick_notes.map((n) => n.title || n.content.slice(0, 12)).join('、') : '未选择（默认带上置顶速记）'}</li>
             <li>资料：{data.pack_preview.materials.length ? data.pack_preview.materials.map((m) => m.title).join('、') : '未选择'}</li>
             {data.materials.skipped.length ? <li className="text-status-inferred">未就绪，不会进入：{data.materials.skipped.map((s) => s.title).join('、')}</li> : null}
           </ul>
         </Section>
-      </div>
+      </aside>
     </div>
   )
 }

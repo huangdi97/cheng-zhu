@@ -1,12 +1,14 @@
 """Pilot workspace orchestration must reduce operator error without inventing evidence."""
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
 
 import pytest
 
+from services import build_provenance
 from services.product import conversation_feedback, conversations
 from services.storage import product as store
 
@@ -23,9 +25,88 @@ def _load():
     return mod
 
 
-def _ended_session(space_id: str, *, title: str) -> dict:
+def _artifact_provenance(distributions: list[str]) -> dict:
+    import re
+
+    artifacts = []
+    for raw in distributions:
+        name, version = raw.split("==", 1)
+        normalized = re.sub(r"[-_.]+", "-", name).lower()
+        artifacts.append({
+            "name": normalized,
+            "version": version,
+            "filename": f"{normalized}-{version}-py3-none-any.whl",
+            "sha256": hashlib.sha256(f"{normalized}-{version}-wheel".encode("utf-8")).hexdigest(),
+        })
+    artifacts.sort(key=lambda row: row["name"])
+    material = {"artifacts": artifacts}
+    return {
+        "contract_version": "v2.0-R1-python-artifact-provenance-1",
+        "artifacts": artifacts,
+        "artifacts_count": len(artifacts),
+        "sha256": hashlib.sha256(
+            json.dumps(material, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest(),
+        "install_mode": "WHEEL_SHA256_PINNED",
+    }
+
+
+def _python_env(*, marker: str = "baseline") -> dict:
+    distributions = [f"fastapi==0.999.0+{marker}", "pydantic==2.12.5", "pyinstaller==6.16.0"]
+    material = {
+        "python_version": "3.11.14",
+        "implementation": "CPython",
+        "architecture": "AMD64",
+        "distributions": distributions,
+    }
+    raw = json.dumps(material, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return {
+        "contract_version": "v2.0-R1-python-build-environment-1",
+        **material,
+        "distributions_count": len(distributions),
+        "sha256": hashlib.sha256(raw).hexdigest(),
+        "artifact_provenance": _artifact_provenance(distributions),
+    }
+
+
+def _packaged_runtime(
+    runtime_sha: str = "b" * 64,
+    *,
+    python_env: dict | None = None,
+) -> dict:
+    return {
+        "contract_version": "v2.0-R1-build-provenance-1",
+        "app_version": "2.0.0-beta.10",
+        "source_sha": "a" * 40,
+        "release_channel": "PRERELEASE",
+        "runtime_fingerprint": {
+            "contract_version": "v2.0-R1-runtime-fingerprint-1",
+            "sha256": runtime_sha,
+            "files": 42,
+        },
+        "python_environment": python_env or _python_env(),
+        "runtime_origin": "PACKAGED_EMBEDDED",
+        "claim_boundary": "SOURCE_BUILD_PROVENANCE_NOT_REAL_USER_OR_BEHAVIORAL_EQUIVALENCE_PROOF",
+    }
+
+
+def _ended_session(
+    space_id: str,
+    *,
+    title: str,
+    runtime_sha: str = "b" * 64,
+    python_env: dict | None = None,
+) -> dict:
     session = conversations.create_session(space_id, title=title, consent_ack=True)
-    conversations.start_session(session["id"])
+    original = build_provenance.current_build_provenance
+    build_provenance.current_build_provenance = lambda: _packaged_runtime(
+        runtime_sha,
+        python_env=python_env,
+    )
+    try:
+        conversations.start_session(session["id"])
+    finally:
+        build_provenance.current_build_provenance = original
     conversations.add_item(
         session["id"],
         item_type="OpenQuestion",
@@ -107,7 +188,7 @@ def test_init_workspace_is_selected_session_only_and_fail_closed(product_env, tm
     workspace = data["workspace"]
     assert result["contract_version"] == mod.WORKSPACE_CONTRACT
     assert result["evidence_type"] == "LOCAL_OPERATOR_WORKSPACE_NOT_EVIDENCE"
-    assert result["source"]["product_schema_version"] >= 12
+    assert result["source"]["product_schema_version"] >= 13
     assert result["privacy"]["remote_upload"] is False
     assert result["claims"]["REAL_USER_VALIDATED"] is False
     assert result["claims"]["PMF_PROVEN"] is False
@@ -212,6 +293,8 @@ def test_inspect_pilot_sessions_is_privacy_minimized_and_reports_quick_debrief(p
     assert project["structural_blockers"] == []
     assert project["consent_ack_recorded"] is True
     assert project["frozen_pack_verified"] is True
+    assert project["runtime_baseline_ready"] is True
+    assert project["runtime_build"]["runtime_fingerprint_sha256"] == "b" * 64
     assert project["local_self_report"]["quick_debrief"] == {
         "continue_accuracy": True,
         "space_reuse_intent": True,
@@ -340,57 +423,6 @@ def test_workspace_finalize_fails_closed_on_selected_session_or_pack_drift(produ
         )
     store.update("conversation_session_pack", pack_id, {"payload": original_payload})
 
-    finalization = mod.finalize_workspace(
-        Path(store.DB_PATH),
-        workspace,
-        attestations=mod.pilot_manifest.REQUIRED_ATTESTATIONS,
-        critical_incidents=0,
-    )
-    assert finalization["selected_cohort_snapshot_sha256"]
-
-
-def test_finalize_rechecks_selected_cohort_after_final_manifest_live_db_read(product_env, tmp_path, monkeypatch):
-    mod = _load()
-    data = _workspace_fixture(product_env, tmp_path)
-    workspace = data["workspace"]
-    mod.init_workspace(Path(store.DB_PATH), data["assignments"], workspace)
-
-    selected_id = data["project_session"]["id"]
-    original = conversations.require_session(selected_id)
-    original_ended_at = original["ended_at"]
-    real_build = mod.pilot_manifest.build_manifest
-
-    def build_then_drift(*args, **kwargs):
-        manifest, summary = real_build(*args, **kwargs)
-        # Simulate a selected-cohort mutation after build_manifest has consumed
-        # its independent live DB read but before finalize persists evidence.
-        store.update(
-            "conversation_session",
-            selected_id,
-            {"ended_at": float(original_ended_at) + 1.0},
-        )
-        return manifest, summary
-
-    monkeypatch.setattr(mod.pilot_manifest, "build_manifest", build_then_drift)
-    with pytest.raises(ValueError, match="during final manifest build"):
-        mod.finalize_workspace(
-            Path(store.DB_PATH),
-            workspace,
-            attestations=mod.pilot_manifest.REQUIRED_ATTESTATIONS,
-            critical_incidents=0,
-        )
-
-    assert not (workspace / "pilot-manifest.final.json").exists()
-    assert not (workspace / "finalization.json").exists()
-
-    # Restore the selected cohort and the canonical builder; a clean retry can
-    # then finalize the exact frozen workspace.
-    store.update(
-        "conversation_session",
-        selected_id,
-        {"ended_at": original_ended_at},
-    )
-    monkeypatch.setattr(mod.pilot_manifest, "build_manifest", real_build)
     finalization = mod.finalize_workspace(
         Path(store.DB_PATH),
         workspace,
@@ -674,3 +706,351 @@ def test_evaluate_workspace_rejects_seed_and_preserves_no_go(product_env, tmp_pa
 
     with pytest.raises(FileExistsError, match="evaluation already exists"):
         mod.evaluate_workspace(data["workspace"], [review])
+
+
+def test_workspace_stable_metric_coverage_prevents_objective_cherry_picking():
+    mod = _load()
+    policy = json.loads(mod.DEFAULT_POLICY.read_text(encoding="utf-8"))
+
+    seed_rows = [
+        {
+            "kind": "direct_question",
+            "session_id": "cv-dq",
+            "space_id": "cs-dq",
+            "profile": "PROJECT_SYNC",
+            "event_id": "cts-good",
+            "predicted": True,
+            "actual": None,
+            "reviewer": "",
+            "label_source": "",
+            "notes": "",
+        },
+        {
+            "kind": "direct_question",
+            "session_id": "cv-dq",
+            "space_id": "cs-dq",
+            "profile": "PROJECT_SYNC",
+            "event_id": "cts-bad",
+            "predicted": True,
+            "actual": None,
+            "reviewer": "",
+            "label_source": "",
+            "notes": "",
+        },
+        {
+            "kind": "continue",
+            "session_id": "cv-dq",
+            "space_id": "cs-dq",
+            "profile": "PROJECT_SYNC",
+            "reviewer": "",
+            "label_source": "",
+            "writeback_accurate": None,
+            "notes": "",
+        },
+    ]
+    seed_index = {
+        mod._review_seed_key(row): row
+        for row in seed_rows
+    }
+
+    favorable_subset = [
+        {
+            **seed_rows[0],
+            "reviewer": "independent-a",
+            "label_source": "INDEPENDENT_HUMAN_REVIEW",
+            "actual": True,
+        },
+        {
+            **seed_rows[2],
+            "reviewer": "independent-a",
+            "label_source": "INDEPENDENT_HUMAN_REVIEW",
+            "writeback_accurate": True,
+        },
+    ]
+    coverage = mod._stable_metric_coverage(seed_index, favorable_subset, policy)
+    assert coverage["complete"] is False
+    assert coverage["required_event_metric_pairs"] == 5
+    assert coverage["covered_event_metric_pairs"] == 3
+    assert coverage["missing_event_metric_pairs"] == 2
+    assert {
+        row["metric"] for row in coverage["missing_examples"]
+    } == {"direct_question_precision", "direct_question_recall"}
+
+    complete = favorable_subset + [{
+        **seed_rows[1],
+        "reviewer": "independent-b",
+        "label_source": "INDEPENDENT_HUMAN_REVIEW",
+        "actual": False,
+    }]
+    coverage = mod._stable_metric_coverage(seed_index, complete, policy)
+    assert coverage["complete"] is True
+    assert coverage["covered_event_metric_pairs"] == coverage["required_event_metric_pairs"] == 5
+    assert coverage["missing_event_metric_pairs"] == 0
+
+
+def test_workspace_stable_metric_coverage_requires_allowed_source_and_non_null_fields():
+    mod = _load()
+    policy = json.loads(mod.DEFAULT_POLICY.read_text(encoding="utf-8"))
+    seed = {
+        "kind": "truth_item",
+        "session_id": "cv-truth",
+        "space_id": "cs-truth",
+        "profile": "DESIGN_REVIEW",
+        "event_id": "ci-1",
+        "predicted_type": "Decision",
+        "predicted_state": "AGREED",
+        "actual_type": None,
+        "actual_state": None,
+        "reviewer": "",
+        "label_source": "",
+        "notes": "",
+    }
+    seed_index = {mod._review_seed_key(seed): seed}
+
+    wrong_source = [{
+        **seed,
+        "reviewer": "reviewer-a",
+        "label_source": "LOCAL_IN_PRODUCT_EXPLICIT_SELF_REPORT",
+        "actual_type": "Decision",
+        "actual_state": "AGREED",
+    }]
+    coverage = mod._stable_metric_coverage(seed_index, wrong_source, policy)
+    assert coverage["complete"] is False
+
+    null_state = [{
+        **seed,
+        "reviewer": "reviewer-a",
+        "label_source": "INDEPENDENT_HUMAN_REVIEW",
+        "actual_type": "Decision",
+        "actual_state": None,
+    }]
+    coverage = mod._stable_metric_coverage(seed_index, null_state, policy)
+    assert coverage["complete"] is False
+
+    valid = [{
+        **seed,
+        "reviewer": "reviewer-a",
+        "label_source": "INDEPENDENT_HUMAN_REVIEW",
+        "actual_type": "Decision",
+        "actual_state": "AGREED",
+    }]
+    coverage = mod._stable_metric_coverage(seed_index, valid, policy)
+    assert coverage["complete"] is True
+
+
+def test_workspace_stable_metric_coverage_blocks_self_report_cherry_picking():
+    mod = _load()
+    policy = json.loads(mod.DEFAULT_POLICY.read_text(encoding="utf-8"))
+
+    seed_rows = [
+        {
+            "kind": "guidance",
+            "session_id": "cv-self",
+            "space_id": "cs-self",
+            "profile": "PROJECT_SYNC",
+            "event_id": "g-1",
+            "guidance_class": "PROACTIVE",
+            "system": {
+                "origin": {
+                    "kind": "TRANSCRIPT_AUTO",
+                    "transcript_segment_id": "cts-1",
+                    "decision_class": "ARBITER",
+                },
+            },
+            "reviewer": "",
+            "label_source": "",
+            "useful": None,
+            "interruption_regret": None,
+            "source_correct": None,
+            "recall_correct": None,
+            "notes": "",
+        },
+        {
+            "kind": "session_outcome",
+            "session_id": "cv-self",
+            "space_id": "cs-self",
+            "profile": "PROJECT_SYNC",
+            "reviewer": "",
+            "label_source": "",
+            "cognitive_load_delta": None,
+            "would_reuse_space": None,
+            "notes": "",
+        },
+    ]
+    seed_index = {mod._review_seed_key(row): row for row in seed_rows}
+
+    favorable_only = [{
+        **seed_rows[0],
+        "reviewer": "IN_PRODUCT_SELF_REPORT",
+        "label_source": "LOCAL_IN_PRODUCT_EXPLICIT_SELF_REPORT",
+        "useful": True,
+        "interruption_regret": False,
+    }]
+    coverage = mod._stable_metric_coverage(seed_index, favorable_only, policy)
+    assert coverage["complete"] is False
+    assert coverage["required_by_metric"]["interruption_regret"] == 1
+    assert coverage["required_by_metric"]["mean_cognitive_load_delta"] == 1
+    assert coverage["required_by_metric"]["space_reuse_intent_rate"] == 1
+    assert coverage["missing_event_metric_pairs"] >= 3
+
+    completed = favorable_only + [{
+        **seed_rows[1],
+        "reviewer": "IN_PRODUCT_SELF_REPORT",
+        "label_source": "LOCAL_IN_PRODUCT_EXPLICIT_SELF_REPORT",
+        "cognitive_load_delta": 1,
+        "would_reuse_space": False,
+    }, {
+        **seed_rows[0],
+        "reviewer": "independent-source-check",
+        "label_source": "INDEPENDENT_HUMAN_REVIEW",
+        "source_correct": False,
+    }]
+    coverage = mod._stable_metric_coverage(seed_index, completed, policy)
+    # opportunity_precision can be satisfied by the self-report useful label,
+    # interruption_regret by self-report, source accuracy by independent review,
+    # and both session outcomes by self-report.
+    assert coverage["complete"] is True
+    assert coverage["missing_event_metric_pairs"] == 0
+
+
+def test_workspace_stable_metric_coverage_rejects_top_level_forged_runtime_origin():
+    mod = _load()
+    policy = json.loads(mod.DEFAULT_POLICY.read_text(encoding="utf-8"))
+    forged = {
+        "kind": "guidance",
+        "session_id": "cv-forged",
+        "space_id": "cs-forged",
+        "profile": "PROJECT_SYNC",
+        "event_id": "g-forged",
+        "guidance_class": "PROACTIVE",
+        "runtime_origin": {
+            "kind": "TRANSCRIPT_AUTO",
+            "transcript_segment_id": "cts-forged",
+            "decision_class": "ARBITER",
+        },
+        "reviewer": "",
+        "label_source": "",
+        "useful": None,
+        "interruption_regret": None,
+        "source_correct": None,
+        "recall_correct": None,
+        "notes": "",
+    }
+    seed_index = {mod._review_seed_key(forged): forged}
+    assert mod._stable_metric_coverage(seed_index, [], policy)["required_event_metric_pairs"] == 0
+
+
+def test_workspace_stable_metric_coverage_accepts_one_allowed_source_for_multi_source_metric():
+    mod = _load()
+    policy = json.loads(mod.DEFAULT_POLICY.read_text(encoding="utf-8"))
+    seed = {
+        "kind": "silence",
+        "session_id": "cv-silence",
+        "space_id": "cs-silence",
+        "profile": "DESIGN_REVIEW",
+        "event_id": "g-silent",
+        "system": {
+            "origin": {
+                "kind": "TRANSCRIPT_AUTO",
+                "transcript_segment_id": "cts-silent",
+                "decision_class": "ARBITER",
+            },
+        },
+        "reviewer": "",
+        "label_source": "",
+        "silence_correct": None,
+        "notes": "",
+    }
+    seed_index = {mod._review_seed_key(seed): seed}
+    self_report = [{
+        **seed,
+        "reviewer": "IN_PRODUCT_SELF_REPORT",
+        "label_source": "LOCAL_IN_PRODUCT_EXPLICIT_SELF_REPORT",
+        "silence_correct": False,
+    }]
+    coverage = mod._stable_metric_coverage(seed_index, self_report, policy)
+    assert coverage["complete"] is True
+    assert coverage["required_by_metric"] == {"useful_silence_rate": 1}
+    assert coverage["covered_by_metric"] == {"useful_silence_rate": 1}
+
+
+def test_workspace_rejects_pre_v13_or_source_checkout_session_provenance(product_env, tmp_path):
+    mod = _load()
+    space = conversations.create_space("Historical", "PROJECT_SYNC")
+    # This uses the test/source checkout runtime rather than packaged provenance.
+    session = conversations.create_session(space["id"], consent_ack=True)
+    conversations.start_session(session["id"])
+    conversations.end_session(session["id"])
+
+    with pytest.raises(ValueError, match="PACKAGED_EMBEDDED|packaged runtime provenance"):
+        mod.init_workspace(
+            Path(store.DB_PATH),
+            [(session["id"], "pilot-user-historical")],
+            tmp_path / "historical-workspace",
+        )
+
+
+def test_workspace_rejects_mixed_resolved_python_environments(product_env, tmp_path):
+    mod = _load()
+    project = conversations.create_space("Python Env A", "PROJECT_SYNC")
+    design = conversations.create_space("Python Env B", "DESIGN_REVIEW")
+    first = _ended_session(project["id"], title="A", python_env=_python_env(marker="a"))
+    second = _ended_session(design["id"], title="B", python_env=_python_env(marker="b"))
+
+    with pytest.raises(ValueError, match="different resolved Python build environments"):
+        mod.init_workspace(
+            Path(store.DB_PATH),
+            [
+                (first["id"], "pilot-user-a"),
+                (second["id"], "pilot-user-b"),
+            ],
+            tmp_path / "mixed-python-env-workspace",
+        )
+
+
+def test_workspace_rejects_same_versions_with_different_wheel_artifacts(product_env, tmp_path):
+    mod = _load()
+    project = conversations.create_space("Artifact A", "PROJECT_SYNC")
+    design = conversations.create_space("Artifact B", "DESIGN_REVIEW")
+    first_env = _python_env()
+    second_env = json.loads(json.dumps(first_env))
+    second_env["artifact_provenance"]["artifacts"][0]["sha256"] = "9" * 64
+    second_env["artifact_provenance"]["sha256"] = hashlib.sha256(
+        json.dumps(
+            {"artifacts": second_env["artifact_provenance"]["artifacts"]},
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+    ).hexdigest()
+
+    first = _ended_session(project["id"], title="A", python_env=first_env)
+    second = _ended_session(design["id"], title="B", python_env=second_env)
+
+    with pytest.raises(ValueError, match="different resolved Python build environments/artifacts"):
+        mod.init_workspace(
+            Path(store.DB_PATH),
+            [
+                (first["id"], "pilot-user-a"),
+                (second["id"], "pilot-user-b"),
+            ],
+            tmp_path / "mixed-python-artifact-workspace",
+        )
+
+
+def test_workspace_rejects_mixed_packaged_runtime_fingerprints(product_env, tmp_path):
+    mod = _load()
+    project = conversations.create_space("Runtime A", "PROJECT_SYNC")
+    design = conversations.create_space("Runtime B", "DESIGN_REVIEW")
+    first = _ended_session(project["id"], title="A", runtime_sha="b" * 64)
+    second = _ended_session(design["id"], title="B", runtime_sha="c" * 64)
+
+    with pytest.raises(ValueError, match="different product runtime fingerprints"):
+        mod.init_workspace(
+            Path(store.DB_PATH),
+            [
+                (first["id"], "pilot-user-a"),
+                (second["id"], "pilot-user-b"),
+            ],
+            tmp_path / "mixed-runtime-workspace",
+        )

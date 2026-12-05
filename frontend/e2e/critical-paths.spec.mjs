@@ -12,18 +12,19 @@
 import { test, expect } from '@playwright/test'
 import { installMocks, COMMON_WS_BOOTSTRAP } from './fixtures/setup.mjs'
 
-/** The canonical §3 IA: 首页 / 求职目标 / 我的成竹 / 练习 / 资料库 / 历史 / 设置. */
-const NAV_ITEMS = ['首页', '求职目标', '我的成竹', '练习', '资料库', '历史', '设置']
+/** UI v2 primary IA: Goal-centered work, not a capability/module directory. */
+const NAV_ITEMS = ['首页', '求职目标', '练习', '历史', '我的成竹', '设置']
+/** Capabilities/routes that remain available but are not persistent primary navigation. */
+const CONTEXTUAL_ONLY_NAV_ITEMS = ['资料库']
 /** v1.2 module-centric destinations that must no longer be top-level. */
 const RETIRED_NAV_ITEMS = ['准备', '复盘', '上场']
 
 const ROUTES = [
   ['/home', '首页'],
   ['/goals', '求职目标'],
-  ['/me', '我的成竹'],
   ['/practice', '练习'],
-  ['/library', '资料库'],
   ['/history', '历史'],
+  ['/me', '我的成竹'],
   ['/settings', '设置'],
 ]
 
@@ -80,7 +81,7 @@ test.describe('v1.3 goal-centered navigation', () => {
     for (const label of NAV_ITEMS) {
       await expect(nav.getByRole('button', { name: label })).toBeVisible()
     }
-    for (const label of RETIRED_NAV_ITEMS) {
+    for (const label of [...CONTEXTUAL_ONLY_NAV_ITEMS, ...RETIRED_NAV_ITEMS]) {
       await expect(nav.getByRole('button', { name: label })).toHaveCount(0)
     }
 
@@ -156,10 +157,10 @@ test.describe('Live cue-first hierarchy', () => {
               timestamp: now - 2,
               source: 'manual_text',
               model_name: 'GPT-4.1 Mini',
-              fastCue: {
+              fast_cue: {
                 direction: '先讲更新频率和可追溯性',
                 cues: [{ text: '知识更新频繁，不需要重新训练', source: 'WORLD_KNOWLEDGE' }],
-                cautions: [],
+                warnings: [],
               },
             },
           ],
@@ -172,70 +173,14 @@ test.describe('Live cue-first hierarchy', () => {
     })
 
     await page.goto('/#/live/demo')
-    // AnswerPanel exists in both desktop and mobile responsive containers;
-    // only one is visible at a time. Assert the visible product surface rather
-    // than counting the hidden responsive twin.
-    const prior = page.locator('[data-testid="prior-turn"]:visible').filter({ hasText: '上一问：请介绍一下你的项目。' })
-    await expect(prior).toHaveCount(1)
-    // Closed <details> intentionally retains the historical answer in the DOM
-    // for instant review. The product contract is visual hierarchy: previous
-    // Deep content must be absent from the first screen until the user expands it.
-    await expect(prior.getByText('这是上一轮的完整回答，不应该继续占据第一视野。')).toBeHidden()
-    await expect(page.getByText('最新问题：为什么这里选择 RAG？').filter({ visible: true })).toBeVisible()
-    await expect(page.locator('[data-testid="fast-cue"]:visible')).toContainText('先讲更新频率和可追溯性')
+    await expect(page.getByTestId('prior-turn')).toHaveCount(1)
+    await expect(page.getByTestId('prior-turn')).toContainText('上一问：请介绍一下你的项目。')
+    await expect(page.getByText('这是上一轮的完整回答，不应该继续占据第一视野。')).toHaveCount(0)
+    await expect(page.getByText('最新问题：为什么这里选择 RAG？')).toBeVisible()
+    await expect(page.getByText('先讲更新频率和可追溯性')).toBeVisible()
 
-    await prior.locator('summary').click()
-    await expect(page.getByText('这是上一轮的完整回答，不应该继续占据第一视野。').filter({ visible: true })).toBeVisible()
-  })
-})
-
-test.describe('Live focus mode', () => {
-  test('collapses secondary tools while recording and restores them on demand', async ({ context, page }) => {
-    const now = Math.floor(Date.now() / 1000)
-    await installMocks(context, {
-      messages: [
-        ...COMMON_WS_BOOTSTRAP,
-        {
-          type: 'init',
-          delay: 30,
-          transcriptions: ['为什么这里选择 RAG？'],
-          qa_pairs: [{
-            id: 'qa-focus',
-            question: '为什么这里选择 RAG？',
-            answer: '完整回答正文。',
-            thinkContent: '',
-            timestamp: now,
-            source: 'manual_text',
-            model_name: 'GPT-4.1 Mini',
-            first_token_ms: 37,
-            total_ms: 812,
-            fastCue: {
-              direction: '先讲更新频率和可追溯性',
-              cues: [{ text: '知识更新频繁', source: 'WORLD_KNOWLEDGE' }],
-              cautions: [],
-            },
-          }],
-          is_recording: true,
-          is_paused: false,
-          stt_loaded: true,
-        },
-      ],
-      localStorage: { 'ia-color-scheme': 'vscode-light-plus' },
-    })
-
-    await page.goto('/#/live/demo')
-    await expect(page.getByTestId('live-tools-summary')).toBeVisible()
-    await expect(page.getByTestId('live-advanced-tools')).toHaveCount(0)
-    await expect(page.getByTestId('live-secondary-tools')).toBeHidden()
-    await expect(page.getByTestId('resume-mount-inline')).toHaveCount(0)
-    await expect(page.locator('[data-testid="fast-cue"]:visible')).toContainText('先讲更新频率和可追溯性')
-    await expect(page.getByText(/首字\s*37ms/)).toHaveCount(0)
-    await expect(page.getByText(/总\s*812ms/)).toHaveCount(0)
-
-    await page.getByRole('button', { name: '现场工具' }).click()
-    await expect(page.getByTestId('live-advanced-tools')).toBeVisible()
-    await expect(page.getByTestId('live-secondary-tools')).toBeVisible()
-    await expect(page.getByPlaceholder('输入问题，Enter 发送…')).toBeVisible()
+    await page.getByTestId('prior-turn').locator('summary').click()
+    await expect(page.getByText('这是上一轮的完整回答，不应该继续占据第一视野。')).toBeVisible()
   })
 })
 

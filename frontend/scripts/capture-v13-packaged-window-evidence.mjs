@@ -81,6 +81,24 @@ async function request(base, method, pathname, body) {
   return payload
 }
 
+// POST /api/resume wants a multipart file, and /api/config silently drops
+// resume_text (ConfigUpdate has no such field, and core.config pops it on save),
+// so seeding a resume has to go through the real upload + apply path.
+async function uploadResume(base, text) {
+  const form = new FormData()
+  form.append('file', new Blob([text], { type: 'text/plain' }), 'evidence-resume.txt')
+  const res = await fetch(base + '/api/resume', { method: 'POST', body: form })
+  const body = await res.text()
+  if (!res.ok) throw new Error('POST /api/resume -> ' + res.status + ': ' + body.slice(0, 300))
+  return body ? JSON.parse(body) : {}
+}
+
+async function activateResume(base) {
+  const history = await request(base, 'GET', '/api/resume/history')
+  const entryId = history.items?.[0]?.id
+  if (entryId == null) throw new Error('resume upload did not create a history entry')
+  return request(base, 'POST', '/api/resume/history/' + entryId + '/apply', undefined)
+}
 async function formRequest(base, pathname, fields) {
   const form = new FormData()
   for (const [key, value] of Object.entries(fields)) form.append(key, String(value))
@@ -240,20 +258,7 @@ try {
       { kind: 'capture', name: '01-onboarding', note: 'real packaged fresh-install onboarding' },
 
       // Welcome → local data → model → STT → mic → system audio → privacy → resume → first Goal.
-      { kind: 'click', selector: '[data-testid="onboarding-next"]' },
-      { kind: 'sleep', ms: 250 },
-      { kind: 'click', selector: '[data-testid="onboarding-next"]' },
-      { kind: 'sleep', ms: 250 },
-      { kind: 'click', selector: '[data-testid="onboarding-next"]' },
-      { kind: 'sleep', ms: 250 },
-      { kind: 'click', selector: '[data-testid="onboarding-next"]' },
-      { kind: 'sleep', ms: 250 },
-      { kind: 'click', selector: '[data-testid="onboarding-next"]' },
-      { kind: 'sleep', ms: 250 },
-      { kind: 'click', selector: '[data-testid="onboarding-next"]' },
-      { kind: 'sleep', ms: 250 },
-      { kind: 'click', selector: '[data-testid="onboarding-next"]' },
-      { kind: 'sleep', ms: 250 },
+      // 第一步是那一场在准备什么，第二步是 Goal 表单，第三步是 ready（可选带练）。
       { kind: 'click', selector: '[data-testid="onboarding-next"]' },
       { kind: 'sleep', ms: 250 },
       { kind: 'wait', selector: '[data-testid="onboarding-goal-role"]', timeout_ms: 10000 },
@@ -262,6 +267,8 @@ try {
       { kind: 'fill', selector: '[data-testid="onboarding-goal-jd"]', value: '负责 Agent、RAG、评估与系统设计。' },
       { kind: 'capture', name: '01b-first-goal', note: 'first packaged Goal during onboarding' },
       { kind: 'click', selector: '[data-testid="onboarding-next"]' },
+      { kind: 'wait', selector: '[data-testid="onboarding-complete-step"]', timeout_ms: 10000 },
+      { kind: 'click', selector: '[data-testid="onboarding-guided-start"]' },
 
       { kind: 'wait', selector: '[data-testid="guided-first-practice"]', timeout_ms: 10000 },
       { kind: 'click', selector: '[data-testid="guided-start"]' },
@@ -289,9 +296,10 @@ try {
       { kind: 'wait', selector: '[data-testid="guided-practice-complete"]', timeout_ms: 20000 },
       { kind: 'capture', name: '01g-guided-reflection', note: 'Content/Delivery feedback plus Demo Reflection closes the first-use loop' },
 
-      { kind: 'click', selector: '[data-testid="onboarding-next"]' },
+      { kind: 'click', selector: '[data-testid="onboarding-finish"]' },
       { kind: 'wait', selector: '[data-testid="onboarding-complete-step"]', timeout_ms: 5000 },
       { kind: 'capture', name: '01h-onboarding-complete', note: 'canonical Goal-centered completion message' },
+      { kind: 'wait', selector: '[data-testid="onboarding-finish"]', timeout_ms: 5000 },
       { kind: 'click', selector: '[data-testid="onboarding-finish"]' },
       { kind: 'wait', selector: '[data-testid="action-home"]', timeout_ms: 10000 },
     ],
@@ -302,6 +310,8 @@ try {
   const resume = 'WenNian：我负责 RAG 检索链路，用 Redis 管理 session state。'
   await request(backendBase, 'POST', '/api/intelligence/candidate/rebuild', { resume_text: resume, interview_notes: '' })
   await request(backendBase, 'POST', '/api/config', { resume_text: resume })
+  await uploadResume(backendBase, resume)
+  await activateResume(backendBase)
 
   const goal = await request(backendBase, 'POST', '/api/product/goals', {
     company: 'MindRank',
@@ -367,6 +377,78 @@ try {
     answer: '先给结论，我会同时看离线回归集、线上成功率和失败分桶。',
   })
   await request(backendBase, 'POST', '/api/product/practice/' + practice.practice_id + '/finish', {})
+
+  // Seed a real Conversation Beta scenario through the packaged sidecar.
+  const conversationSpace = await request(backendBase, 'POST', '/api/product/conversation/spaces', {
+    title: 'Architecture Weekly',
+    profile: 'PROJECT_SYNC',
+    description: 'packaged Conversation UI evidence',
+    default_goal: '把 rollout 决策与未决 rollback owner 带到下一场',
+  })
+  await request(backendBase, 'POST', '/api/product/conversation/spaces/' + conversationSpace.id + '/participants', {
+    display_name: 'Alex',
+    role: 'CTO',
+    explicit_priority: 'migration stability',
+    explicit_concern: 'rollback risk',
+    source_refs: [{ kind: 'USER_INPUT', excerpt: 'packaged evidence fixture', visibility: 'PRIVATE' }],
+  })
+
+  const endedConversation = await request(backendBase, 'POST', '/api/product/conversation/spaces/' + conversationSpace.id + '/sessions', {
+    title: 'Architecture Review #1',
+    capture_mode: 'NOTES_ONLY',
+    processing_mode: 'LOCAL',
+    assistance_mode: 'BALANCED',
+    consent_ack: true,
+    policy: {
+      ai_assistance: 'AI_ALLOWED',
+      human_assistance: 'HUMAN_PRACTICE_ONLY',
+      screen_context: 'OFF',
+      share_privacy: 'OFF',
+      external_writeback: 'REVIEW_REQUIRED',
+      participant_consent_status: 'NOT_APPLICABLE',
+      participant_transparency_plan: 'NOT_APPLICABLE',
+    },
+  })
+  await request(backendBase, 'POST', '/api/product/conversation/sessions/' + endedConversation.id + '/start', {})
+  const packagedDecision = await request(backendBase, 'POST', '/api/product/conversation/sessions/' + endedConversation.id + '/items', {
+    item_type: 'Decision',
+    title: '采用 staged rollout',
+    source_refs: [{ kind: 'USER_NOTE', excerpt: 'reviewed packaged evidence', visibility: 'PRIVATE' }],
+    source_excerpt: 'reviewed packaged evidence',
+    epistemic_status: 'OBSERVED',
+  })
+  await request(backendBase, 'POST', '/api/product/conversation/items/' + packagedDecision.id + '/review', {
+    action: 'CONFIRM', patch: {},
+  })
+  const packagedQuestion = await request(backendBase, 'POST', '/api/product/conversation/sessions/' + endedConversation.id + '/items', {
+    item_type: 'OpenQuestion',
+    title: '谁负责 rollback drill？',
+    source_refs: [{ kind: 'USER_NOTE', excerpt: 'owner unresolved', visibility: 'PRIVATE' }],
+    source_excerpt: 'owner unresolved',
+    epistemic_status: 'OBSERVED',
+  })
+  await request(backendBase, 'POST', '/api/product/conversation/items/' + packagedQuestion.id + '/review', {
+    action: 'CONFIRM', patch: {},
+  })
+  await request(backendBase, 'POST', '/api/product/conversation/sessions/' + endedConversation.id + '/end', {})
+
+  const activeConversation = await request(backendBase, 'POST', '/api/product/conversation/spaces/' + conversationSpace.id + '/sessions', {
+    title: 'Architecture Review #2',
+    capture_mode: 'NOTES_ONLY',
+    processing_mode: 'LOCAL',
+    assistance_mode: 'BALANCED',
+    consent_ack: true,
+    policy: {
+      ai_assistance: 'AI_ALLOWED',
+      human_assistance: 'HUMAN_PRACTICE_ONLY',
+      screen_context: 'OFF',
+      share_privacy: 'OFF',
+      external_writeback: 'REVIEW_REQUIRED',
+      participant_consent_status: 'NOT_APPLICABLE',
+      participant_transparency_plan: 'NOT_APPLICABLE',
+    },
+  })
+  await request(backendBase, 'POST', '/api/product/conversation/sessions/' + activeConversation.id + '/start', {})
 
   // Launch 2: real packaged BrowserWindow, real routes and real UI interactions.
   const steps = [
@@ -452,7 +534,29 @@ try {
     { kind: 'navigate', hash: '#/goals/' + goal.id + '/prepare', selector: '[data-testid="goal-room"]' },
     { kind: 'capture', name: '28-mobile-390-goal-prepare', note: '390px Goal Prepare' },
     { kind: 'navigate', hash: '#/history', selector: '[data-testid="history-page"]' },
-    { kind: 'capture', name: '29-history', note: 'Unified History' },
+    { kind: 'capture', name: '29-history', note: 'Unified Interview History' },
+
+    // Switch the same packaged renderer into Conversation Profile. Restore
+    // the default desktop viewport first; the immediately preceding evidence
+    // intentionally proved the 390px Interview surface.
+    { kind: 'resize', width: 1440, height: 1000 },
+    // Captures below are backed by the real packaged sidecar and product.db.
+    { kind: 'storage', key: 'chengzhu-product-profile', value: 'conversation' },
+    { kind: 'storage', key: 'chengzhu-conversation-optin', value: '1' },
+    { kind: 'reload', selector: '[data-testid="conversation-history"]', timeout_ms: 30000 },
+    { kind: 'navigate', hash: '#/conversation', selector: '[data-testid="conversation-home"]' },
+    { kind: 'capture', name: '30-conversation-home', note: 'Conversation Beta Home from packaged BrowserWindow' },
+    { kind: 'navigate', hash: '#/conversation/spaces/' + conversationSpace.id, selector: '[data-testid="conversation-space"]' },
+    { kind: 'capture', name: '31-conversation-space', note: 'Conversation Space overview with reviewed continuity' },
+    { kind: 'navigate', hash: '#/conversation/spaces/' + conversationSpace.id + '/prepare', selector: '[data-testid="conversation-space"]' },
+    { kind: 'capture', name: '32-conversation-prepare', note: 'Conversation Prepare and frozen-context preview' },
+    { kind: 'navigate', hash: '#/conversation/spaces/' + conversationSpace.id + '/decisions', selector: '[data-testid="conversation-space"]' },
+    { kind: 'capture', name: '33-conversation-decisions', note: 'Conversation Decisions/Open Threads truth surface' },
+    { kind: 'navigate', hash: '#/conversation/live/' + activeConversation.id, selector: '[data-testid="conversation-live"]' },
+    { kind: 'wait', selector: '[data-testid="conversation-session-pulse"]', timeout_ms: 15000 },
+    { kind: 'capture', name: '34-conversation-live', note: 'Conversation Live with frozen Session Pulse' },
+    { kind: 'navigate', hash: '#/history', selector: '[data-testid="conversation-history"]' },
+    { kind: 'capture', name: '35-conversation-history', note: 'Profile-aware Conversation History in packaged BrowserWindow' },
   ]
 
   const second = await runPlan({ name: 'product-loop', userData, backendBase, nonce, token, steps })
@@ -601,16 +705,13 @@ try {
     backend_executable: BACKEND_EXE,
     goal_id: goal.id,
     practice_id: practice.practice_id,
-    conversation_beta: {
-      space_id: convSpace.id,
-      prior_session_id: prior.id,
-      live_session_id: liveSession.id,
-      evidence_boundary: 'PACKAGED_BETA_ENGINEERING_EVIDENCE_NOT_REAL_USER_VALIDATION',
-    },
-    entries: [...(first.entries || []), ...(second.entries || []), ...(third.entries || [])],
+    conversation_space_id: conversationSpace.id,
+    conversation_ended_session_id: endedConversation.id,
+    conversation_active_session_id: activeConversation.id,
+    entries: [...(first.entries || []), ...(second.entries || [])],
   }
   fs.writeFileSync(path.join(OUT, 'manifest.json'), JSON.stringify(manifest, null, 2))
-  if (manifest.entries.length < 45) throw new Error('expected at least 45 packaged UI captures including Conversation Beta, got ' + manifest.entries.length)
+  if (manifest.entries.length < 42) throw new Error('expected at least 42 packaged UI captures including Conversation Beta, got ' + manifest.entries.length)
   console.log('done', OUT, 'captures=' + manifest.entries.length)
 } catch (error) {
   console.error(error)

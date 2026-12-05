@@ -2,174 +2,163 @@
 
 ## 这是什么版本
 
-v1.4.2 是 v1.4.1 之后的产品工艺与公开产品面收口补丁。
+v1.4.2 是 **Release provenance closure**。它不增加新的一级产品功能，也不改变 v1.3/v1.4 的 Goal-centered 产品设计。
 
-它不增加新的一级功能，也不改变 v1.2/v1.3 Verified Interview Core。它把已经合入 main 的最终用户语言、公开截图、产品文档和 release-facing surface 真正打进可下载安装包，使：
+本版本修复一个在 v1.4.1 发布审计中发现的发布一致性问题：
 
 ```text
-仓库中的最终产品事实
-=
-GitHub Release 中用户下载到的产品事实
+Windows binaries built from commit A
+        ↓
+long-running Release workflow
+        ↓
+main advanced to commit B
+        ↓
+gh release create vX.Y.Z
+(no explicit --target)
+        ↓
+GitHub created the tag on current main = B
 ```
 
-## Release provenance closure
-
-在最终发布审计中发现，v1.4.1 的 Release workflow 从：
+因此 v1.4.1 的公开 tag 与当次 Windows 二进制的实际构建源码不是同一个 commit：
 
 ```text
+v1.4.1 binaries source:
 2355a1cdb71d60ae7f5d497150bdcd94499e9a3e
-```
 
-检出并构建 Windows 产物；但长时间构建期间 `main` 又前进到了：
-
-```text
+v1.4.1 tag:
 df286e768a874eab12365259c50e7742c77c33d9
 ```
 
-旧 workflow 的 `gh release create` 没有显式 `--target`，因此 GitHub 在创建 `v1.4.1` tag 时使用了当时较新的默认分支 HEAD。两者之间包含 `backend/services/product/live.py`、`next_focus.py` 等产品代码变化，所以不能把它当成纯文档偏差。
+两者之间包含产品代码变化，所以这不是只需要改文档的差异。v1.4.2 重新从一个确定、CI 已验证的 SHA 构建并发布，恢复：
 
-v1.4.2 将发布不变量升级为：
+> **tag SHA = binary source SHA = CI-proven source SHA**
+
+## 修复内容
+
+### 1. Release workflow 固定源码 SHA
+
+`workflow_dispatch` 新增：
 
 ```text
-CI-proven SHA
+source_sha
+```
+
+自动发布器把刚刚通过 main CI 的准确 `head_sha` 传给 Release workflow。
+
+Release workflow 的 checkout 不再依赖发布期间可能继续变化的 `main`。
+
+### 2. tag 显式绑定构建 SHA
+
+创建 Release 时显式执行等价于：
+
+```text
+gh release create v1.4.2 --target <exact-source-sha>
+```
+
+不再让 GitHub 从“创建 tag 那一刻的默认分支 HEAD”推断 target。
+
+### 3. 三重 provenance invariant
+
+Release pipeline 在三个阶段检查：
+
+```text
+after tag creation
+before download-back
+before final publish
+```
+
+每一步都要求：
+
+```text
+release tag SHA
 ==
-Release checkout SHA
-==
-binary source SHA
-==
-public tag SHA
+CHENGZHU_RELEASE_SOURCE_SHA
 ```
 
-自动发布器现在从刚刚通过 main CI 的 `workflow_run.head_sha` 检出源码，并把该 SHA 作为 `source_sha` 传入 Release workflow。Release 创建 tag 时显式使用 `--target <source_sha>`，并在：
+不相等立即失败，不允许发布。
 
-- tag 创建后；
-- GitHub Release download-back 前；
-- 最终从 draft 发布前；
+### 4. download-back evidence 记录 source/tag SHA
 
-三次验证 tag SHA 与 binary source SHA 一致。任何不一致都会直接使发布失败。
-
-download-back evidence 同时记录 `source_sha` 与 `tag_sha`，因此后续可以从发布证据直接证明“这个安装包来自哪一个源码快照”。
-
-## 主要变化
-
-### Preflight 产品语言收口
-
-Preflight 不再暴露工程值，例如：
+下载回验报告新增：
 
 ```text
-回答模型 0
-AUTO
-whisper
-Skill Cards
-Stories
+source_sha
+tag_sha
 ```
 
-而是展示：
+除了 installer / portable SHA256 和 packaged smoke 之外，现在还可以证明“下载到的资产属于哪个源码快照”。
 
-- 实际配置的模型名称；
-- 用户可理解的语音识别/语言标签；
-- 中文产品术语；
-- 当前 Goal / Person / Session override 的来源关系。
+### 5. 自动发布器改成 CI-SHA 驱动
 
-### Next Focus 产品语言收口
-
-Next Focus 仍然可以在内部使用 rubric / priority / weight 做排序，但用户不再看到调试/评估器文案，例如：
+新增通用：
 
 ```text
-第 1.0 级（满级 4）
-岗位权重 18
+publish-current-on-green-main
 ```
 
-用户看到的是：
-
-- 为什么这是当前最值得做的事；
-- 它来自哪条真实 Gap / Reflection / Goal 要求；
-- 下一步可以做什么。
-
-### 公开产品文档与 Runtime 截图统一
-
-README / DEVELOPMENT / RELEASE / LIVE_UX / PREP_MOCK_REVIEW 已全部对齐当前 Goal-centered Interview OS。
-
-公开截图来自真实 v1.4 Windows packaged runtime evidence，包括：
-
-- Action Home；
-- Goal Room；
-- Practice；
-- Preflight；
-- Live Fast Cue；
-- Reflection；
-- Command Palette；
-- 390px Goal Prepare。
-
-旧 module-first Assist/Knowledge/Resume 截图生成器不再允许覆盖 README 产品媒体。
-
-### 最终设计收敛矩阵
-
-新增：
+逻辑：
 
 ```text
-reports/CHENGZHU_V1_3_R2_TO_V1_4_FINAL_DESIGN_CONVERGENCE.md
+main CI success for SHA X
+→ checkout SHA X
+→ read version from SHA X
+→ dispatch Release with source_sha=X
+→ Release builds SHA X
+→ tag points SHA X
 ```
 
-逐项映射：
+以后不需要为每个补丁版本复制一份“publish-vX.Y.Z”逻辑。
 
-- v1.3-R2 Appendix E 产品验收项；
-- v1.4 Engineering Definition of Done；
-- 真实实现文件；
-- 测试/Runtime/Release 证据；
-- 仍然必须保持为外部或真实用户验证的项目。
+### 6. CI 防回归
 
-## 保持不变的核心边界
+`scripts/check_release_version.py` 除了检查 frontend / desktop / lockfile / backend sidecar 版本一致，还检查：
+
+- Release workflow 是否接受 `source_sha`；
+- 是否使用 `CHENGZHU_RELEASE_SOURCE_SHA`；
+- 是否通过 `--target $sourceSha` 创建 tag；
+- auto-publisher 是否传入刚刚通过 CI 的 `workflow_run.head_sha`。
+
+删除这些保护会直接使 CI 失败。
+
+## 产品与设计
 
 v1.4.2 不改变：
 
-- Frozen InterviewPack；
-- Context Compiler authority；
-- Provenance / User Assertion / Session Statement；
-- Fast Cue before Deep；
-- Stream Truth Guard；
-- Human Assistance Policy；
-- Share Privacy default OFF；
-- Goal-centered IA；
-- Personal Conversation Intelligence Future Profile boundary。
+- Goal-centered IA
+- Action Home
+- Goal Room / Next Focus
+- Person Workspace / Fact Inbox
+- Quick Notes / Question Banks
+- Practice 3.0 / Panel / Rubrics
+- Content Coach × Delivery Coach
+- Preflight 3.0
+- Fast Cue before Deep
+- Pin / Nudge / Closing Mode
+- Overlay 3.0
+- Reflection → Next Focus
+- Local-first v1.4 validation
+- Personal Conversation Intelligence Future Profile boundary
 
-## 验证与发布门禁
-
-v1.4.2 继续要求：
-
-- backend / frontend / desktop 全量测试；
-- functional Playwright；
-- visual regression；
-- accessibility/e2e gates；
-- packaged smoke；
-- Windows installer + portable；
-- clean installer replay；
-- SHA256；
-- GitHub Release download-back；
-- 安装后 packaged smoke。
-
-只有这些门禁全部通过后才允许发布。
-
-此外 v1.4.2 新增 release-provenance gate：公开 tag 必须与本次 installer / portable 的构建源码 SHA 完全相同。
-
-## 真实用户边界
-
-仍然保留：
+## 仍然诚实保留的边界
 
 ```text
 REAL_USER_EVIDENCE_PENDING
+PMF_PROVEN = FALSE
+REAL_INTERVIEW_TRANSFER_PROVEN = FALSE
 ```
 
-v1.4.2 不声称：
+以及：
 
-```text
-PMF_PROVEN
-REAL_INTERVIEW_TRANSFER_PROVEN
-V1_4_REAL_VALIDATION_COMPLETE
-```
+- Windows 代码签名证书；
+- macOS signing / notarization；
+- native interactive multi-monitor Overlay proof；
+- public Human Coach relay；
+- 真实长期用户；
+- 真实付费 provider 的质量 / 延迟 / 成本矩阵；
+- 真实多小时会话。
 
-真实长期用户、真实 provider 质量/成本、交互式多显示器 Overlay、代码签名、macOS notarization、公共 Human Coach relay 仍属于外部证据。
+这些不是通过 synthetic 或 CI 可以制造出来的证据。
 
-## License
+## 升级建议
 
-MIT。第三方组件继续保留各自许可证，详见 `THIRD_PARTY_NOTICES.md`。
+请优先使用 v1.4.2 或更高版本。v1.4.1 的产品功能本身仍可运行，但其公开 tag 与发布二进制的源码 provenance 不一致，不再作为推荐的可复现发布基线。

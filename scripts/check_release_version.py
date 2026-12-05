@@ -83,20 +83,22 @@ def main() -> int:
         "scripts/render_published_release_body.py",
         "--notes-file $publishedBody",
         "CHENGZHU_PUBLISHED_STATUS_BEGIN",
-        "stable_review_authorization_b64:",
-        "scripts/verify_stable_release_authorization.py",
-        "VERIFIED_HUMAN_STABLE_RELEASE_REVIEW_GO",
-        "RELEASE_AUTHORIZATION.json",
-        "scripts/verify_stable_release_source.ps1",
-        "Stable v2+ exact green-main source gate",
+        "Stable v2 release approval gate",
+        "scripts/v2_stable_release_approval.py validate-committed",
+        "Stable main-CI invariant",
     ):
         if token not in release_workflow:
             errors.append(f"release workflow missing provenance invariant: {token}")
     required_publisher_tokens = [
         "github.event.workflow_run.head_sha",
         'gh workflow run release.yml --ref main -f publish=true -f source_sha="$SOURCE_SHA"',
-    ]
-    for token in required_publisher_tokens:
+        "RELEASE_NOTES_v$version.md",
+        "scripts/render_published_release_body.py",
+        "display truth normalized; nothing to dispatch",
+        "stable v2+ approval missing",
+        "scripts/v2_stable_release_approval.py validate-committed",
+        "Stable candidate main-CI invariant",
+    ):
         if token not in publisher_workflow:
             errors.append(f"auto-publisher missing exact-SHA invariant: {token}")
 

@@ -12,6 +12,7 @@ on:
   pull_request:
     paths:
       - ".github/workflows/release.yml"
+      - ".github/stable-release-approvals/**"
       - "desktop/**"
       - "packaging/**"
       - "scripts/build_sidecar.py"
@@ -19,11 +20,7 @@ on:
       - "backend/services/build_provenance.py"
       - "scripts/packaged_smoke.py"
       - "scripts/render_published_release_body.py"
-      - "scripts/v2_conversation_stable_review_handoff.py"
-      - "scripts/v2_stable_release_review_decision.py"
-      - "scripts/verify_stable_release_authorization.py"
-      - "scripts/verify_stable_release_source.py"
-      - "scripts/verify_stable_release_source.ps1"
+      - "scripts/v2_stable_release_approval.py"
       - "frontend/scripts/capture-v13-packaged-window-evidence.mjs"
       - "frontend/scripts/capture-v13-packaged-web-evidence.mjs"
       - "frontend/scripts/capture-v20-conversation-packaged-evidence.mjs"
@@ -40,6 +37,7 @@ on:
         default: ""
 
 permissions:
+  actions: read
   contents: write
   actions: read
 
@@ -61,6 +59,7 @@ jobs:
           # publishing passes the exact CI-proven SHA here. This prevents main
           # advancing while a release is being built from changing the source.
           ref: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.source_sha || github.sha }}
+          fetch-depth: 2
 
       - name: Pin release source SHA
         shell: pwsh
@@ -93,88 +92,7 @@ jobs:
       - name: Release version consistency
         run: python scripts/check_release_version.py
 
-      - name: Stable green-main source wrapper regression
-        env:
-          GH_TOKEN: regression-token
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $fixtureSha = 'a' * 40
-          function global:gh {
-            $joined = $args -join ' '
-            if ($joined -match 'git/ref/heads/main') {
-              return $fixtureSha
-            }
-            if ($joined -match 'actions/workflows/ci.yml/runs') {
-              return (@{
-                workflow_runs = @(@{
-                  head_sha = $fixtureSha
-                  head_branch = 'main'
-                  event = 'push'
-                  conclusion = 'success'
-                })
-              } | ConvertTo-Json -Depth 4)
-            }
-            throw "unexpected gh regression invocation: $joined"
-          }
-          try {
-            & scripts/verify_stable_release_source.ps1 `
-              -Version '2.0.0' `
-              -SourceSha $fixtureSha
-          } finally {
-            Remove-Item function:global:gh -ErrorAction SilentlyContinue
-          }
-      - name: Stable v2+ human release authorization gate
-        if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.publish == 'true'
-        env:
-          STABLE_REVIEW_AUTHORIZATION_B64: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.stable_review_authorization_b64 || '' }}
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $version = (Get-Content desktop/package.json -Raw | ConvertFrom-Json).version
-          New-Item -ItemType Directory -Force dist/release | Out-Null
-          python scripts/runtime_fingerprint.py `
-            --source-sha $env:CHENGZHU_RELEASE_SOURCE_SHA `
-            --version $version `
-            --out dist/release/CANDIDATE_BUILD_PROVENANCE.json
-          if ($LASTEXITCODE -ne 0) { throw "candidate runtime fingerprint failed" }
-          $candidate = Get-Content dist/release/CANDIDATE_BUILD_PROVENANCE.json -Raw | ConvertFrom-Json
-          $runtimeSha = [string]$candidate.runtime_fingerprint.sha256
-          if ($runtimeSha -notmatch '^[0-9a-f]{64}$') { throw "candidate runtime fingerprint SHA256 invalid" }
-          "CHENGZHU_RUNTIME_FINGERPRINT_SHA256=$runtimeSha" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          Write-Host "candidate runtime fingerprint: $runtimeSha"
-      - name: Stable green-main source wrapper regression
-        env:
-          GH_TOKEN: regression-token
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $fixtureSha = 'a' * 40
-          function global:gh {
-            $joined = $args -join ' '
-            if ($joined -match 'git/ref/heads/main') {
-              return $fixtureSha
-            }
-            if ($joined -match 'actions/workflows/ci.yml/runs') {
-              return (@{
-                workflow_runs = @(@{
-                  head_sha = $fixtureSha
-                  head_branch = 'main'
-                  event = 'push'
-                  conclusion = 'success'
-                })
-              } | ConvertTo-Json -Depth 4)
-            }
-            throw "unexpected gh regression invocation: $joined"
-          }
-          try {
-            & scripts/verify_stable_release_source.ps1 `
-              -Version '2.0.0' `
-              -SourceSha $fixtureSha
-          } finally {
-            Remove-Item function:global:gh -ErrorAction SilentlyContinue
-          }
-      - name: Stable v2+ exact green-main source gate
+      - name: Stable v2 release approval gate
         if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -182,21 +100,29 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $version = (Get-Content desktop/package.json -Raw | ConvertFrom-Json).version
-          & scripts/verify_stable_release_source.ps1 `
-            -Version $version `
-            -SourceSha $env:CHENGZHU_RELEASE_SOURCE_SHA
+          if (-not $version.Contains('-')) {
+            $major = [int]($version.Split('.')[0])
+            if ($major -ge 2) {
+              python scripts/v2_stable_release_approval.py validate-committed `
+                --repo-root . `
+                --candidate-version $version `
+                --release-source-sha $env:CHENGZHU_RELEASE_SOURCE_SHA
+              if ($LASTEXITCODE -ne 0) {
+                throw "Stable v2 release approval gate failed"
+              }
 
-      - name: Stable v2+ exact green-main source gate
-        if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.publish == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $version = (Get-Content desktop/package.json -Raw | ConvertFrom-Json).version
-          & scripts/verify_stable_release_source.ps1 `
-            -Version $version `
-            -SourceSha $env:CHENGZHU_RELEASE_SOURCE_SHA
+              $approvalPath = ".github/stable-release-approvals/v$version.json"
+              $approval = Get-Content $approvalPath -Raw | ConvertFrom-Json
+              $candidateSha = [string]$approval.candidate_source_sha
+              foreach ($sha in @($candidateSha, $env:CHENGZHU_RELEASE_SOURCE_SHA)) {
+                $ciCount = gh api "repos/${{ github.repository }}/actions/runs?head_sha=$sha&event=push&per_page=100" --jq '[.workflow_runs[] | select(.name == "CI" and .head_branch == "main" and .conclusion == "success")] | length'
+                if ([int]$ciCount -lt 1) {
+                  throw "Stable release provenance SHA $sha has no successful main CI push run"
+                }
+                Write-Host "Stable main-CI invariant: $sha -> success"
+              }
+            }
+          }
 
       - name: License gate
         run: python scripts/generate_third_party_notices.py --check

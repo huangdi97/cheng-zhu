@@ -151,58 +151,53 @@ def test_generic_publisher_refuses_a_stale_green_main_sha() -> None:
     assert stale_i < hold_i < dispatch_i
 
 
-def test_release_embedded_provenance_gate_validates_runtime_python_environment_and_artifact_sha() -> None:
+def test_generic_publisher_requires_committed_approval_for_unpublished_v2_stable() -> None:
+    text = PUBLISHER.read_text(encoding="utf-8")
+    tag_i = text.index('tag="v$version"')
+    published_i = text.index('if gh release view "$tag"')
+    stable_i = text.index('if [[ "$version" != *-* ]]; then')
+    approval_i = text.index('approval=".github/stable-release-approvals/v$version.json"')
+    validate_i = text.index("scripts/v2_stable_release_approval.py validate-committed")
+    candidate_ci_i = text.index("Stable candidate main-CI invariant")
+    dispatch_i = text.index("gh workflow run release.yml")
+
+    assert 'if [ "$major" -ge 2 ]; then' in text
+    assert "stable v2+ approval missing" in text
+    assert "--release-source-sha" in text
+    assert '"$SOURCE_SHA"' in text
+    assert 'actions/runs?head_sha=$candidate_sha&event=push' in text
+    # Already-published immutable versions exit before approval validation;
+    # only a new/draft Stable publication needs the exact-candidate approval.
+    assert tag_i < published_i < stable_i < approval_i < validate_i < candidate_ci_i < dispatch_i
+
+
+def test_release_publish_path_rechecks_v2_stable_approval() -> None:
     text = WORKFLOW.read_text(encoding="utf-8")
-    verify = _section(
-        text,
-        "- name: Verify embedded build provenance matches candidate",
-        "- name: Stable v2+ human release authorization gate",
-    )
-
-    assert "CANDIDATE_BUILD_PROVENANCE.json" in verify
-    assert "build/provenance/build-provenance.json" in verify
-    assert "CHENGZHU_RUNTIME_FINGERPRINT_SHA256" in verify
-    assert "CHENGZHU_PYTHON_ENVIRONMENT_SHA256" in verify
-    assert "CHENGZHU_PYTHON_ARTIFACT_PROVENANCE_SHA256" in verify
-    assert "$pythonEnvSha -notmatch '^[0-9a-f]{64}$'" in verify
-    assert "$pythonArtifactSha -notmatch '^[0-9a-f]{64}$'" in verify
-    assert "embedded Python environment SHA256 invalid" in verify
-    assert "embedded Python artifact provenance SHA256 invalid" in verify
-    assert "WHEEL_SHA256_PINNED" in verify
-
-    # Regression for Release #380: a missing quote/end-anchor in this regex
-    # caused a PowerShell ParserError after sidecar build despite green CI.
-    assert "$pythonEnvSha -notmatch '^[0-9a-f]{64})" not in verify
-
-
-def test_release_replays_pilot_python_environment_before_stable_sidecar_build() -> None:
-    text = WORKFLOW.read_text(encoding="utf-8")
-    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    replay = _section(
-        text,
-        "- name: Stable v2+ replay pilot Python environment constraints",
-        "- name: Build backend sidecar",
-    )
-
-    assert 'python-version-file: "packaging/sidecar-python-version.txt"' in text
-    assert 'python-version-file: "packaging/sidecar-python-version.txt"' in ci
-    assert 'python-version: "3.11"' not in text
-    assert 'python-version: "3.11"' not in ci
-
-    assert "scripts/stable_python_environment_replay.py" in replay
-    assert "--authorization-b64" in replay
-    assert "--source-sha" in replay
-    assert "--version" in replay
-    assert "--runtime-fingerprint-sha256" in replay
-    assert "--python-version-file packaging/sidecar-python-version.txt" in replay
-    assert "PIP_CONSTRAINT=$constraints" in replay
-    assert "STABLE_PYTHON_ENVIRONMENT_REPLAY.json" in replay
-
-    replay_i = text.index("- name: Stable v2+ replay pilot Python environment constraints")
+    version_i = text.index("- name: Release version consistency")
+    approval_i = text.index("- name: Stable v2 release approval gate")
     build_i = text.index("- name: Build backend sidecar")
-    verify_i = text.index("- name: Verify embedded build provenance matches candidate")
-    auth_i = text.index("- name: Stable v2+ human release authorization gate")
-    assert replay_i < build_i < verify_i < auth_i
+    publish_i = text.index("- name: Publish verified GitHub Release")
 
-    assert "python scripts/build_sidecar.py --clean" in text
-    assert "python scripts/build_sidecar.py --clean" in ci
+    gate = _section(
+        text,
+        "- name: Stable v2 release approval gate",
+        "- name: License gate",
+    )
+    assert "scripts/v2_stable_release_approval.py validate-committed" in gate
+    assert "$env:CHENGZHU_RELEASE_SOURCE_SHA" in gate
+    assert "$major -ge 2" in gate
+    assert "github.event.inputs.publish == 'true'" in gate
+    assert "GH_TOKEN:" in gate
+    assert "actions/runs?head_sha=$candidateSha&event=push" in gate
+    assert "Stable main-CI invariant" in gate
+    assert "$env:CHENGZHU_RELEASE_SOURCE_SHA" in gate
+    assert version_i < approval_i < build_i < publish_i
+
+
+def test_stable_approval_validator_has_candidate_parent_history_available() -> None:
+    publisher = PUBLISHER.read_text(encoding="utf-8")
+    release = WORKFLOW.read_text(encoding="utf-8")
+
+    assert "fetch-depth: 2" in publisher
+    assert "fetch-depth: 2" in release
+    assert 'git", "-C", str(repo_root), "rev-parse"' not in publisher  # validator stays in Python

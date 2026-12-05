@@ -962,9 +962,8 @@ PR #19 已全绿并合并。当前正在进入：
 5. 根据真实使用再决定六类 Profile 的专属行为优化优先级；
 6. 外部依赖按独立能力推进：
    - Calendar / Docs / Mail / project-tracker read connectors：必须遵循 [Connector Capability Contract](Chengzhu_v2.0-R1_CONNECTOR_CAPABILITY_CONTRACT.md)，默认空 registry / fail-closed；
-   - actual external execution：GitHub `issue.create`、Gmail `email.send`、Microsoft To Do `task.create` 与 Local Markdown `decision_log.write` 已有 concrete opt-in adapter；仍必须走 reviewed DraftAction → exact connection/target → capability re-check → second explicit Execute → audit。GitHub 已有 2026-10-11 专用测试账号 real replay，Google / Microsoft 仍需要 provider-specific real-account evidence；
-   - Decision Log execution 已由 Local Markdown / Obsidian `decision_log.write` provider 收口：root path 只由 opaque env reference 解析且不进入 product.db，canonical relative .md target + traversal/backslash/symlink fail-closed；
-   - MCP 仍只有 capability contract，没有 concrete adapter/auth/account runtime；
+   - actual external execution：GitHub `issue.create`、Gmail `email.send`、Microsoft To Do `task.create`、MCP `decision_log.write` 均已有 opt-in real adapter code；仍必须走 reviewed DraftAction → exact account/target → capability re-check → second explicit Execute → audit，且真实 provider 结果需要独立 runtime evidence；
+   - MCP concrete adapter 只实现 modern `2026-07-28` 的 fixed-tool `decision_log.write`；generic MCP read/tool execution 仍不因 catalog contract 自动成立；
    - participant automatic chat notice / watermark；
    - Organization / shared team truth registry；
    - code signing、macOS signing/notarization 等发布治理。

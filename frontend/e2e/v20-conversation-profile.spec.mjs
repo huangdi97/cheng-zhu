@@ -1823,7 +1823,7 @@ test.describe('v2.0 Conversation Profile', () => {
   })
 
 
-  test('Local Markdown turns an approved Decision Log Draft into an audited relative-path write', async ({ context, page }) => {
+  test('MCP decision-log provider fixes the tool at setup and requires an explicit external target', async ({ context, page }) => {
     const base = mocks()
     let connection = null
     let createBody = null
@@ -1837,22 +1837,24 @@ test.describe('v2.0 Conversation Profile', () => {
       apiOverrides: async (pathname, method, request) => {
         if (pathname === '/api/product/conversation/integrations/catalog') return {
           items: [{
-            provider_id: 'LOCAL_MARKDOWN',
-            label: 'Local Markdown / Obsidian',
+            provider_id: 'MCP',
+            label: 'Model Context Protocol',
             capabilities: ['decision_log.write'],
             read_capabilities: [],
             write_capabilities: ['decision_log.write'],
             external_kinds: [],
-            provider_scopes: { 'decision_log.write': 'local.filesystem.markdown.write' },
+            provider_scopes: { 'decision_log.write': 'server-defined' },
             identity_scopes: [],
-            sync: 'WRITE_ONLY_NO_SYNC',
+            sync: 'SERVER_DEFINED',
             setup: {
-              runtime_opt_in_env: 'CHENGZHU_LOCAL_MARKDOWN_CONNECTOR_ENABLE=1',
-              credential_ref_format: 'provider:local-markdown:env:<ENV_VAR>',
-              write_target: 'relative .md path under configured root (default decisions.md)',
-              secret_storage: 'NONE_ROOT_PATH_FROM_PROCESS_ENV',
-              read_support: 'NONE',
-              local_only: 'true',
+              runtime_opt_in_env: 'CHENGZHU_MCP_DECISION_LOG_CONNECTOR_ENABLE=1',
+              credential_ref_format: 'provider:mcp:env:<CONFIG_ENV>',
+              concrete_adapter_capabilities: 'decision_log.write',
+              protocol: '2026-07-28 Streamable HTTP',
+              write_target: 'explicit decision-log target',
+              tool_mapping: 'fixed in config env; frontend cannot choose arbitrary tool',
+              secret_storage: 'PROCESS_ENV_ONLY',
+              read_support: 'NONE_IN_CONCRETE_ADAPTER',
             },
             adapter_available: true,
           }],
@@ -1863,13 +1865,13 @@ test.describe('v2.0 Conversation Profile', () => {
         if (pathname === '/api/product/conversation/integrations/connections' && method === 'POST') {
           createBody = request.postDataJSON()
           connection = {
-            id: 'ccn-local-md',
-            provider_id: 'LOCAL_MARKDOWN',
+            id: 'ccn-mcp-decision-log',
+            provider_id: 'MCP',
             display_name: createBody.display_name,
             status: 'DISCONNECTED',
             auth_mode: 'OPAQUE_REFERENCE',
             granted_capabilities: ['decision_log.write'],
-            provider_scopes: ['local.filesystem.markdown.write'],
+            provider_scopes: ['server-defined'],
             account_hint: '',
             sync_cursor: '',
             sync_cursors: {},
@@ -1882,20 +1884,20 @@ test.describe('v2.0 Conversation Profile', () => {
           }
           return connection
         }
-        if (pathname === '/api/product/conversation/integrations/connections/ccn-local-md/verify' && method === 'POST') {
-          connection = { ...connection, status: 'CONNECTED', account_hint: 'vault', updated_at: 2 }
+        if (pathname === '/api/product/conversation/integrations/connections/ccn-mcp-decision-log/verify' && method === 'POST') {
+          connection = { ...connection, status: 'CONNECTED', account_hint: 'work-mcp', updated_at: 2 }
           return connection
         }
         if (pathname === '/api/product/conversation/draft-actions/cda-derived/execution' && method === 'POST') {
           requestBody = request.postDataJSON()
           execution = {
-            id: 'cce-local-md',
+            id: 'cce-mcp-decision-log',
             draft_action_id: 'cda-derived',
-            connection_id: connection.id,
+            connection_id: 'ccn-mcp-decision-log',
             capability: 'decision_log.write',
             operation: 'UPDATE_DECISION_LOG',
             target: requestBody.target,
-            idempotency_key: 'localmarkdownabcdef',
+            idempotency_key: 'mcpdecisionabcdef',
             status: 'PENDING',
             request: {
               title: 'Architecture Review · Decision Log Draft',
@@ -1911,19 +1913,17 @@ test.describe('v2.0 Conversation Profile', () => {
           }
           return execution
         }
-        if (pathname === '/api/product/conversation/integrations/executions/cce-local-md/execute' && method === 'POST') {
+        if (pathname === '/api/product/conversation/integrations/executions/cce-mcp-decision-log/execute' && method === 'POST') {
           executeCalls += 1
           execution = {
             ...execution,
             status: 'SUCCEEDED',
             response: {
-              provider_id: 'LOCAL_MARKDOWN',
-              external_id: 'local-markdown:abc123',
-              target: 'Projects/Alpha/Decisions.md',
-              deduplicated: false,
-              provider_idempotency: 'MARKER_IN_FILE',
-              reviewed_payload_unchanged: true,
-              content_sha256: 'fixture-sha256',
+              provider_id: 'MCP',
+              tool_name: 'chengzhu_update_decision_log',
+              target: 'architecture-decisions',
+              provider_result_type: 'complete',
+              provider_idempotency: 'UNVERIFIED_APPLICATION_ARGUMENT',
             },
             updated_at: 6,
             executed_at: 6,
@@ -1935,48 +1935,52 @@ test.describe('v2.0 Conversation Profile', () => {
     })
 
     await page.goto(`/#/conversation/spaces/${SPACE.id}/prepare`)
-    const setup = page.getByTestId('local-markdown-connector-setup')
+    const setup = page.getByTestId('mcp-decision-log-connector-setup')
     await expect(setup).toBeVisible()
-    await expect(setup.getByText(/reviewed Decision Log/)).toBeVisible()
-    await expect(setup.getByText(/不读取 vault、不索引本地文件/)).toBeVisible()
-    await expect(setup.getByText(/root path 不进入 product\.db/)).toBeVisible()
-    await page.getByLabel('Local Markdown root 环境变量名').fill('MY_DECISION_ROOT')
-    await page.getByRole('button', { name: '创建 Local Markdown 连接元数据' }).click()
+    await expect(setup.getByText(/reviewed decision-log write/)).toBeVisible()
+    await expect(setup.getByText(/2026-07-28 server\/discover \+ tools\/list/)).toBeVisible()
+    await expect(setup.getByText(/前端不能换成任意 MCP tool/)).toBeVisible()
+    await page.getByLabel('MCP Decision Log config 环境变量名').fill('MY_MCP_DECISION_CONFIG')
+    await page.getByRole('button', { name: '创建 MCP Decision Log 连接元数据' }).click()
 
-    expect(createBody.provider_id).toBe('LOCAL_MARKDOWN')
-    expect(createBody.granted_capabilities).toEqual(['decision_log.write'])
-    expect(createBody.credential_ref).toBe('provider:local-markdown:env:MY_DECISION_ROOT')
-    expect(JSON.stringify(createBody)).not.toContain('C:\\')
-    expect(JSON.stringify(createBody)).not.toContain('/Users/')
+    expect(createBody).toEqual({
+      provider_id: 'MCP',
+      display_name: 'MCP · decision-log write',
+      granted_capabilities: ['decision_log.write'],
+      provider_scopes: ['server-defined'],
+      credential_ref: 'provider:mcp:env:MY_MCP_DECISION_CONFIG',
+    })
+    expect(JSON.stringify(createBody)).not.toContain('tool_name')
+    expect(JSON.stringify(createBody)).not.toContain('bearer')
 
     await page.getByRole('button', { name: '验证连接' }).click()
     await expect(page.getByText('CONNECTED', { exact: true })).toBeVisible()
-    await expect(page.getByText(/Local Markdown root read\/write probe 已通过/)).toBeVisible()
+    await expect(page.getByText(/server\/discover \+ exact tools\/list schema 校验已通过/)).toBeVisible()
     await expect(page.getByRole('button', { name: 'Sync read-only snapshot' })).toHaveCount(0)
 
     await page.goto(`/#/conversation/spaces/${SPACE.id}/sessions`)
     await page.getByRole('button', { name: 'Continue' }).click()
     await page.getByRole('button', { name: 'Decision Log Draft' }).click()
-    await expect(page.getByText('Architecture Review · Decision Log Draft')).toBeVisible()
     await page.getByRole('button', { name: '确认草稿' }).click()
-    await page.getByLabel('外部执行连接').selectOption('ccn-local-md')
+    await page.getByLabel('外部执行连接').selectOption('ccn-mcp-decision-log')
 
-    const target = page.getByLabel('Local Markdown Decision Log 目标文件')
+    const target = page.getByLabel('MCP Decision Log 外部目标')
     await expect(target).toBeVisible()
-    await target.fill('../escape.md')
     await expect(page.getByRole('button', { name: '创建 Execution Request' })).toBeDisabled()
-    await target.fill('Projects/Alpha/Decisions.md')
-    await expect(page.getByRole('button', { name: '创建 Execution Request' })).toBeEnabled()
+    await target.fill('architecture-decisions')
     await page.getByRole('button', { name: '创建 Execution Request' }).click()
 
-    expect(requestBody).toEqual({ connection_id: 'ccn-local-md', target: 'Projects/Alpha/Decisions.md' })
+    expect(requestBody).toEqual({
+      connection_id: 'ccn-mcp-decision-log',
+      target: 'architecture-decisions',
+    })
     await expect(page.getByText('PENDING', { exact: true })).toBeVisible()
     expect(executeCalls).toBe(0)
 
     await page.getByRole('button', { name: '执行外部动作' }).click()
     await expect(page.getByText('SUCCEEDED', { exact: true })).toBeVisible()
-    await expect(page.getByText(/Projects\/Alpha\/Decisions\.md/)).toBeVisible()
-    await expect(page.getByText(/MARKER_IN_FILE/)).toBeVisible()
+    await expect(page.getByText(/chengzhu_update_decision_log/)).toBeVisible()
+    await expect(page.getByText(/architecture-decisions/)).toBeVisible()
     expect(executeCalls).toBe(1)
   })
 

@@ -1672,3 +1672,208 @@ PMF_PROVEN = FALSE
 ```
 
 This was a release-correctness freeze, not a new feature wave. beta.7 has completed the full exact-SHA release pipeline and is now the public Conversation Beta. Published beta.6 remains immutable historical provenance. beta.7 publication provenance: `docs/releases/V2_0_0_BETA_7_PUBLICATION_PROVENANCE.md`.
+
+
+---
+
+## Stable Policy v8 complete Stable-metric coverage closure · 2026-10-13
+
+beta.7 发布后继续对 real-pilot evidence path 做攻击式审计，发现一个 material evidence-correctness gap：Policy v7 能证明已提交 label 的 provenance，但仍让“哪些 event 最终被标注”决定 metric denominator。
+
+因此理论上存在多种 selection-bias 路径：
+
+```text
+frozen seed = full eligible product-event population
+
+independent review:
+  omit unfavorable objective events
+  → favorable subset can reach min_n
+
+self-report:
+  omit high-regret Guidance
+  omit unfavorable Session Outcome / Quick Debrief
+  → favorable subset can reach min_n
+
+multi-source metric:
+  choose only the more favorable allowed source/subset
+```
+
+当前源码修复为 Stable Policy v8：
+
+```text
+STABLE_PROMOTION_POLICY = v2.0-R1-stable-promotion-8
+STABLE_METRIC_COVERAGE_POLICY = COMPLETE_FROZEN_ELIGIBLE_POPULATION
+STABLE_METRIC_COVERAGE_CONTRACT = v2.0-R1-stable-metric-coverage-1
+REQUIRED_POPULATION_DERIVED_BEFORE_LABELS = TRUE
+OMITTED_REQUIRED_EVENT_METRIC = NO_GO
+NULL_REQUIRED_STABLE_LABEL = NO_GO
+DISALLOWED_LABEL_SOURCE = NO_GO
+UNRESOLVED_MULTI_SOURCE_DUPLICATE = NO_GO
+NUMERICAL_THRESHOLDS_CHANGED = FALSE
+MIN_N_CHANGED = FALSE
+PROFILE_FLOORS_CHANGED = FALSE
+CROSS_SESSION_USER_BINDING_CHANGED = FALSE
+METRIC_SAMPLE_UNIT_CHANGED = FALSE
+REAL_USER_VALIDATED = FALSE
+PMF_PROVEN = FALSE
+```
+
+Coverage applies to every Stable metric according to its frozen `allowed_label_sources`: self-report-only, independent-review-only, or either-source metrics all require complete frozen event×metric coverage before quality thresholds and `min_n` are evaluated.
+
+Public beta.7 remains immutable and still packages Policy v7. It remains a valid engineering/product Beta, but after this audit it is **not the canonical baseline for a new Stable-readiness evidence workspace**. New Stable evidence must use current Policy v8 source or a later prerelease explicitly packaging v8. This material evidence-correctness fix justifies the next prerelease cycle; it does not retroactively modify beta.7 assets or provenance.
+
+
+
+---
+
+## Stable Policy v8 complete-population coverage closure · 2026-10-13
+
+Post-beta.7 attack-style audit found a remaining Stable-evidence denominator defect:
+
+```text
+frozen eligible population exists
+→ only favorable rows are labeled
+→ labeled subset alone reaches min_n
+→ metric could pass
+```
+
+Current source closes this with:
+
+```text
+STABLE_PROMOTION_POLICY = v2.0-R1-stable-promotion-8
+STABLE_METRIC_COVERAGE_POLICY = COMPLETE_FROZEN_ELIGIBLE_POPULATION
+FROZEN_POPULATION_DERIVED_BEFORE_LABEL_VALUES = TRUE
+MISSING_REQUIRED_EVENT_METRIC_LABEL = FAIL_CLOSED
+NULL_REQUIRED_LABEL = FAIL_CLOSED
+DISALLOWED_ONLY_SOURCE = FAIL_CLOSED
+UNRESOLVED_DUPLICATE_SOURCE = FAIL_CLOSED
+
+NUMERICAL_THRESHOLDS_CHANGED_FROM_V7 = FALSE
+MIN_N_CHANGED_FROM_V7 = FALSE
+PROFILE_FLOORS_CHANGED_FROM_V7 = FALSE
+CROSS_SESSION_MIN_CHANGED_FROM_V7 = FALSE
+SINGLE_USER_SPACE_BINDING_CHANGED_FROM_V7 = FALSE
+UNIQUE_EVENT_SAMPLE_UNIT_CHANGED_FROM_V7 = FALSE
+
+CURRENT_PUBLIC_BETA = v2.0.0-beta.7
+CURRENT_PUBLIC_BETA = v2.0.0-beta.8
+CURRENT_PUBLIC_BETA_SOURCE_SHA = 9442e9891453aff3b1e482933056593b893f6288
+CURRENT_PUBLIC_PACKAGED_POLICY = v2.0-R1-stable-promotion-8
+
+PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW = FALSE
+V2_STABLE_RELEASE = FALSE
+REAL_USER_VALIDATED = FALSE
+PMF_PROVEN = FALSE
+```
+
+Policy v8 does not raise a maturity claim. It closes selection bias by requiring every eligible frozen event × metric pair in the Stable population to be completely labeled by at least one label source already allowed for that metric before thresholds and min_n are evaluated.
+
+beta.8 has now been published through the full exact-SHA Windows release path from `9442e9891453aff3b1e482933056593b893f6288`; public downloadable truth is beta.8 / Policy v8. **New** Stable-readiness workspaces should freeze Policy v8 (or later), not Policy v7. Publication provenance is recorded in `docs/releases/V2_0_0_BETA_8_PUBLICATION_PROVENANCE.md`.
+
+
+---
+
+## Stable evaluator toolchain provenance closure · 2026-10-13
+
+beta.8 publication之后继续审计 real-pilot evidence path，发现一个独立于 Policy v8 的可复现性缺口：workspace 已冻结 policy bytes / cohort / seed / self-report，但没有冻结执行 human aggregation 与 Stable-readiness 的 evaluator implementation。若未来工具实现改变，旧 workspace 可能在同一 evidence 输入上被新版代码重算，却无法从 evaluation manifest 看出 evaluator 已漂移。
+
+当前 post-beta.8 source 收口为：
+
+```text
+PILOT_WORKSPACE_CONTRACT = v2.0-R1-pilot-workspace-5
+PILOT_TOOLCHAIN_FINGERPRINT_CONTRACT = v2.0-R1-pilot-toolchain-1
+POLICY_VERSION = v2.0-R1-stable-promotion-8
+TOOLCHAIN_FILES_FROZEN = 6
+FINALIZE_ON_TOOLCHAIN_DRIFT = FAIL_CLOSED
+EVALUATE_ON_TOOLCHAIN_DRIFT = FAIL_CLOSED
+EVALUATION_MANIFEST_RECORDS_TOOLCHAIN = TRUE
+BETA_8_CONTAINS_WORKSPACE_V5 = FALSE
+REAL_USER_VALIDATED = FALSE
+PMF_PROVEN = FALSE
+```
+
+冻结文件包括 workspace orchestrator、label seed、self-report exporter、human eval、pilot manifest builder 与 stable-readiness evaluator。历史 v4 workspace 不做原地“升级”；需要按旧证据继续重放时必须使用对应历史 toolchain，或用当前源码创建一个新的 v5 workspace。
+
+该修复只关闭 evaluator implementation provenance，不修改 Policy v8 的 threshold / min_n / cohort / profile / label-source / complete-coverage 规则，也不抬高产品成熟度。公开 beta.8 仍保持 immutable；workspace v5 需要后续 prerelease 才能成为新的 packaged/operator baseline。
+
+
+---
+
+## beta.9 evaluator-toolchain provenance release candidate · 2026-10-13
+
+beta.8 已公开打包 Stable Policy v8，但其发布 SHA 不包含随后完成的 Pilot Workspace v5 evaluator-toolchain fingerprint。
+
+当前候选状态：
+
+```text
+CURRENT_PUBLIC_BETA = v2.0.0-beta.8
+CURRENT_PUBLIC_BETA_SOURCE_SHA = 9442e9891453aff3b1e482933056593b893f6288
+CURRENT_PUBLIC_PACKAGED_POLICY = v2.0-R1-stable-promotion-8
+
+NEXT_BETA_CANDIDATE = v2.0.0-beta.9
+CANDIDATE_STABLE_POLICY = v2.0-R1-stable-promotion-8
+CANDIDATE_PILOT_WORKSPACE_CONTRACT = v2.0-R1-pilot-workspace-5
+CANDIDATE_TOOLCHAIN_FINGERPRINT_CONTRACT = v2.0-R1-pilot-toolchain-1
+
+TOOLCHAIN_FILES_FROZEN = 6
+FINALIZE_ON_TOOLCHAIN_DRIFT = FAIL_CLOSED
+EVALUATE_ON_TOOLCHAIN_DRIFT = FAIL_CLOSED
+HISTORICAL_WORKSPACE_IN_PLACE_UPGRADE = FORBIDDEN
+
+NUMERICAL_THRESHOLDS_CHANGED_FROM_BETA8 = FALSE
+MIN_N_CHANGED_FROM_BETA8 = FALSE
+PROFILE_FLOORS_CHANGED_FROM_BETA8 = FALSE
+STABLE_METRIC_COVERAGE_CHANGED_FROM_BETA8 = FALSE
+
+PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW = FALSE
+V2_STABLE_RELEASE = FALSE
+REAL_USER_VALIDATED = FALSE
+PMF_PROVEN = FALSE
+```
+
+beta.9 的存在理由是 **evaluator reproducibility / provenance**，不是功能扩张。只有 beta.9 exact green main SHA 完成 Windows build、clean-install、draft download-back、SHA256、downloaded-install replay、public tag/source invariant、prerelease channel 与 post-publish provenance gate 后，才允许把公开 Beta truth 从 beta.8 改写为 beta.9。
+
+
+---
+
+## Beta.9 evaluator-provenance publication closure · 2026-10-13
+
+After beta.8 packaged Stable Policy v8, a post-publication audit found a separate reproducibility gap: frozen cohort/policy/seed evidence could still be re-evaluated by a later-changed evaluator implementation without proving toolchain drift.
+
+That source-side gap is now packaged and published:
+
+```text
+PUBLIC_BETA_TAG = v2.0.0-beta.9
+PUBLIC_BETA_SOURCE_SHA = 146db913a4467e179d547b37fc006753f64655bb
+PUBLIC_BETA_PRERELEASE = TRUE
+PUBLIC_BETA_DRAFT = FALSE
+STABLE_LATEST = v1.4.2
+
+MAIN_CI_1021 = SUCCESS
+RELEASE_RUN_328 = SUCCESS
+TAG_SOURCE_INVARIANT = PASS
+PACKAGED_UI_EVIDENCE = PASS
+CLEAN_INSTALL_REPLAY = PASS
+DOWNLOAD_BACK_SHA256 = PASS
+POST_PUBLISH_VERIFICATION = PASS
+
+STABLE_PROMOTION_POLICY = v2.0-R1-stable-promotion-8
+PILOT_WORKSPACE_CONTRACT = v2.0-R1-pilot-workspace-5
+PILOT_TOOLCHAIN_FINGERPRINT_CONTRACT = v2.0-R1-pilot-toolchain-1
+EVALUATOR_TOOLCHAIN_SHA256_FREEZE = TRUE
+TOOLCHAIN_DRIFT = FAIL_CLOSED
+```
+
+beta.9 makes evaluator implementation provenance part of the frozen pilot workspace. It does **not** prove reviewer identity/independence, participant consent, real-user value, Stable readiness or PMF.
+
+Current maturity boundary:
+
+```text
+PRODUCT_VALIDATION_INFRA_COMPLETE = TRUE
+PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW = FALSE
+V2_STABLE_RELEASE = FALSE
+REAL_USER_VALIDATED = FALSE
+PMF_PROVEN = FALSE
+```
+
+The canonical next action is **new authorized Project Sync / Design Review pilot evidence on beta.9**, not another feature-driven prerelease. Publication provenance: `docs/releases/V2_0_0_BETA_9_PUBLICATION_PROVENANCE.md`.

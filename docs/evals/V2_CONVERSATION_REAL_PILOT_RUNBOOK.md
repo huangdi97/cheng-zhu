@@ -1,8 +1,8 @@
 # Chengzhu v2 Real Pilot Operator Runbook
 
-**Status**: BETA.7 PUBLISHED · REAL-PILOT OPERATOR WORKFLOW · STABLE POLICY v7  
-**Public Beta**: v2.0.0-beta.7  
-**Published source/tag SHA**: `dc2188cd6b796b5dca9baf0eac2372da7be5bbf2`  
+**Status**: BETA.9 PUBLISHED · REAL-PILOT OPERATOR WORKFLOW · STABLE POLICY v8 · WORKSPACE v5  
+**Public Beta**: v2.0.0-beta.9  
+**Published source/tag SHA**: `146db913a4467e179d547b37fc006753f64655bb`  
 **Stable v2**: NOT CLAIMED  
 **REAL_USER_VALIDATED**: FALSE  
 **PMF_PROVEN**: FALSE
@@ -15,9 +15,9 @@ It does not change any release or evidence claim by itself.
 
 ## 1. Preconditions
 
-Use the published `v2.0.0-beta.7` runtime/source with product schema >= v12.
+Use the published `v2.0.0-beta.9` runtime/source with product schema >= v12 for new Stable-readiness pilots.
 
-The currently published participant-facing/runtime product is `v2.0.0-beta.7`, which packages Stable Policy v7. New Stable-readiness pilot workspaces should therefore freeze Policy v7 directly from beta.7/current source; historical workspaces initialized under older policies remain historical evidence and must not be rewritten. This runbook represents an operator workflow, not ordinary participant-facing Conversation UI, and its availability does not turn structurally selectable Sessions into authorized real use.
+The currently published participant-facing/runtime product is `v2.0.0-beta.9`. It packages Stable Policy v8 **and** Pilot Workspace contract v5 / evaluator-toolchain fingerprint contract v1. Policy v8 requires complete frozen Stable metric population coverage across self-report, independent-review, and metrics that allow either source, while retaining the v7 same-user longitudinal Space binding. Workspace v5 additionally freezes the SHA256 of the evaluator implementation used at initialization and fails closed on later toolchain drift. beta.8 remains immutable historical prerelease evidence and must not be rewritten as containing workspace-v5 toolchain provenance. Historical workspaces remain historical evidence; do not upgrade their frozen policy/evaluator semantics in place. Create a fresh beta.9 workspace for new Stable review. This runbook represents an operator workflow, not ordinary participant-facing Conversation UI, and its availability does not turn structurally selectable Sessions into authorized real use.
 
 Required launch profiles:
 
@@ -404,11 +404,11 @@ A separate release review must still verify current main, current packaged artif
 
 ## 12.1 Freeze the Stable release-review handoff
 
-After beta.7 publication:
+After beta.9 publication:
 
 ```text
-PUBLIC_BETA = v2.0.0-beta.7
-PUBLIC_BETA_SOURCE_SHA = dc2188cd6b796b5dca9baf0eac2372da7be5bbf2
+PUBLIC_BETA = v2.0.0-beta.9
+PUBLIC_BETA_SOURCE_SHA = 146db913a4467e179d547b37fc006753f64655bb
 PILOT_RUNTIME_AVAILABLE = TRUE
 PILOT_EVIDENCE_CAPTURE_RUNTIME = TRUE
 AUTHORIZED_PILOT_MANIFEST_BUILDER = TRUE
@@ -423,7 +423,9 @@ REAL_USER_VALIDATED = FALSE
 PMF_PROVEN = FALSE
 ```
 
-Publication provenance: `docs/releases/V2_0_0_BETA_7_PUBLICATION_PROVENANCE.md`.
+Publication provenance: `docs/releases/V2_0_0_BETA_9_PUBLICATION_PROVENANCE.md`.
+
+Workspace contract v5 and evaluator-toolchain SHA256 provenance are now **published beta.9 truth**. beta.8 remains immutable historical evidence and must not be rewritten as containing that later change.
 
 
 ### Finalize 的双重 cohort revalidation

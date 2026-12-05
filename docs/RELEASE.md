@@ -27,9 +27,11 @@ Current channel truth:
 
 ```text
 Stable Latest = v1.4.2
-Conversation Beta Published = v2.0.0-beta.7
-Published Beta tag/source SHA = dc2188cd6b796b5dca9baf0eac2372da7be5bbf2
-Published Beta packaged Stable Policy = v2.0-R1-stable-promotion-7
+Conversation Beta Published = v2.0.0-beta.9
+Published Beta tag/source SHA = 146db913a4467e179d547b37fc006753f64655bb
+Published Beta packaged Stable Policy = v2.0-R1-stable-promotion-8
+Published Pilot Workspace Contract = v2.0-R1-pilot-workspace-5
+Published Toolchain Fingerprint Contract = v2.0-R1-pilot-toolchain-1
 V2_BETA_PRERELEASE_PUBLISHED = TRUE
 Stable v2 = NOT CLAIMED
 PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW = FALSE
@@ -37,7 +39,11 @@ REAL_USER_VALIDATED = FALSE
 PMF_PROVEN = FALSE
 ```
 
-Published beta.7 provenance is recorded in `docs/releases/V2_0_0_BETA_7_PUBLICATION_PROVENANCE.md`. beta.7 is the **Stable-evidence correctness** prerelease. It was published from exact green main/tag SHA `dc2188cd6b796b5dca9baf0eac2372da7be5bbf2` through main CI #992 and Release run #324 after dependency-security, Backend/Frontend/Desktop gates, Windows build, packaged UI evidence, clean-install replay, installed-layout smoke, draft download-back, SHA256 verification, final publish, Release-page truth regression, Stable-Latest preservation, public tag/source equality and post-publish verification-artifact upload all completed successfully. It retains beta.6's real-pilot operationalization stack and packages **Stable Policy v7**: a qualifying longitudinal Space must contain >=3 authorized Sessions all bound to the same pseudonymous `user_ref`; mixed-user Spaces fail closed. Numerical quality thresholds, min_n values, profile floors, label-source rules and the unique-event-per-metric sample unit remain unchanged. beta.6 / beta.5 / beta.4 / beta.3 remain immutable historical releases and must not be rewritten as containing beta.7 changes. The original beta.7 release-notes asset was authored pre-publication and remains immutable; the generated published-status block plus beta.7 publication provenance are authoritative for current publication state.
+Published beta.9 provenance is recorded in `docs/releases/V2_0_0_BETA_9_PUBLICATION_PROVENANCE.md`. beta.9 is the current **public** Stable-evidence reproducibility prerelease. It packages Stable Policy v8 plus Pilot Workspace contract v5 / toolchain fingerprint contract v1, so new Stable-readiness workspaces freeze the evaluator implementation SHA256 set as well as cohort/policy/seed evidence. beta.9 was published from exact green main SHA `146db913a4467e179d547b37fc006753f64655bb` after CI #1021 and Release #328 completed successfully; Stable Latest remains `v1.4.2`.
+
+beta.8 / beta.7 / beta.6 / beta.5 / beta.4 / beta.3 remain immutable historical prereleases. Do not rewrite older workspaces/releases as if they had workspace-v5 evaluator-toolchain provenance.
+
+beta.8 was published from exact green main/tag SHA `9442e9891453aff3b1e482933056593b893f6288` through main CI #1015 and Release run #326 after dependency-security, Backend/Frontend/Desktop gates, Windows build, packaged UI evidence, clean-install replay, installed-layout smoke, draft download-back, SHA256 verification, final publish, Release-page truth regression, Stable-Latest preservation, tag/source equality and post-publish verification-artifact upload all completed successfully. It retains beta.7's single-user cross-session Space binding and further packages **Stable Policy v8** complete frozen eligible-population coverage. Numerical quality thresholds, min_n values and profile floors remain unchanged. beta.7 / beta.6 / beta.5 / beta.4 / beta.3 remain immutable historical releases and must not be rewritten as containing beta.8 changes.
 
 The generic publisher is `.github/workflows/publish-current-version-on-green-main.yml`. It reads the version from the exact green main SHA and dispatches `release.yml` against that immutable SHA. Historical version-specific publishers may remain for release provenance; they must no-op when the current version does not match their pinned version.
 

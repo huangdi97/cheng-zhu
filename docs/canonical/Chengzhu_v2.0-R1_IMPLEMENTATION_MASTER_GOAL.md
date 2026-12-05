@@ -767,7 +767,7 @@ PR 合并后至少要有：
 
 ## Public Conversation Beta Prerelease Gate
 
-`v2.0.0-beta.2`、`v2.0.0-beta.3`、`v2.0.0-beta.4`、`v2.0.0-beta.5` 与 `v2.0.0-beta.6` 均按同一 exact-SHA / clean-install / download-back / provenance 门禁公开为 prerelease；后续 Beta 不能因为版本递增而降低门禁：
+`v2.0.0-beta.2`、`v2.0.0-beta.3` 与 `v2.0.0-beta.4` 均按同一 exact-SHA / clean-install / download-back / provenance 门禁公开为 prerelease；后续 Beta 不能因为版本递增而降低门禁：
 
 - exact green main SHA；
 - Windows installer + portable；
@@ -787,12 +787,12 @@ PR 合并后至少要有：
 
 ```text
 V2_BETA_PRERELEASE_PUBLISHED = TRUE
-PUBLISHED_BETA_TAG = v2.0.0-beta.6
-PUBLISHED_BETA_SOURCE_SHA = 38a70b719b2d5b0c9e8273e6a908fed9229ab706
+PUBLISHED_BETA_TAG = v2.0.0-beta.4
+PUBLISHED_BETA_SOURCE_SHA = 0e1d89ad381a93c1dcd9725418d9cbd5b3c71fcc
 STABLE_LATEST = v1.4.2
 ```
 
-beta.6 已于 2026-10-12 从 exact green main/tag SHA `38a70b719b2d5b0c9e8273e6a908fed9229ab706` 公开为 GitHub Prerelease。Main CI #980 与 Release run #318 均 SUCCESS；Release 完成 Backend/Frontend/Desktop、Windows build、packaged UI evidence、clean-install、draft download-back、downloaded asset SHA256、downloaded installer replay、packaged smoke、prerelease channel、Stable Latest 保持、tag/source invariant、post-publish verification regression 与 verification artifact upload。beta.6 继承 beta.5 已发布的 schema v10–v12 Pilot Evidence Bridge、retention/auto-runtime provenance、dependency-security hardening，并进一步将 Quick Debrief、Stable Promotion Policy v6、authorized pilot workspace、privacy-minimized Session inventory、WAL/TOCTOU selected-cohort provenance、frozen independent-review seed binding 与 unique-event-per-metric sample unit enforcement纳入当前公开 prerelease。详见 `docs/releases/V2_0_0_BETA_6_PUBLICATION_PROVENANCE.md`。这些能力使真实 pilot 更可执行/可审计，但仍不证明真实用户价值、reviewer 身份/独立性或 PMF。beta.5 / beta.4 / beta.3 继续作为不可变历史发布 provenance 保留。
+beta.4 已于 2026-10-11 从 exact green main SHA `0e1d89ad381a93c1dcd9725418d9cbd5b3c71fcc` 公开为 GitHub Prerelease。Release run #304 完成 Windows build/test、clean-install、draft download-back、downloaded asset SHA256、downloaded installer replay、packaged smoke、prerelease channel、Stable Latest 保持、tag/source invariant 与 post-publish verification regression；公开 tag/source 精确一致。beta.4 已把 schema v10–v12 Pilot Evidence Bridge、Direct Question provenance、feedback retention integrity 与 auto-runtime Guidance/SILENT provenance 带入可安装包。详见 `docs/releases/V2_0_0_BETA_4_PUBLICATION_PROVENANCE.md`。beta.3 原始 post-publish PowerShell 缺陷保留在其历史 provenance 中。
 
 仍不允许：
 

@@ -27,15 +27,8 @@ Current channel truth:
 
 ```text
 Stable Latest = v1.4.2
-Conversation Beta Published = v2.0.0-beta.10
-Published Beta tag/source SHA = a6a673326f64e1b6b78e06992e1e2a196bab9076
-Published Beta packaged Stable Policy = v2.0-R1-stable-promotion-8
-Published Pilot Workspace Contract = v2.0-R1-pilot-workspace-7
-Published Toolchain Contract = v2.0-R1-pilot-toolchain-3
-Published Runtime Baseline Contract = v2.0-R1-pilot-runtime-baseline-2
-Published Python Artifact Provenance Contract = v2.0-R1-python-artifact-provenance-1
-Published Stable Replay Contract = v2.0-R1-stable-python-environment-replay-2
-Published Stable Review Handoff Contract = v2.0-R1-stable-review-handoff-4
+Conversation Beta Published = v2.0.0-beta.4
+Published Beta tag/source SHA = 0e1d89ad381a93c1dcd9725418d9cbd5b3c71fcc
 V2_BETA_PRERELEASE_PUBLISHED = TRUE
 Stable v2 = NOT CLAIMED
 PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW = FALSE
@@ -43,13 +36,7 @@ REAL_USER_VALIDATED = FALSE
 PMF_PROVEN = FALSE
 ```
 
-Published beta.10 provenance is recorded in `docs/releases/V2_0_0_BETA_10_PUBLICATION_PROVENANCE.md`. beta.10 is the current **public** Stable-runtime reproducibility prerelease. It was published from exact green main/tag SHA `a6a673326f64e1b6b78e06992e1e2a196bab9076` after main CI #1074 and Windows Release #404 both completed successfully; Stable Latest remains `v1.4.2`.
-
-beta.10 packages Stable Policy v8 together with Pilot Workspace v7 / Toolchain v3 / Runtime Baseline v2, schema v13 packaged runtime provenance, exact Python 3.13.16 environment, exact wheel artifact-set SHA256 provenance/replay, fail-closed Stable handoff, explicit human Stable-review authorization controls and current-green-main publication equality. New canonical Stable-readiness pilots should start from beta.10 (or a later prerelease that explicitly preserves/elevates these contracts). beta.9 and earlier releases remain immutable historical baselines and must not be retroactively relabeled as containing beta.10 capture-time runtime/artifact provenance.
-
-beta.8 / beta.7 / beta.6 / beta.5 / beta.4 / beta.3 remain immutable historical prereleases. Do not rewrite older workspaces/releases as if they had workspace-v5 evaluator-toolchain provenance.
-
-beta.8 was published from exact green main/tag SHA `9442e9891453aff3b1e482933056593b893f6288` through main CI #1015 and Release run #326 after dependency-security, Backend/Frontend/Desktop gates, Windows build, packaged UI evidence, clean-install replay, installed-layout smoke, draft download-back, SHA256 verification, final publish, Release-page truth regression, Stable-Latest preservation, tag/source equality and post-publish verification-artifact upload all completed successfully. It retains beta.7's single-user cross-session Space binding and further packages **Stable Policy v8** complete frozen eligible-population coverage. Numerical quality thresholds, min_n values and profile floors remain unchanged. beta.7 / beta.6 / beta.5 / beta.4 / beta.3 remain immutable historical releases and must not be rewritten as containing beta.8 changes.
+Published beta.4 provenance is recorded in `docs/releases/V2_0_0_BETA_4_PUBLICATION_PROVENANCE.md`. beta.4 was published from exact green main SHA `0e1d89ad381a93c1dcd9725418d9cbd5b3c71fcc` through Release run #304 after the Windows build/test, clean-install, draft download-back, downloaded-asset SHA256 verification, downloaded-installer replay, packaged smoke, prerelease-channel, Stable-Latest-preservation, tag/source and post-publish verification-metadata regression gates all completed successfully. The earlier beta.3 post-publish PowerShell defect remains documented in its own provenance file as historical release evidence.
 
 The generic publisher is `.github/workflows/publish-current-version-on-green-main.yml`. It reads the version from the exact green main SHA and dispatches `release.yml` against that immutable SHA. Historical version-specific publishers may remain for release provenance; they must no-op when the current version does not match their pinned version.
 

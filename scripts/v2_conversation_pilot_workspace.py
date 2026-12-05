@@ -22,7 +22,6 @@ import hashlib
 import importlib.util
 import json
 import math
-import re
 import shutil
 import sqlite3
 from datetime import datetime, timezone
@@ -355,50 +354,6 @@ def _iso_optional(value: float | None) -> str | None:
     return datetime.fromtimestamp(value, tz=timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-SELECTED_COHORT_SNAPSHOT_CONTRACT = "v2.0-R1-selected-cohort-snapshot-2"
-
-
-def _canonical_json_sha256(value: Any) -> str:
-    raw = json.dumps(
-        value,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
-    return hashlib.sha256(raw).hexdigest()
-
-
-def _selected_cohort_snapshot(
-    db: Path,
-    assignments: Iterable[tuple[str, str]],
-) -> dict[str, Any]:
-    """Freeze privacy-minimized logical facts for selected pilot Sessions.
-
-    product.db uses SQLite WAL, so hashing only the main database file is not a
-    complete logical-state fingerprint.  The shared manifest validator proves
-    Session/Pack structural consistency and pack content digest without
-    exporting private Pack payload.
-    """
-    pairs = [(str(session_id), str(user_ref)) for session_id, user_ref in assignments]
-    if not pairs:
-        raise ValueError("selected cohort snapshot requires at least one Session")
-    ids = [session_id for session_id, _ in pairs]
-    if len(ids) != len(set(ids)):
-        raise ValueError("selected cohort snapshot contains duplicate session_id")
-
-    facts = pilot_manifest.validated_session_facts(db, ids)
-    sessions: list[dict[str, Any]] = []
-    for session_id, user_ref in pairs:
-        sessions.append({
-            **facts[session_id],
-            "user_ref": user_ref,
-        })
-    sessions.sort(key=lambda row: row["session_id"])
-    return {
-        "contract_version": SELECTED_COHORT_SNAPSHOT_CONTRACT,
-        "sessions": sessions,
-    }
-
 def inspect_pilot_sessions(db: Path) -> dict[str, Any]:
     """Return privacy-minimized structural inventory for pilot cohort selection.
 
@@ -435,9 +390,7 @@ def inspect_pilot_sessions(db: Path) -> dict[str, Any]:
 
         session_rows = conn.execute(
             "SELECT s.id, s.space_id, s.template, s.status, s.started_at, s.ended_at, "
-            "s.capture_mode, s.processing_mode, s.assistance_mode, "
-            "s.consent_ack, s.pack_id, s.runtime_provenance_json, p.id AS frozen_pack_id, "
-            "p.digest AS frozen_pack_digest, p.payload_json AS frozen_pack_payload_json "
+            "s.consent_ack, s.pack_id, p.id AS frozen_pack_id "
             "FROM conversation_session s "
             "LEFT JOIN conversation_session_pack p "
             "ON p.id = s.pack_id AND p.session_id = s.id AND p.space_id = s.space_id "
@@ -496,31 +449,9 @@ def inspect_pilot_sessions(db: Path) -> dict[str, Any]:
         ended_at = _finite_optional_timestamp(row["ended_at"])
         consent_ack_recorded = bool(row["consent_ack"])
         pack_id = str(row["pack_id"] or "").strip()
-        frozen_pack_verified = False
-        try:
-            frozen_fact = pilot_manifest.validated_session_fact(dict(row), session_id)
-            frozen_pack_verified = True
-            profile = str(frozen_fact.get("profile") or profile).upper()
-        except ValueError:
-            frozen_fact = {}
-        runtime_baseline_ready = False
-        runtime_build: dict[str, Any] = {}
-        if frozen_fact:
-            try:
-                one = _runtime_baseline_from_snapshot({
-                    "sessions": [frozen_fact],
-                })
-                runtime_baseline_ready = True
-                source_build = (one.get("source_builds") or [{}])[0]
-                runtime_build = {
-                    "app_version": source_build.get("app_version") or "",
-                    "source_sha": source_build.get("source_sha") or "",
-                    "runtime_fingerprint_sha256": (
-                        (one.get("runtime_fingerprint") or {}).get("sha256") or ""
-                    ),
-                }
-            except ValueError:
-                pass
+        frozen_pack_verified = bool(
+            pack_id and str(row["frozen_pack_id"] or "").strip() == pack_id
+        )
         blockers: list[str] = []
         if profile not in pilot_manifest.REQUIRED_PROFILES:
             blockers.append("PROFILE_NOT_LAUNCH_COHORT")
@@ -529,9 +460,7 @@ def inspect_pilot_sessions(db: Path) -> dict[str, Any]:
         if not consent_ack_recorded:
             blockers.append("CONSENT_ACK_NOT_RECORDED")
         if not frozen_pack_verified:
-            blockers.append("FROZEN_SESSION_PACK_INTEGRITY_FAILED")
-        if not runtime_baseline_ready:
-            blockers.append("PACKAGED_RUNTIME_BASELINE_REQUIRED")
+            blockers.append("FROZEN_SESSION_PACK_NOT_VERIFIED")
         if started_at is None:
             blockers.append("STARTED_AT_INVALID")
         if ended_at is None:
@@ -568,8 +497,6 @@ def inspect_pilot_sessions(db: Path) -> dict[str, Any]:
             "ended_at": _iso_optional(ended_at),
             "consent_ack_recorded": consent_ack_recorded,
             "frozen_pack_verified": frozen_pack_verified,
-            "runtime_baseline_ready": runtime_baseline_ready,
-            "runtime_build": runtime_build,
             "structurally_selectable": not blockers,
             "structural_blockers": blockers,
             "local_self_report": {

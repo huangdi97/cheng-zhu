@@ -266,8 +266,6 @@ If any frozen policy/draft/selected-cohort snapshot hash has changed, finalizati
 
 Finalization also recomputes the selected cohort's logical structure from current SQLite rows and requires exact equality with the frozen snapshot. Unrelated new Sessions or WAL activity are allowed; changes to a selected Session's Space/profile/status/start/end/consent or Frozen Session Pack identity/digest（并重新计算 payload canonical digest 校验 stored digest） are rejected.
 
-If cohort membership, selected Session structure or attestations must change, create a new workspace instead of rewriting the old one.
-
 ## 8. Run the evidence gate
 
 After independent review files are complete:
@@ -328,32 +326,6 @@ The reviewer binding proves only that the human label is attached to a real froz
 
 This is tamper-evident local provenance, not a cryptographic identity/authorization system.
 
-## 9.1 Packaged Python artifact provenance
-
-For current-source Stable-readiness evidence, package versions alone are insufficient.
-
-The prerelease packaged build must freeze:
-
-```text
-Python exact patch version
-+ normalized pip freeze name==version set
-+ one wheel filename + SHA256 per installed distribution
-```
-
-Pilot Workspace v7 requires all selected Sessions to share the same environment SHA **and** the same artifact-set SHA. Same package versions with different wheel bytes are treated as different runtime baselines.
-
-Stable build replay uses hash-checking requirements:
-
-```text
---require-hashes
---only-binary :all:
---no-cache-dir
-```
-
-The Stable release authorization is bound to the pilot artifact-set SHA and the release workflow independently recomputes the built artifact-set SHA before publication.
-
-This is build reproducibility provenance, not package-signature verification, reviewer identity verification, real-user evidence or PMF.
-
 ## 10. Retention interaction
 
 Guidance/Silence feedback follows its Guidance target lifecycle.
@@ -402,7 +374,7 @@ REAL_USER_VALUE_UNIVERSALLY_PROVEN = TRUE
 
 A separate release review must still verify current main, current packaged artifacts, privacy/security incidents, installer provenance, rollback and release notes.
 
-## 12.1 Freeze the Stable release-review handoff
+## 13. Current product truth
 
 After beta.9 publication:
 
@@ -412,11 +384,9 @@ PUBLIC_BETA_SOURCE_SHA = 146db913a4467e179d547b37fc006753f64655bb
 PILOT_RUNTIME_AVAILABLE = TRUE
 PILOT_EVIDENCE_CAPTURE_RUNTIME = TRUE
 AUTHORIZED_PILOT_MANIFEST_BUILDER = TRUE
-PILOT_WORKSPACE_ORCHESTRATOR = AVAILABLE
-PILOT_SESSION_INVENTORY = PRIVACY_MINIMIZED
-PUBLIC_BETA_PACKAGED_STABLE_POLICY = v2.0-R1-stable-promotion-7
-CURRENT_OPERATOR_STABLE_POLICY = v2.0-R1-stable-promotion-7
-PRODUCT_VALIDATION_INFRA_COMPLETE = TRUE
+PILOT_WORKSPACE_ORCHESTRATOR = SOURCE_SIDE
+PILOT_SESSION_INVENTORY = SOURCE_SIDE_PRIVACY_MINIMIZED
+STABLE_POLICY = v2.0-R1-stable-promotion-5
 PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW = FALSE
 V2_STABLE_RELEASE = FALSE
 REAL_USER_VALIDATED = FALSE

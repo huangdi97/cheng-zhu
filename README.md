@@ -136,15 +136,10 @@ Conversation Home
 当前能力边界：
 - Conversation MANUAL + explicit-start AUTO Screen Context 已实现；AUTO 不随 Session 静默启动，并要求用户报告 consent/allowance + transparency plan；
 - Conversation `PRIVATE_OVERLAY` 已有桌面 runtime：Start 时验证 Electron content protection，Live 可见，End 恢复会话前默认；Web fallback fail-closed；best-effort only，不承诺“不可检测”；
-- Conversation Human Coach 已有真实 runtime：仅在 frozen policy = `HUMAN_ALLOWED` 且记录 transparency plan 时允许；Live 中显式生成一次性、session-scoped 教练链接，逐项授权 transcript / AI Guidance / frozen Session Context；helper 不读取 Interview Resume/JD；建议标记为 `HUMAN_COACH` 且 `is_evidence=false`，Session 结束/删除自动 revoke；runtime 可用且已进入 beta.2 public prerelease，仍不等于 stable v2 或真实用户验证；
-- beta.2 public prerelease 已包含 frozen Profile Playbooks、auditable Expression Plan、explicit-start AUTO Screen Context、verified desktop Share Privacy 与 Conversation Human Coach；release tag 精确指向 `cac605edf413ec248babf02ea9f73da708d156f8`，且 Stable Latest 仍为 v1.4.2；
-- GitHub project tracker / issue provider：真实 adapter code 已存在，默认关闭；需 `CHENGZHU_GITHUB_CONNECTOR_ENABLE=1` + opaque env credential ref；`project.read` 可 Sync immutable issue snapshots，reviewed `CREATE_ISSUE_DRAFT` 可进入两阶段 `issue.create`；2026-10-11 已在专用私有测试仓库完成真实账号 replay（read snapshot → frozen Pack → reviewed draft → second Execute → exactly one issue），但这不代表任意用户账户已连接；
-- Google Calendar provider：真实只读 adapter code 已存在，默认关闭；需 `CHENGZHU_GOOGLE_CALENDAR_CONNECTOR_ENABLE=1` + opaque env credential ref；native sync token / immutable snapshots / explicit Next Session import 已实现；历史 revision 仅审计、上游改期/取消显式显示 drift；没有真实 Google account/runtime replay 前不得宣称已连接；
-- Google Drive / Docs provider：真实只读 adapter code 已存在，默认关闭；需 `CHENGZHU_GOOGLE_DRIVE_CONNECTOR_ENABLE=1` + opaque env credential ref；显式 folder full refresh、immutable DOCUMENT snapshots、content availability / partial-content truth 已实现；没有真实 Google account/runtime replay 前不得宣称已连接；
-- Gmail send-only provider：真实 adapter code 已存在，默认关闭；需 `CHENGZHU_GOOGLE_MAIL_CONNECTOR_ENABLE=1` + opaque env credential ref；最小 scope = `openid + email + gmail.send`，只支持 reviewed `FOLLOWUP_EMAIL_DRAFT → email.send`，不读 inbox、不实现 `mail.read`；`gmail.send` 属 Google Sensitive scope，公共/稳定 provider 仍需适用的 OAuth consent / app verification；没有真实 Google account/runtime replay 前不得宣称邮件已发出；
-- Microsoft To Do provider：真实 `task.create` adapter code 已存在，默认关闭；需 `CHENGZHU_MICROSOFT_TODO_CONNECTOR_ENABLE=1` + opaque env credential ref；最小 delegated permission = `Tasks.ReadWrite`，只支持 reviewed `CREATE_TASK_DRAFT → task.create`，不读 Outlook Mail / Calendar / OneDrive、不做 To Do background sync；没有真实 Microsoft account/runtime replay 前不得宣称已连接或已创建真实 Task；
-- MCP provider 仍未配置真实 adapter/auth/account runtime；
-- external Decision Log provider execution 仍无真实 provider；当前真实 write adapter code 为 GitHub `issue.create`、Gmail `email.send` 与 Microsoft To Do `task.create`，均要求第二次显式 Execute；各 provider 的真实账号结果仍需独立 runtime evidence；
+- Conversation Human Coach 已有真实 runtime：仅在 frozen policy = `HUMAN_ALLOWED` 且记录 transparency plan 时允许；Live 中显式生成一次性、session-scoped 教练链接，逐项授权 transcript / AI Guidance / frozen Session Context；helper 不读取 Interview Resume/JD；建议标记为 `HUMAN_COACH` 且 `is_evidence=false`，Session 结束/删除自动 revoke；runtime 可用不等于 beta.2 已发布、stable v2 或真实用户验证；
+- beta.2 candidate 还包含 frozen Profile Playbooks、auditable Expression Plan、explicit-start AUTO Screen Context 与 verified desktop Share Privacy；这些能力仍要通过 beta.2 exact-SHA Release gate 才能升级成 public prerelease truth；
+- Calendar / Docs / Mail / project tracker connector runtime；
+- actual external email/task/issue write-back；
 - v2 packaged stable release；
 - real-user / PMF evidence。
 

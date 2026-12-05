@@ -823,7 +823,7 @@ PACKAGED_CONVERSATION_EVIDENCE_PROVEN = PENDING
 
 ## Public Conversation Beta Prerelease Gate
 
-`v2.0.0-beta.2` 与 `v2.0.0-beta.3` 均按同一 exact-SHA / clean-install / download-back / provenance 门禁公开为 prerelease；后续 Beta 不能因为版本递增而降低门禁：
+`v2.0.0-beta.2` 只允许在以下条件同时成立时发布：
 
 - exact green main SHA；
 - Windows installer + portable；
@@ -960,19 +960,16 @@ PR #19 已全绿并合并。当前正在进入：
 
 当前下一阶段按顺序是：
 
-1. 使用已经公开发布的 `v2.0.0-beta.2` 进行 local dogfood，优先 Project Sync / Design Review；
-2. 进行真实 Project Sync / Design Review 小规模使用；
-3. 用现有 human-label tooling 标注 Recall Precision、Opportunity Precision、Interruption Regret、Useful Silence、continuity value 与 cognitive load；
-4. 只有真实证据满足门槛后，才决定是否进入 stable v2 发布门禁；
-5. 根据真实使用再决定六类 Profile 的专属行为优化优先级；
-6. 外部依赖按独立能力推进：
-   - Calendar / Docs / Mail / project-tracker read connectors：必须遵循 [Connector Capability Contract](Chengzhu_v2.0-R1_CONNECTOR_CAPABILITY_CONTRACT.md)，默认空 registry / fail-closed；
-   - actual external execution：GitHub `issue.create`、Gmail `email.send`、Microsoft To Do `task.create` 已有 opt-in real adapter code；仍必须走 reviewed DraftAction → exact account/target → capability re-check → second explicit Execute → audit，且真实账号结果需要 provider-specific runtime evidence；
-   - Decision Log execution 仍没有 concrete provider；
-   - MCP 仍只有 capability contract，没有 concrete adapter/auth/account runtime；
-   - participant automatic chat notice / watermark；
-   - Organization / shared team truth registry；
-   - code signing、macOS signing/notarization 等发布治理。
-7. stable v2 不再使用“感觉可以了”作为升级条件：真实 pilot + human-label 指标先通过 [Stable Promotion Evidence Gate](Chengzhu_v2.0-R1_STABLE_PROMOTION_GATE.md)，再进入独立 release review；PASS 不等于 PMF。
+1. 先让 `v2.0.0-beta.2` 的 PR CI + Windows Release preflight 在 exact final head 全绿；
+2. 合并后由 exact green main SHA 发布 GitHub Prerelease，保持 v1.4.2 为 Stable Latest；
+3. 用该可下载安装包进行 local dogfood；
+4. 真实 Project Sync / Design Review 小规模使用；
+5. 收集 human-labeled Guidance / missed-moment / continuity evidence；
+6. 根据真实证据再决定是否继续投入：
+   - Human Coach 的 packaged/real-session evidence；
+   - Private Overlay；
+   - Calendar / Docs / Mail / project-tracker connectors；
+   - actual external write-back；
+   - Presentation / 1:1 / Client Call / Negotiation 专属行为优化。
 
 后四类不是“源码里再补几个字段就能完成”的缺口，而是需要真实 runtime、外部权限或真实用户证据才能合法升级状态。

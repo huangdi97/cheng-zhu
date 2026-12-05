@@ -35,7 +35,7 @@ REAL_CONVERSATION_USER_EVIDENCE_PENDING = TRUE
 PMF_PROVEN = FALSE
 ```
 
-`RUNTIME_AVAILABLE` 只说明存在真实 route / persistence / UI / runtime path。当前公开 Conversation Beta 已推进到 **`v2.0.0-beta.10`**，于 2026-10-17 从 exact source/tag SHA `a6a673326f64e1b6b78e06992e1e2a196bab9076` 发布；Stable Latest 仍为 `v1.4.2`。beta.10 已把 schema v13 packaged runtime provenance、Stable Policy v8、Pilot Workspace v7 / Toolchain v3 / Runtime Baseline v2、exact Python 3.13.16 与 wheel-artifact SHA256 replay 打进公开下载。历史 beta.2 仍是早期公开里程碑，但不再代表当前 Beta。以上仍不等于 stable v2，也不等于真实用户价值已经验证。
+`RUNTIME_AVAILABLE` 只说明存在真实 route / persistence / UI / runtime path。当前主线已经进一步具备 Windows packaged Conversation Beta engineering evidence 与独立 screenshot evidence，因此允许进入 `v2.0.0-beta.2` prerelease candidate；这仍不等于 stable v2，也不等于真实用户价值已经验证。
 
 ---
 
@@ -763,17 +763,7 @@ REAL_CONVERSATION_USER_EVIDENCE_PENDING = TRUE
 PMF_PROVEN = FALSE
 ```
 
-PR #27 已实现独立 Conversation packaged-runtime gate，但在该 PR 的 CI + Release Windows job 最终通过前，`PACKAGED_CONVERSATION_EVIDENCE_PROVEN` 仍是 PENDING。
-
-PR #27 gate 直接覆盖：
-- built sidecar 中的 product.db latest schema；
-- Space → Session → Preflight → frozen Pack → reviewed Decision/Open Thread → Continue / History / Diagnostics；
-- packaged sidecar restart 后 Conversation persistence；
-- real packaged BrowserWindow 的 Conversation Home / Space / Prepare / Decisions / Live / History；
-- BrowserWindow 被 hosted runner 阻塞时的 packaged sidecar + packaged frontend-dist fallback；
-- 后续 clean-install / installed-layout / download-back 对同一 `packaged_smoke.py` 的复用。
-
-即使 PR #27 全绿并合并，也仍需真正发布 verified v2 artifact + release provenance 才能声明 `V2_PRODUCTIZED_RELEASE=TRUE`。
+`v2.0.0-beta.2` 必须通过与 stable 相同的 exact-SHA / installer / portable / SHA256 / download-back / provenance gate，并以 GitHub `prerelease=true, latest=false` 发布。只有 public prerelease 真正完成后，才允许写 `V2_BETA_PRERELEASE_PUBLISHED = TRUE`。Stable v2 仍保留独立门禁。
 
 ---
 
@@ -792,11 +782,10 @@ PR #19 合并后的最终仓库审计只关闭**不依赖外部系统、Windows 
 
 以下仍保持 external/productization gate，不得为了“全做完”伪实现：
 
-- MCP adapter + server/auth runtime；Microsoft To Do adapter 已存在，但真实 Microsoft account replay 仍是 external gate；
-- Google Calendar / Google Drive / Gmail / Microsoft To Do 的真实账户 authorization / real provider replay；GitHub 专用测试账号 replay 已 PASS，但任意用户连接仍必须逐账户验证；
-- external Calendar/meeting discovery；
+- Calendar / Mail / Docs / project tracker connector；
+- OS notification/discovery；
 - Human Coach real-session evidence；
-- cross-provider real external action evidence（GitHub test-account issue.create 已有真实证据；其余 provider success 仍必须来自各自真实 adapter/account）；
+- actual external write-back execution；
 - participant auto chat notice / watermark；
 - Windows v2 stable packaged release；
 - real-user validation。

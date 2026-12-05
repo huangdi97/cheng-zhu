@@ -1,9 +1,9 @@
 # Chengzhu v2 Conversation Connector Capability Contract
 ## Post-beta.2 Capability Registry + Audited Integration Boundary
 
-**状态**：DESIGN COMPLETE / CAPABILITY REGISTRY AVAILABLE / INTEGRATION BOUNDARY IMPLEMENTED / GITHUB ADAPTER OPT-IN CANDIDATE  
+**状态**：DESIGN COMPLETE / CAPABILITY REGISTRY AVAILABLE / INTEGRATION BOUNDARY CANDIDATE  
 **适用**：Calendar / Docs / Mail / project tracker / MCP / reviewed external write-back  
-**主线边界**：PR #61 已合入 main（merge commit `72e810c1`）；当前 GitHub real adapter 在 `feat/chengzhu-v2-github-provider`，合并前不声明真实账户可用
+**实现 PR**：#61（current-main rebuild；合并前不声明 stable runtime）
 
 ---
 
@@ -100,27 +100,18 @@ Conversation truth
 | Provider | Capabilities |
 | --- | --- |
 | Google Calendar | calendar.read |
-| Gmail | email.send（send-only；mail.read 未实现） |
+| Gmail | mail.read / email.send |
 | Google Drive / Docs | docs.read |
-| Microsoft To Do (Graph) | task.create only |
-| Local Markdown / Obsidian | decision_log.write only |
+| Microsoft Graph | calendar.read / mail.read / docs.read / project.read / email.send / task.create |
 | GitHub | project.read / issue.create |
 | MCP | server-defined subset of canonical capability vocabulary |
 
-默认仍然是：
+默认：
 
 ```text
+adapter_available = false
 connected account = 0
 ```
-
-GitHub 与 Google Calendar adapter 代码可随应用发布，但都必须显式 opt-in：
-
-```text
-CHENGZHU_GITHUB_CONNECTOR_ENABLE=1
-CHENGZHU_GOOGLE_CALENDAR_CONNECTOR_ENABLE=1
-```
-
-才注册为 `adapter_available=true`。Gmail / Drive / Microsoft / MCP 当前仍不能仅凭 catalog 条目冒充真实 adapter。
 
 ---
 
@@ -131,16 +122,16 @@ Catalog provider 的 scope 必须由 granted capability 推导，并保存为最
 示例：
 
 ```text
-calendar.read → Google calendar.events.readonly
+calendar.read → Google calendar.readonly
 mail.read     → Gmail readonly
 email.send    → Gmail send
 
-task.create   → Microsoft Tasks.ReadWrite
-decision_log.write → local.filesystem.markdown.write
+calendar.read → Microsoft Calendars.Read
+mail.read     → Microsoft Mail.Read
+email.send    → Microsoft Mail.Send
 
 project.read  → GitHub Issues: read
 issue.create  → GitHub Issues: write
-project.read + issue.create → GitHub Issues: write
 ```
 
 对于 catalog provider：
@@ -154,37 +145,6 @@ server-defined
 ```
 
 Chengzhu 不伪造 MCP scope。
-
----
-
-## 5.1 Google Calendar native read contract
-
-当前 `GOOGLE_CALENDAR` concrete adapter 只实现：
-
-```text
-calendar.read
-→ CALENDAR_EVENT immutable snapshots
-```
-
-关键约束：
-
-- access token 只通过 `provider:google-calendar:env:<ENV_VAR>` 解析；
-- Verify 只做一页只读 probe，不偷偷执行 full sync；
-- initial sync 使用 Google Events 原生分页并获得最后一页 `nextSyncToken`；
-- HTTP 410 只重置 `calendar.read` cursor 并执行一次 full resync；
-- cursor 与显式 `calendar_id` 绑定，禁止跨 calendar 复用 token；
-- complete change set 超过 Chengzhu 当前 500 snapshot 安全上限时整次失败，不推进 token；
-- cancelled event 保留为 immutable external observation；
-- event snapshot 仍是 `REFERENCE_SOURCE`，不自动升级 Decision / Commitment / Deadline；
-- 同一 external event 的历史 revision 继续保留审计，但只有 latest revision 可被新导入；
-- 已导入 Session 遇到后续 reschedule/cancel 时保持本地冻结值，同时显式标记 `SOURCE_DRIFT / CANCELLED_UPSTREAM`；
-- all-day event 不伪造 UTC midnight；`focusTime / outOfOffice / workingLocation` 不能导入为 Conversation Session；
-- provider timezone 会进入 time semantics；
-- future、non-cancelled、latest-revision meeting-like event 只有用户显式点击“作为下一场”后才创建本地 UPCOMING Session；
-- 导入后 provider 后续变化不静默改写已创建 Session。
-
-实现说明：
-[Google Calendar Conversation Connector](../architecture/GOOGLE_CALENDAR_CONVERSATION_CONNECTOR.md)
 
 ---
 
@@ -221,20 +181,12 @@ credential_ref_present = true / false
 ```text
 create connection metadata
 → DISCONNECTED
-→ verify adapter + credential reference + configured capability contract + provider identity health
+→ verify adapter + credential + scope + capability + health
 → CONNECTED
 → DISCONNECTED / ERROR / REVOKED
 ```
 
 不提供“UI 直接把 status 改成 CONNECTED”的接口。
-
-`CONNECTED` 表示 provider account identity / credential health 已验证；它不等于“任意目标资源的 capability 已证明”。对需要显式 target 的 provider（当前 GitHub / Google Calendar / Google Drive）：
-
-- `project.read` 在真实 Sync 到具体 `owner/repo` 时证明；
-- `calendar.read` 在真实 Sync 到具体 `calendar_id` 时证明；
-- `docs.read` 在真实 folder probe + 完整 refresh 时证明；
-- `issue.create` 在 reviewed + second explicit Execute 的真实 provider 响应时证明；
-- 不使用 account-level health probe 冒充 target-level capability proof。
 
 Revoke：
 
@@ -266,8 +218,6 @@ Preflight 冻结：
 - safe account hint；
 - blocked reasons；
 - explicit selected connector snapshot ids。
-
-Start 必须先执行一次最新 Preflight/health + context fingerprint 校验，然后把**这次已经验证并进入 fingerprint 的 connector runtime 原样冻结到 Session Pack**。freeze_pack 不得再独立 resolve 第二套 provider health 结果，否则 Preview 与 Pack 可能发生 TOCTOU 漂移。
 
 No placeholder provider.
 
@@ -467,14 +417,7 @@ Provider unhealthy、credential 被撤销或 capability 不再存在时：
 
 ## 16. Privacy / sanitization
 
-Connector snapshot 的 external id / title / excerpt / provider hash / metadata，以及 execution response 都必须做 value-level / key-level secret sanitization。
-
-Reviewed DraftAction 进入 Execution Request 时也必须先生成 provider-safe payload：
-
-- secret/token-shaped value 不得进入 execution audit 的 request；
-- 不得原样发给 provider；
-- audit 中冻结 `outbound_redaction_applied = true/false`；
-- 若发生脱敏，第二次显式 Execute 前 UI 必须让用户看到“实际外发 payload 与本地 Draft 可能不同”。
+Connector snapshot metadata 与 execution response 必须递归清洗敏感 key。
 
 Provider URL 只保留：
 
@@ -548,49 +491,9 @@ CONNECTED
 
 ---
 
-## 19.5 GitHub real provider
-
-首个真实 provider 采用 GitHub REST：
-
-```text
-project.read
-→ GET /repos/{owner}/{repo}/issues
-→ filter pull_request rows
-→ immutable ISSUE snapshot
-→ explicit Space selection
-→ Session Pack freeze
-
-CREATE_ISSUE_DRAFT
-→ APPROVED
-→ exact GitHub connection
-→ explicit owner/repo target
-→ Execution Request
-→ second Execute
-→ POST /repos/{owner}/{repo}/issues
-→ provider ok=true / FAILED / UNKNOWN_OUTCOME
-```
-
-安全约束：
-
-- fine-grained PAT 最小权限只需 Issues read/write；
-- token 不进入 product.db，不进入前端，不进入 export；
-- product.db 只保存 `provider:github:env:<ENV_VAR>`；
-- verify 时真实调用 `/user`；
-- Sync 与 write target 都必须显式填写 `owner/repo`；
-- GitHub issues endpoint 返回的 Pull Request 必须过滤；
-- provider 5xx / transport failure 继续走 UNKNOWN_OUTCOME，不自动 retry；
-- issue body 带 Chengzhu execution marker，便于 provider-side reconciliation；
-- 没有真实 token/account/runtime evidence 时，禁止声明 `GITHUB_ACCOUNT_CONNECTED = TRUE`。
-
-实现与使用说明见：
-
-- [GitHub Conversation Connector](../architecture/GITHUB_CONVERSATION_CONNECTOR.md)
-
----
-
 ## 20. 当前 repo truth
 
-PR #61 + GitHub provider + Calendar provider 合并后，repo engineering truth 允许声明：
+PR #61 合并后允许声明：
 
 ```text
 CONNECTOR_CAPABILITY_CONTRACT = IMPLEMENTED
@@ -599,8 +502,6 @@ EXTERNAL_INTEGRATION_BOUNDARY = IMPLEMENTED
 IMMUTABLE_EXTERNAL_SNAPSHOT_PATH = IMPLEMENTED
 REVIEWED_TWO_STEP_EXECUTION_BOUNDARY = IMPLEMENTED
 AMBIGUOUS_EXTERNAL_OUTCOME_GUARD = IMPLEMENTED
-GITHUB_PROVIDER_ADAPTER = RUNTIME_AVAILABLE_OPT_IN
-GOOGLE_CALENDAR_PROVIDER_ADAPTER = RUNTIME_AVAILABLE_OPT_IN
 ```
 
 仍禁止在缺少真实 adapter/account/runtime evidence 时声明：
@@ -608,19 +509,16 @@ GOOGLE_CALENDAR_PROVIDER_ADAPTER = RUNTIME_AVAILABLE_OPT_IN
 ```text
 MAIL_CONNECTOR_AVAILABLE = TRUE
 DOCS_CONNECTOR_AVAILABLE = TRUE
-CALENDAR_ACCOUNT_CONNECTED = TRUE
-PROJECT_TRACKER_ACCOUNT_CONNECTED = TRUE
+PROJECT_TRACKER_CONNECTOR_AVAILABLE = TRUE
 GOOGLE_ACCOUNT_CONNECTED = TRUE
 MICROSOFT_ACCOUNT_CONNECTED = TRUE
-REAL_MICROSOFT_TASK_CREATE_PROVEN = TRUE
-ARBITRARY_USER_GITHUB_ACCOUNT_CONNECTED = TRUE
+GITHUB_ACCOUNT_CONNECTED = TRUE
 MCP_SERVER_CONNECTED = TRUE
-ALL_PROVIDER_REAL_EXTERNAL_ACTION_EVIDENCE = TRUE
+REAL_EXTERNAL_ACTION_EVIDENCE = TRUE
 ```
 
 进一步实现细节见：
 
 - [Conversation Integration Boundary](../architecture/CONVERSATION_INTEGRATION_BOUNDARY.md)
-- [Google Drive Conversation Connector](../architecture/GOOGLE_DRIVE_CONVERSATION_CONNECTOR.md)
 
 外部 provider 真正接线后，仍需独立 adapter tests、授权 evidence、runtime replay 与 external result evidence。

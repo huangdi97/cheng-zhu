@@ -528,94 +528,6 @@ reviewed output evidence
 
 ---
 
-# 12.5 Profile-specific Playbook Runtime
-
-六个 Conversation Profile 不再只区别于名称、default mode 与 Guidance allowlist。
-
-每个 Profile 现在都有冻结的 `Profile Playbook`：
-
-- success conditions；
-- priority truth types；
-- Prepare prompts；
-- closing objective；
-- explicit boundaries。
-
-Runtime 闭环：
-
-```text
-Template
-→ Prepare Playbook
-→ Frozen Session Pack
-→ Live Session Pulse
-→ Continue Reviewed Outcome Evidence
-```
-
-Continue 只统计各 Profile priority truth type 中**经过 review 的真实输出**，并显式声明：
-
-```text
-reviewed output evidence
-!= meeting-quality score
-!= success score
-!= real-user validation
-```
-
-当前 Playbook：
-
-- Project Sync：Status / Commitment / Task / Risk / OpenQuestion / Deadline / Decision；
-- Design Review：Decision / Proposal / Objection / Risk / Assumption / OpenQuestion / Metric；
-- Presentation / Q&A：Metric / Status / Decision / OpenQuestion / Commitment；
-- 1:1：Commitment / OpenQuestion / Status / Risk / Decision；
-- Client Call：OpenQuestion / Commitment / Risk / Decision / Status / Metric；
-- Negotiation：Proposal / Objection / Decision / Commitment / Risk / OpenQuestion。
-
-这关闭了“模板只是共享 runtime 名字不同”的纯仓库设计缺口，但仍不等于 profile-specific real-user behavior validated。
-
----
-
-# 12.5 Profile-specific Playbook Runtime
-
-六个 Conversation Profile 不再只区别于名称、default mode 与 Guidance allowlist。
-
-每个 Profile 现在都有冻结的 `Profile Playbook`：
-
-- success conditions；
-- priority truth types；
-- Prepare prompts；
-- closing objective；
-- explicit boundaries。
-
-Runtime 闭环：
-
-```text
-Template Picker
-→ Prepare Playbook
-→ Frozen Session Pack
-→ Live Session Pulse
-→ Continue Reviewed Outcome Evidence
-```
-
-Continue 只统计各 Profile priority truth type 中**经过 review 的真实输出**，并显式声明：
-
-```text
-reviewed output evidence
-!= meeting-quality score
-!= success score
-!= real-user validation
-```
-
-当前 Playbook：
-
-- Project Sync：Status / Commitment / Task / Risk / OpenQuestion / Deadline / Decision；
-- Design Review：Decision / Proposal / Objection / Risk / Assumption / OpenQuestion / Metric；
-- Presentation / Q&A：Metric / Status / Decision / OpenQuestion / Commitment；
-- 1:1：Commitment / OpenQuestion / Status / Risk / Decision；
-- Client Call：OpenQuestion / Commitment / Risk / Decision / Status / Metric；
-- Negotiation：Proposal / Objection / Decision / Commitment / Risk / OpenQuestion。
-
-这关闭了“模板只是共享 runtime 名字不同”的纯仓库设计缺口，但仍不等于 profile-specific real-user behavior validated。
-
----
-
 # 13. Profile Maturity
 
 | Profile | Shared runtime | Launch wedge | Specialized behavior validated | Stable v2 release | Real-user validated |
@@ -643,10 +555,12 @@ reviewed output evidence
 | Conversation AUTO Screen Context | RUNTIME_AVAILABLE | policy 允许 ≠ 自动启动；Live 二次显式 start；ACTIVE/OFF THE RECORD 可见；consent/transparency user-report gate；同帧去重/限频/连续错误 fail-stop；raw image 不持久化；frozen vision route；Session/Space lifecycle 强制 stop |
 | Conversation Human Coach | RUNTIME_AVAILABLE | Conversation-specific session kind/target + frozen HUMAN_ALLOWED policy + transparency gate + per-field permissions + helper-side session scoping + Interview Resume/JD isolation + advice-only audit + lifecycle revoke；beta.2 public prerelease / real-session evidence 仍是独立发布/用户证据门禁 |
 | Conversation Private Overlay / Share Privacy | RUNTIME_AVAILABLE_DESKTOP | 复用 Electron `setContentProtection`，但由 Conversation Session Policy 显式请求；Start 前临时启用并验证 runtime proof，Pack 冻结 verified state，Live 显示 ACTIVE/UNKNOWN，End 后恢复会话前全局默认；Web fallback fail-closed；best-effort only，不声称安全/隐身/不可检测 |
-| Integration Boundary / connector provenance | RUNTIME_AVAILABLE | schema v8；provider capability + least-privilege scope；opaque credential ref；explicit snapshot selection；Pack freeze；retention/export；无 token/secret 入 product.db |
-| Concrete Google / Microsoft / GitHub / MCP adapters + OAuth provisioning | EXTERNAL_NOT_CONFIGURED | provider dependency；默认没有真实 adapter/credential，不能用 placeholder 伪装 |
-| Reviewed external execution boundary | RUNTIME_AVAILABLE | APPROVED Draft → Execution Request → second explicit Execute → idempotency/provider result audit；缺 connection/scope/adapter 时 BLOCKED |
-| Actual task/email/issue/decision-log provider execution | EXTERNAL_NOT_CONFIGURED | 只有真实 adapter 执行并返回 SUCCEEDED 才能宣称外部动作成功 |
+| Connector capability contract / registry | RUNTIME_AVAILABLE · NO PROVIDER BY DEFAULT | capability registry 默认空且 fail-closed；只回答 capability truth |
+| Local scheduled Conversation reminder | RUNTIME_AVAILABLE_DESKTOP | 只读取 Chengzhu 内手工排期的 UPCOMING Session；用户显式 opt-in；默认提前 10 分钟；通知不泄露 Session/Space 标题；点击进入对应 Space Prepare；不等于 Calendar connector |
+| External Integration Boundary | PR #61 CANDIDATE | schema v9：opaque credential ref、CONNECTED account、Space-scoped immutable snapshot、Chengzhu canonical hash、per-capability sync cursor、exact grant、retention/export、Execution Request / audit、UNKNOWN_OUTCOME reconciliation；默认无 adapter |
+| Calendar / Mail / Docs / project tracker provider | NOT CONFIGURED | external dependency；catalog/contract 已定义，但没有真实 adapter/auth/account/runtime evidence 就不能宣称可用 |
+| External task/email/issue write-back execution boundary | PR #61 CANDIDATE | reviewed Draft → exact account → Execution Request → second Execute → provider result；并发执行单 side-effect boundary；UNKNOWN_OUTCOME 只能经 provider-side reconciliation；没有真实 adapter/account 时保持 fail-closed |
+| Real external action evidence | NOT AVAILABLE | 只有 provider 真连接并返回 SUCCEEDED 后才能形成；mock/FakeAdapter 只证明边界逻辑 |
 | 自动 participant chat notice / watermark | NOT WIRED | 当前只记录 user transparency plan |
 | Organization / shared team truth registry | FUTURE | 必须在个人 v2 真实验证后再做 |
 | Native interactive Windows BrowserWindow visual acceptance | EXTERNAL EVIDENCE GATE | hosted runner 可诚实 fallback；真实 `BrowserWindow.capturePage()` / human visual acceptance 仍需本机交互桌面 replay，见 GitHub issue #34 |
@@ -849,10 +763,10 @@ PR #19 合并后的最终仓库审计只关闭**不依赖外部系统、Windows 
 
 以下仍保持 external/productization gate，不得为了“全做完”伪实现：
 
-- concrete Google / Microsoft / GitHub / MCP provider adapters 与 OAuth provisioning；
-- OS notification/discovery；
+- real Google / Microsoft / GitHub / MCP adapter + account authorization；
+- external Calendar/meeting discovery；
 - Human Coach real-session evidence；
-- actual external write-back provider success evidence；
+- real external action evidence（边界/runtime 可在 repo 内实现；provider success 必须来自真实 adapter/account）；
 - participant auto chat notice / watermark；
 - Windows v2 stable packaged release；
 - real-user validation。

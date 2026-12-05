@@ -90,6 +90,12 @@ export interface SourceRef {
   image_hash?: string
   vision_model?: string
   vision_route?: string
+  provider_id?: string
+  connection_id?: string
+  capability?: string
+  external_kind?: string
+  external_id?: string
+  occurred_at?: number | null
 }
 
 export interface ConversationTemplate {
@@ -473,9 +479,7 @@ export interface ConversationConnectorCatalogItem {
   write_capabilities: string[]
   external_kinds: string[]
   provider_scopes: Record<string, string>
-  identity_scopes: string[]
   sync: string
-  setup: Record<string, string>
   adapter_available: boolean
 }
 
@@ -513,8 +517,6 @@ export interface ConversationConnectorSnapshot {
   visibility: string
   metadata: Record<string, unknown>
   provider_id?: string
-  is_latest_revision?: boolean
-  latest_snapshot_id?: string
   created_at: number
 }
 
@@ -580,7 +582,7 @@ export interface ConversationPreflight {
     selected_source_ids: string[]
     selected_quick_note_ids: string[]
     selected_connector_snapshot_ids: string[]
-    connector_snapshots: ConversationConnectorSnapshot[]
+    connector_snapshots: Array<Pick<ConversationConnectorSnapshot, 'id' | 'connection_id' | 'capability' | 'external_kind' | 'external_id' | 'title' | 'content_hash' | 'visibility'>>
     missing_connector_snapshot_ids: string[]
     sources: Array<{
       material_id: string
@@ -819,6 +821,7 @@ export interface ConversationSessionExport {
     categories: string[]
     privacy: string
     contains_external_secrets: boolean
+    credential_refs_exported?: boolean
   }
   space: { id: string; title: string; profile: ConversationProfile }
   session: ConversationSession
@@ -829,6 +832,9 @@ export interface ConversationSessionExport {
   guidance: ConversationGuidance[]
   draft_actions: ConversationDraftAction[]
   source_manifest: Array<Record<string, unknown>>
+  connector_snapshots: Array<Record<string, unknown>>
+  connector_connections: ConversationConnectorConnection[]
+  external_execution_audit: ConversationExternalExecution[]
   session_packs: Array<Record<string, unknown>>
 }
 

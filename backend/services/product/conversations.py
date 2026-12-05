@@ -16,7 +16,7 @@ import json
 import re
 from typing import Any, Optional
 
-from services.product import conversation_screen, materials
+from services.product import conversation_connectors, conversation_integrations, conversation_screen, materials
 from services.product.future_profile import (
     AssistanceMode,
     ConversationItemState,
@@ -582,7 +582,10 @@ def create_space(
         "selected_source_ids": list(selected_source_ids or []),
         "selected_quick_note_ids": list(selected_quick_note_ids or []),
         "selected_connector_snapshot_ids": list(selected_connector_snapshot_ids or []),
-        "retention_policy": dict(RETENTION_PRESETS["STANDARD"]),
+        "retention_policy": {
+            **dict(RETENTION_PRESETS["STANDARD"]),
+            "connector_snapshot_days": 30,
+        },
         "created_at": ts,
         "updated_at": ts,
     }
@@ -1175,9 +1178,13 @@ def _pack_inputs(space: dict[str, Any]) -> dict[str, Any]:
     for snapshot_id in space.get("selected_connector_snapshot_ids") or []:
         snapshot = store.get("conversation_connector_snapshot", str(snapshot_id))
         if snapshot and snapshot.get("space_id") == space["id"]:
-            selected_connector_snapshots.append(snapshot)
+            frozen_snapshot = dict(snapshot)
+            connection = store.get("conversation_connector_connection", str(snapshot.get("connection_id") or ""))
+            frozen_snapshot["provider_id"] = str((connection or {}).get("provider_id") or "")
+            selected_connector_snapshots.append(frozen_snapshot)
         else:
             missing_connector_snapshot_ids.append(str(snapshot_id))
+
     return {
         "sources": selected_sources,
         "skipped_sources": skipped_sources,
@@ -1318,31 +1325,6 @@ def preflight(session_id: str, *, record_fingerprint: bool = True) -> dict[str, 
             "message": message,
         })
 
-    from services.product import conversation_integrations
-    integration_runtime = conversation_integrations.runtime_status(
-        requested_permissions=list(policy.get("connector_permissions") or []),
-    )
-    connector_ok = not integration_runtime["blockers"]
-    for message in integration_runtime["blockers"]:
-        blockers.append({
-            "key": "connector_runtime",
-            "label": "连接器权限",
-            "message": message,
-        })
-
-    share_ok = policy["share_privacy"] == "OFF"
-    if not share_ok:
-        blockers.append({
-            "key": "share_privacy_runtime",
-            "label": "屏幕共享保护",
-            "message": "现有 Private Overlay 仍属于 Interview Live 路径；Conversation 还没有独立 runtime 证明，因此当前必须保持 OFF。",
-        })
-
-    screen_ok = (
-        policy["screen_context"] == "OFF"
-        or (policy["screen_context"] == "MANUAL" and not screen_runtime["blockers"])
-    )
-
     connector_runtime = conversation_integrations.resolve_session_permissions(
         list(policy.get("connector_permissions") or [])
     )
@@ -1477,8 +1459,11 @@ def preflight(session_id: str, *, record_fingerprint: bool = True) -> dict[str, 
         {"key": "retention", "label": "转写保留", "value": f"{retention.get('preset', 'STANDARD')} · {retention.get('transcript_days', 30)}d", "ok": True},
         {"key": "sources", "label": "带入来源", "value": f"{ready_source_count}/{selected_source_count} Ready", "ok": ready_source_count == selected_source_count},
         {"key": "quick_notes", "label": "Quick Notes", "value": f"{ready_note_count}/{selected_note_count} available", "ok": ready_note_count == selected_note_count},
-        {"key": "connector_sources", "label": "Connector Snapshots", "value": f"{len(pack_inputs['connector_snapshots'])}/{len(space.get('selected_connector_snapshot_ids') or [])} available", "ok": not pack_inputs["missing_connector_snapshot_ids"]},
-        {"key": "connectors", "label": "连接器权限", "value": len(policy.get("connector_permissions") or []), "ok": connector_ok},
+        {"key": "connector_snapshots", "label": "外部来源快照", "value": f"{ready_connector_count}/{selected_connector_count} frozen", "ok": ready_connector_count == selected_connector_count},
+        {"key": "connectors", "label": "连接器权限", "value": (
+            "0" if not policy.get("connector_permissions")
+            else f"{len(connector_runtime.get('grants') or [])}/{len(policy.get('connector_permissions') or [])} connected"
+        ), "ok": connector_ok},
         {"key": "participant_consent", "label": "参与者同意状态（用户报告）", "value": policy["participant_consent_status"], "ok": participant_consent_ok},
         {"key": "participant_transparency", "label": "参与者透明告知（用户计划）", "value": policy["participant_transparency_plan"], "ok": participant_transparency_ok},
         {"key": "screen", "label": "屏幕上下文", "value": (
@@ -1521,16 +1506,16 @@ def preflight(session_id: str, *, record_fingerprint: bool = True) -> dict[str, 
             "selected_connector_snapshot_ids": list(space.get("selected_connector_snapshot_ids") or []),
             "connector_snapshots": [
                 {
-                    "id": row["id"],
-                    "connection_id": row["connection_id"],
-                    "external_kind": row["external_kind"],
-                    "external_id": row["external_id"],
-                    "title": row.get("title") or "",
-                    "content_hash": row["content_hash"],
-                    "occurred_at": row.get("occurred_at"),
-                    "visibility": row.get("visibility") or "PRIVATE",
+                    "id": s.get("id") or "",
+                    "connection_id": s.get("connection_id") or "",
+                    "capability": s.get("capability") or "",
+                    "external_kind": s.get("external_kind") or "",
+                    "external_id": s.get("external_id") or "",
+                    "title": s.get("title") or "",
+                    "content_hash": s.get("content_hash") or "",
+                    "visibility": s.get("visibility") or "PRIVATE",
                 }
-                for row in pack_inputs["connector_snapshots"]
+                for s in pack_inputs["connector_snapshots"]
             ],
             "missing_connector_snapshot_ids": list(pack_inputs["missing_connector_snapshot_ids"]),
             "sources": [
@@ -1603,8 +1588,6 @@ def freeze_pack(
         "goal_ids": session.get("goal_ids") or [],
         "selected_source_ids": space.get("selected_source_ids") or [],
         "selected_connector_snapshot_ids": space.get("selected_connector_snapshot_ids") or [],
-        "connector_snapshots": pack_inputs["connector_snapshots"],
-        "missing_connector_snapshot_ids": pack_inputs["missing_connector_snapshot_ids"],
         "sources": pack_inputs["sources"],
         "skipped_sources": pack_inputs["skipped_sources"],
         "quick_notes": pack_inputs["quick_notes"],
@@ -1647,12 +1630,8 @@ def freeze_pack(
         "resolved_ai_behavior": resolved_ai_behavior(_normalize_session_policy(session.get("policy"))),
         "processing_runtime": processing_runtime_status(session),
         "screen_runtime": conversation_screen.vision_runtime_status(session),
-        "connector_runtime": (
-            dict(connector_runtime)
-            if isinstance(connector_runtime, dict)
-            else conversation_integrations.resolve_session_permissions(
-                list(_normalize_session_policy(session.get("policy")).get("connector_permissions") or [])
-            )
+        "connector_runtime": conversation_integrations.resolve_session_permissions(
+            list(_normalize_session_policy(session.get("policy")).get("connector_permissions") or [])
         ),
         "share_privacy_runtime": (
             dict(share_privacy_runtime)
@@ -1883,6 +1862,10 @@ def session_context(session_id: str) -> dict[str, Any]:
         "resolved_ai_behavior": payload.get("resolved_ai_behavior") or resolved_ai_behavior(_normalize_session_policy(session.get("policy"))),
         "processing_runtime": payload.get("processing_runtime") or {},
         "screen_runtime": payload.get("screen_runtime") or {},
+        "connector_runtime": payload.get("connector_runtime") or conversation_integrations.resolve_session_permissions(
+            list(_normalize_session_policy(session.get("policy")).get("connector_permissions") or [])
+        ),
+        "share_privacy_runtime": payload.get("share_privacy_runtime") or share_privacy_runtime_status(session),
         "policy": payload.get("policy") or _normalize_session_policy(session.get("policy")),
         "pack_digest": str((pack_row or {}).get("digest") or ""),
     }
@@ -2034,7 +2017,9 @@ def ask(session_id: str, question: str) -> dict[str, Any]:
                 }],
             }))
 
-    # 3) Explicitly selected connector snapshots are external sources, not truth.
+    # 3) Explicitly selected external connector snapshots are frozen references.
+    # They remain REFERENCE_SOURCE regardless of provider; external systems do
+    # not bypass Conversation review/truth promotion.
     for snapshot in pack.get("connector_snapshots") or []:
         haystack = " ".join([
             str(snapshot.get("title") or ""),
@@ -2046,7 +2031,7 @@ def ask(session_id: str, question: str) -> dict[str, Any]:
                 "id": str(snapshot.get("id") or ""),
                 "kind": "CONNECTOR_SNAPSHOT",
                 "authority": "REFERENCE_SOURCE",
-                "title": str(snapshot.get("title") or snapshot.get("external_kind") or "Connector source")[:300],
+                "title": str(snapshot.get("title") or "External Context")[:300],
                 "excerpt": str(snapshot.get("excerpt") or "")[:500],
                 "item_type": "",
                 "state": "",
@@ -2054,17 +2039,18 @@ def ask(session_id: str, question: str) -> dict[str, Any]:
                 "source_refs": [{
                     "kind": "CONNECTOR_SNAPSHOT",
                     "id": str(snapshot.get("id") or ""),
+                    "provider_id": str(snapshot.get("provider_id") or ""),
                     "connection_id": str(snapshot.get("connection_id") or ""),
+                    "capability": str(snapshot.get("capability") or ""),
                     "external_kind": str(snapshot.get("external_kind") or ""),
                     "external_id": str(snapshot.get("external_id") or ""),
                     "content_hash": str(snapshot.get("content_hash") or ""),
-                    "timestamp": snapshot.get("occurred_at"),
+                    "occurred_at": snapshot.get("occurred_at"),
                     "visibility": str(snapshot.get("visibility") or "PRIVATE"),
                 }],
             }))
 
     # 4) User-authored frozen notes are usable context, but explicitly not evidence.
-
     for note in pack.get("quick_notes") or []:
         haystack = " ".join([str(note.get("title") or ""), str(note.get("content") or "")])
         lexical = _text_match_score(question, haystack)
@@ -2139,7 +2125,7 @@ def ask(session_id: str, question: str) -> dict[str, Any]:
     matches = [match for _, _, match in ranked[:6]]
     if not matches:
         return {
-            "answer": "没有在本场冻结来源、已确认历史、屏幕观察或当前转写中找到足够直接的可追溯内容。",
+            "answer": "没有在本场冻结来源、外部快照、已确认历史、屏幕观察或当前转写中找到足够直接的可追溯内容。",
             "matches": [],
             "grounded": False,
             "truth_confirmed": False,
@@ -3668,6 +3654,58 @@ def search_items(
     return rows
 
 
+def _public_connections_for_ids(connection_ids: set[str]) -> list[dict[str, Any]]:
+    return [
+        row for row in conversation_integrations.list_connections()
+        if row["id"] in connection_ids
+    ]
+
+
+def _space_integration_export(space_id: str) -> dict[str, Any]:
+    snapshots = conversation_integrations.list_snapshots(space_id, limit=1000)
+    drafts = list_draft_actions(space_id)
+    draft_ids = {row["id"] for row in drafts}
+    executions = [
+        row for row in conversation_integrations.list_executions(limit=1000)
+        if row.get("draft_action_id") in draft_ids
+    ]
+    connection_ids = {
+        str(row.get("connection_id") or "")
+        for row in [*snapshots, *executions]
+        if row.get("connection_id")
+    }
+    return {
+        "connections": _public_connections_for_ids(connection_ids),
+        "connector_snapshots": snapshots,
+        "external_execution_audit": executions,
+    }
+
+
+def _session_integration_export(
+    packs: list[dict[str, Any]],
+    drafts: list[dict[str, Any]],
+) -> dict[str, Any]:
+    frozen_snapshots: list[dict[str, Any]] = []
+    for pack in packs:
+        payload = dict(pack.get("payload") or {})
+        frozen_snapshots.extend(list(payload.get("connector_snapshots") or []))
+    draft_ids = {row["id"] for row in drafts}
+    executions = [
+        row for row in conversation_integrations.list_executions(limit=1000)
+        if row.get("draft_action_id") in draft_ids
+    ]
+    connection_ids = {
+        str(row.get("connection_id") or "")
+        for row in [*frozen_snapshots, *executions]
+        if row.get("connection_id")
+    }
+    return {
+        "connections": _public_connections_for_ids(connection_ids),
+        "connector_snapshots": frozen_snapshots,
+        "external_execution_audit": executions,
+    }
+
+
 def export_session(session_id: str) -> dict[str, Any]:
     session = require_session(session_id)
     space = require_space(session["space_id"])
@@ -3738,18 +3776,19 @@ def export_session(session_id: str) -> dict[str, Any]:
                 "content": note.get("content") or "",
                 "kind": "USER_NOTE",
             })
-
+    integration = _session_integration_export(packs, drafts)
     return {
         "kind": "CONVERSATION_SESSION",
         "contract": "v2.0-R1",
         "export_manifest": {
             "categories": [
-                "session", "transcript", "quick_notes", "confirmed_items",
-                "unconfirmed_candidates", "guidance", "draft_actions",
-                "source_manifest", "external_execution_audit", "session_packs",
+                "session", "transcript", "screen_context_observations", "quick_notes", "confirmed_items",
+                "unconfirmed_candidates", "guidance", "draft_actions", "source_manifest",
+                "connector_snapshots", "connector_connections", "external_execution_audit", "session_packs",
             ],
             "privacy": "LOCAL_EXPORT",
             "contains_external_secrets": False,
+            "credential_refs_exported": False,
         },
         "space": {
             "id": space["id"],
@@ -3768,9 +3807,11 @@ def export_session(session_id: str) -> dict[str, Any]:
             if row["draft_action_id"] in {draft["id"] for draft in drafts}
         ],
         "source_manifest": source_manifest,
+        "connector_snapshots": integration["connector_snapshots"],
+        "connector_connections": integration["connections"],
+        "external_execution_audit": integration["external_execution_audit"],
         "session_packs": packs,
     }
-
 
 def conversation_history(limit: int = 100) -> list[dict[str, Any]]:
     rows = store.rows(
@@ -3907,31 +3948,6 @@ def _retention_candidates(space_id: str, policy: dict[str, Any], now_value: floa
         "WHERE s.space_id = ? AND g.created_at <= ?",
         (space_id, guidance_cutoff),
     )
-    expiring_guidance_ids = {str(row.get("id") or "") for row in guidance_rows if row.get("id")}
-    dependent_feedback_rows = [
-        row
-        for row in store.select(
-            "conversation_human_feedback",
-            where="space_id = ?",
-            params=(space_id,),
-            order="created_at ASC",
-        )
-        if (
-            str(row.get("kind") or "") in {"GUIDANCE", "SILENCE"}
-            and str(row.get("target_id") or "") in expiring_guidance_ids
-        )
-    ]
-    # Repair pre-fix local databases that may already contain feedback whose
-    # Guidance target was deleted by an older retention run. Such rows cannot
-    # be evaluated or audited and should be previewed before explicit cleanup.
-    orphan_feedback_rows = store.rows(
-        "SELECT hf.* FROM conversation_human_feedback hf "
-        "LEFT JOIN conversation_guidance_event g "
-        "ON g.id = hf.target_id AND g.session_id = hf.session_id "
-        "WHERE hf.space_id = ? AND hf.kind IN ('GUIDANCE','SILENCE') AND g.id IS NULL "
-        "ORDER BY hf.created_at ASC",
-        (space_id,),
-    )
 
     # Drafts that already have an external execution audit are retained.  The
     # audit row is evidence of an attempted real-world side effect and must not
@@ -3965,13 +3981,6 @@ def _retention_candidates(space_id: str, policy: dict[str, Any], now_value: floa
     ]
     return {
         "transcript_segments": transcript_rows,
-        # Pre-fix orphan labels are a separate preview category so cleanup is
-        # visible rather than silently hidden inside another retention count.
-        "orphan_human_feedback": orphan_feedback_rows,
-        # Guidance/Silence feedback has meaning only while its target Guidance
-        # event exists. Delete it in the same confirmed retention transaction
-        # boundary instead of leaving an orphan label that exporters must skip.
-        "dependent_human_feedback": dependent_feedback_rows,
         "guidance_events": guidance_rows,
         "draft_actions": draft_rows,
         "screen_context_observations": screen_rows,
@@ -3983,62 +3992,21 @@ def retention_preview(space_id: str, now: Optional[float] = None) -> dict[str, A
     space = require_space(space_id)
     policy = dict(space.get("retention_policy") or RETENTION_PRESETS["STANDARD"])
     now_value = float(now if now is not None else store.now())
-    transcript_days = int(policy.get("transcript_days", 30) or 0)
-    guidance_days = int(policy.get("guidance_days", 30) or 0)
-    draft_days = int(policy.get("draft_days", 30) or 0)
-    connector_snapshot_days = int(policy.get("connector_snapshot_days", 30) or 0)
-    transcript_count = int(store.scalar(
-        "SELECT COUNT(*) FROM conversation_transcript_segment WHERE space_id = ? AND created_at <= ?",
-        (space_id, _retention_cutoff(transcript_days, now_value)),
-    ) or 0)
-    screen_context_count = int(store.scalar(
-        "SELECT COUNT(*) FROM conversation_screen_context WHERE space_id = ? AND created_at <= ?",
-        (space_id, _retention_cutoff(transcript_days, now_value)),
-    ) or 0)
-    guidance_count = int(store.scalar(
-        "SELECT COUNT(*) FROM conversation_guidance_event g "
-        "JOIN conversation_session s ON s.id = g.session_id "
-        "WHERE s.space_id = ? AND g.created_at <= ?",
-        (space_id, _retention_cutoff(guidance_days, now_value)),
-    ) or 0)
-    draft_count = int(store.scalar(
-        "SELECT COUNT(*) FROM conversation_draft_action d "
-        "WHERE d.space_id = ? AND d.created_at <= ? "
-        "AND NOT EXISTS (SELECT 1 FROM conversation_connector_execution e WHERE e.draft_action_id = d.id)",
-        (space_id, _retention_cutoff(draft_days, now_value)),
-    ) or 0)
-    selected_snapshot_ids = set(space.get("selected_connector_snapshot_ids") or [])
-    connector_snapshot_count = sum(
-        1 for row in store.select(
-            "conversation_connector_snapshot",
-            where="space_id = ? AND created_at <= ?",
-            params=(space_id, _retention_cutoff(connector_snapshot_days, now_value)),
-        )
-        if row["id"] not in selected_snapshot_ids
-    )
-    screen_count = int(store.scalar(
-        "SELECT COUNT(*) FROM conversation_screen_context WHERE space_id = ? AND created_at <= ?",
-        (space_id, _retention_cutoff(transcript_days, now_value)),
-    ) or 0)
+    candidates = _retention_candidates(space_id, policy, now_value)
+    counts = {key: len(rows) for key, rows in candidates.items()}
     return {
         "space_id": space_id,
         "policy": policy,
-        "would_delete": {
-            "transcript_segments": transcript_count,
-            "screen_context_observations": screen_context_count,
-            "guidance_events": guidance_count,
-            "draft_actions": draft_count,
-            "screen_context_observations": screen_count,
-            "connector_snapshots": connector_snapshot_count,
-        },
+        "would_delete": counts,
         "kept": {
             "confirmed_items": "KEEP",
             "session_packs": "KEEP",
             "provenance_tombstones": "KEEP",
-            "external_execution_audit": "KEEP",
             "selected_connector_snapshots": "KEEP",
+            "external_execution_audit": "KEEP",
+            "drafts_with_external_execution_audit": "KEEP",
         },
-        "destructive": any((transcript_count, guidance_count, draft_count, screen_count, connector_snapshot_count)),
+        "destructive": any(counts.values()),
     }
 
 
@@ -4047,57 +4015,20 @@ def apply_retention(space_id: str, *, confirm: bool = False) -> dict[str, Any]:
     if preview["destructive"] and not confirm:
         raise ValueError("Retention 会删除本地数据；请先预览并明确确认")
     policy = preview["policy"]
-    now_value = store.now()
-    deleted = {"transcript_segments": 0, "guidance_events": 0, "draft_actions": 0, "screen_context_observations": 0, "connector_snapshots": 0}
+    candidates = _retention_candidates(space_id, policy, store.now())
+    deleted = {key: 0 for key in candidates}
 
-    transcript_cutoff = _retention_cutoff(int(policy.get("transcript_days", 30) or 0), now_value)
-    for row in store.select(
-        "conversation_transcript_segment",
-        where="space_id = ? AND created_at <= ?",
-        params=(space_id, transcript_cutoff),
-    ):
-        deleted["transcript_segments"] += int(store.delete("conversation_transcript_segment", row["id"]))
-
-    for row in store.select(
-        "conversation_screen_context",
-        where="space_id = ? AND created_at <= ?",
-        params=(space_id, transcript_cutoff),
-    ):
-        deleted["screen_context_observations"] += int(store.delete("conversation_screen_context", row["id"]))
-
-    guidance_cutoff = _retention_cutoff(int(policy.get("guidance_days", 30) or 0), now_value)
-    guidance_rows = store.rows(
-        "SELECT g.* FROM conversation_guidance_event g "
-        "JOIN conversation_session s ON s.id = g.session_id "
-        "WHERE s.space_id = ? AND g.created_at <= ?",
-        (space_id, guidance_cutoff),
-    )
-    for row in guidance_rows:
-        deleted["guidance_events"] += int(store.delete("conversation_guidance_event", row["id"]))
-
-    draft_cutoff = _retention_cutoff(int(policy.get("draft_days", 30) or 0), now_value)
-    for row in store.select(
-        "conversation_draft_action",
-        where="space_id = ? AND created_at <= ?",
-        params=(space_id, draft_cutoff),
-    ):
-        if store.scalar(
-            "SELECT COUNT(*) FROM conversation_connector_execution WHERE draft_action_id = ?",
-            (row["id"],),
-        ):
-            continue
-        deleted["draft_actions"] += int(store.delete("conversation_draft_action", row["id"]))
-
-    connector_cutoff = _retention_cutoff(int(policy.get("connector_snapshot_days", 30) or 0), now_value)
-    selected_snapshot_ids = set(require_space(space_id).get("selected_connector_snapshot_ids") or [])
-    for row in store.select(
-        "conversation_connector_snapshot",
-        where="space_id = ? AND created_at <= ?",
-        params=(space_id, connector_cutoff),
-    ):
-        if row["id"] in selected_snapshot_ids:
-            continue
-        deleted["connector_snapshots"] += int(store.delete("conversation_connector_snapshot", row["id"]))
+    table_by_category = {
+        "transcript_segments": "conversation_transcript_segment",
+        "guidance_events": "conversation_guidance_event",
+        "draft_actions": "conversation_draft_action",
+        "screen_context_observations": "conversation_screen_context",
+        "connector_snapshots": "conversation_connector_snapshot",
+    }
+    for category, rows in candidates.items():
+        table = table_by_category[category]
+        for row in rows:
+            deleted[category] += int(store.delete(table, row["id"]))
     return {"space_id": space_id, "deleted": deleted, "policy": policy}
 
 def delete_session(session_id: str, *, confirmed_policy: str = "BLOCK") -> dict[str, Any]:
@@ -4442,12 +4373,7 @@ def diagnostics() -> dict[str, Any]:
         "AND reason IN ('POLICY_AI_FORBIDDEN','SOURCE_VISIBILITY_BLOCKED','SOCIAL_RISK','STALE_CONTEXT','SUGGESTION_BUDGET')"
     ) or 0)
     capture = conversation_capture.status()
-    integrations = conversation_integrations.diagnostics()
-    connector_snapshots = int(store.scalar("SELECT COUNT(*) FROM conversation_connector_snapshot") or 0)
-    connector_executions = int(store.scalar("SELECT COUNT(*) FROM conversation_connector_execution") or 0)
-    successful_executions = int(store.scalar(
-        "SELECT COUNT(*) FROM conversation_connector_execution WHERE status = 'SUCCEEDED'"
-    ) or 0)
+    integration = conversation_integrations.diagnostics()
     return {
         "contract": "v2.0-R1",
         "schema_version": store.schema_version(),
@@ -4533,13 +4459,16 @@ def diagnostics() -> dict[str, Any]:
             "processing_policy": "AVAILABLE",
             "speaker_diarization": "LIMITED_CHANNEL_ONLY",
             "external_connectors": (
-                "CONNECTED" if integrations["connected"] > 0
-                else "BOUNDARY_AVAILABLE_PROVIDER_ADAPTERS_NOT_CONNECTED"
+                "CONNECTED"
+                if integration["connected_count"] > 0
+                else "ADAPTER_AVAILABLE_NOT_CONNECTED"
+                if integration["registered_adapters"]
+                else "NOT_CONFIGURED"
             ),
             "conversation_screen_context": "MANUAL_AND_EXPLICIT_AUTO_RUNTIME_AVAILABLE",
             "conversation_share_privacy": "DESKTOP_RUNTIME_AVAILABLE_VERIFY_AT_START",
             "conversation_human_coach": "RUNTIME_CANDIDATE_EXPLICIT_SESSION_LINK",
-            "external_writeback_execution": "REVIEWED_EXPLICIT_EXECUTION_BOUNDARY_AVAILABLE",
+            "external_writeback_execution": "REVIEWED_SECOND_EXPLICIT_EXECUTION_BOUNDARY",
         },
         "evidence": {
             "engineering": "SYNTHETIC_AND_LOCAL_RUNTIME",
@@ -4618,27 +4547,17 @@ def export_space(space_id: str) -> dict[str, Any]:
         params=(space_id,),
         order="deleted_at ASC",
     )
-    connector_snapshots = store.select(
-        "conversation_connector_snapshot",
-        where="space_id = ?",
-        params=(space_id,),
-        order="created_at ASC",
-    )
-    draft_ids = {row["id"] for row in list_draft_actions(space_id)}
-    connector_executions = [
-        row for row in store.select("conversation_connector_execution", order="created_at ASC")
-        if row["draft_action_id"] in draft_ids
-    ]
-    # Explicit categories are primary. Legacy aggregate keys stay for tooling
-    # compatibility but point to the same local data, not a second truth store.
+    integration = _space_integration_export(space_id)
+    packs = store.select("conversation_session_pack", where="space_id = ?", params=(space_id,), order="created_at ASC")
     return {
         "kind": "CONVERSATION_SPACE",
         "contract": "v2.0-R1",
         "export_manifest": {
             "categories": [
                 "transcript", "screen_context_observations", "notes", "confirmed_items", "unconfirmed_candidates",
-                "guidance", "source_manifest", "connector_snapshots", "external_execution_audit",
-                "open_threads", "draft_actions", "session_packs", "provenance_tombstones",
+                "guidance", "source_manifest", "connector_snapshots", "connector_connections",
+                "external_execution_audit", "open_threads", "draft_actions", "session_packs",
+                "provenance_tombstones",
             ],
             "privacy": "LOCAL_EXPORT",
             "contains_external_secrets": False,
@@ -4656,8 +4575,9 @@ def export_space(space_id: str) -> dict[str, Any]:
         "guidance": guidance,
         "human_feedback": human_feedback,
         "source_manifest": source_manifest,
-        "connector_snapshots": connector_snapshots,
-        "external_execution_audit": connector_executions,
+        "connector_snapshots": integration["connector_snapshots"],
+        "connector_connections": integration["connections"],
+        "external_execution_audit": integration["external_execution_audit"],
         "draft_actions": list_draft_actions(space_id),
         "provenance_tombstones": tombstones,
         "items": items,

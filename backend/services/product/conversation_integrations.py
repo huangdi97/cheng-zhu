@@ -1,33 +1,41 @@
 """Conversation external integration boundary.
 
-This module deliberately separates:
-1) provider capability/scope metadata,
-2) read-only external snapshots used as provenance-bearing sources,
-3) reviewed external execution requests.
+This module sits *above* conversation_connectors capability truth.
 
-No provider token or secret is stored in product.db. Actual adapters are
-registered at runtime by provider-specific code; absent adapters fail closed.
+conversation_connectors answers:
+    "Is there a real runtime provider for capability X?"
+
+This module answers:
+    "Which user-approved connection is allowed to use it, what immutable
+     external snapshot entered a Space/Session, and what explicit reviewed
+     external action was attempted?"
+
+No OAuth token, refresh token, provider secret or raw API key is stored in
+product.db.  credential_ref is an opaque handle resolved by provider-specific
+code (OS keychain, provider plugin, etc.).  With no registered adapter this
+runtime is intentionally fail-closed.
 """
 from __future__ import annotations
 
 import hashlib
 import json
 import re
-from urllib.parse import urlsplit, urlunsplit
-from dataclasses import dataclass
+import threading
 from typing import Any, Optional, Protocol
+from urllib.parse import urlsplit, urlunsplit
 
+from services.product import conversation_connectors
 from services.storage import product as store
 
 
 CONNECTION_STATUSES = {"DISCONNECTED", "CONNECTED", "ERROR", "REVOKED"}
-EXECUTION_STATUSES = {"PENDING", "EXECUTING", "SUCCEEDED", "FAILED", "BLOCKED", "CANCELLED"}
+EXECUTION_STATUSES = {"PENDING", "EXECUTING", "SUCCEEDED", "FAILED", "UNKNOWN_OUTCOME", "BLOCKED", "CANCELLED"}
 
+# Product capabilities are the canonical names from conversation_connectors.
 PROVIDER_CATALOG: dict[str, dict[str, Any]] = {
     "GOOGLE_CALENDAR": {
         "label": "Google Calendar",
-        "read_scopes": ["calendar.read"],
-        "write_scopes": [],
+        "capabilities": ["calendar.read"],
         "external_kinds": ["CALENDAR_EVENT"],
         "provider_scopes": {
             "calendar.read": "https://www.googleapis.com/auth/calendar.readonly",
@@ -36,19 +44,17 @@ PROVIDER_CATALOG: dict[str, dict[str, Any]] = {
     },
     "GOOGLE_MAIL": {
         "label": "Gmail",
-        "read_scopes": ["mail.read"],
-        "write_scopes": ["mail.send"],
+        "capabilities": ["mail.read", "email.send"],
         "external_kinds": ["MAIL_THREAD"],
         "provider_scopes": {
             "mail.read": "https://www.googleapis.com/auth/gmail.readonly",
-            "mail.send": "https://www.googleapis.com/auth/gmail.send",
+            "email.send": "https://www.googleapis.com/auth/gmail.send",
         },
         "sync": "PROVIDER_CURSOR",
     },
     "GOOGLE_DRIVE": {
         "label": "Google Drive / Docs",
-        "read_scopes": ["docs.read"],
-        "write_scopes": [],
+        "capabilities": ["docs.read"],
         "external_kinds": ["DOCUMENT"],
         "provider_scopes": {
             "docs.read": "https://www.googleapis.com/auth/drive.readonly",
@@ -57,59 +63,64 @@ PROVIDER_CATALOG: dict[str, dict[str, Any]] = {
     },
     "MICROSOFT_GRAPH": {
         "label": "Microsoft Graph",
-        "read_scopes": ["calendar.read", "mail.read", "docs.read", "tasks.read"],
-        "write_scopes": ["mail.send", "tasks.write"],
+        "capabilities": [
+            "calendar.read", "mail.read", "docs.read", "project.read",
+            "email.send", "task.create",
+        ],
         "external_kinds": ["CALENDAR_EVENT", "MAIL_THREAD", "DOCUMENT", "TASK"],
         "provider_scopes": {
             "calendar.read": "Calendars.Read",
             "mail.read": "Mail.Read",
             "docs.read": "Files.Read",
-            "tasks.read": "Tasks.Read",
-            "mail.send": "Mail.Send",
-            "tasks.write": "Tasks.ReadWrite",
+            "project.read": "Tasks.Read",
+            "email.send": "Mail.Send",
+            "task.create": "Tasks.ReadWrite",
         },
         "sync": "PROVIDER_CURSOR",
     },
     "GITHUB": {
         "label": "GitHub",
-        "read_scopes": ["issues.read"],
-        "write_scopes": ["issues.write"],
+        "capabilities": ["project.read", "issue.create"],
         "external_kinds": ["ISSUE"],
         "provider_scopes": {
-            "issues.read": "Issues: read",
-            "issues.write": "Issues: write",
+            "project.read": "Issues: read",
+            "issue.create": "Issues: write",
         },
         "sync": "ETAG_OR_CURSOR",
     },
     "MCP": {
         "label": "Model Context Protocol",
-        "read_scopes": ["context.read"],
-        "write_scopes": ["action.execute"],
+        "capabilities": sorted(conversation_connectors.KNOWN_CAPABILITIES),
         "external_kinds": ["DOCUMENT", "TASK", "ISSUE", "CALENDAR_EVENT", "MAIL_THREAD"],
         "provider_scopes": {
-            "context.read": "server-defined read scope",
-            "action.execute": "server-defined action scope",
+            capability: "server-defined"
+            for capability in sorted(conversation_connectors.KNOWN_CAPABILITIES)
         },
         "sync": "SERVER_DEFINED",
     },
 }
 
-DRAFT_OPERATION: dict[str, tuple[str, str]] = {
-    "FOLLOWUP_EMAIL_DRAFT": ("SEND_EMAIL", "mail.send"),
-    "CREATE_TASK_DRAFT": ("CREATE_TASK", "tasks.write"),
-    "CREATE_ISSUE_DRAFT": ("CREATE_ISSUE", "issues.write"),
-    "UPDATE_DECISION_LOG_DRAFT": ("UPDATE_DECISION_LOG", "action.execute"),
+DRAFT_CAPABILITY: dict[str, tuple[str, str]] = {
+    "FOLLOWUP_EMAIL_DRAFT": ("SEND_EMAIL", "email.send"),
+    "CREATE_TASK_DRAFT": ("CREATE_TASK", "task.create"),
+    "CREATE_ISSUE_DRAFT": ("CREATE_ISSUE", "issue.create"),
+    "UPDATE_DECISION_LOG_DRAFT": ("UPDATE_DECISION_LOG", "decision_log.write"),
 }
 
 
 class ConnectorAdapter(Protocol):
-    provider: str
+    provider_id: str
+    capabilities: set[str]
 
-    def read_snapshots(
+    def health(self, connection: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+        """Return at minimum {"ok": bool}; may resolve credential_ref securely."""
+
+    def read_context(
         self,
         *,
         connection: dict[str, Any],
-        space_id: str,
+        capability: str,
+        query: dict[str, Any],
         cursor: str,
         limit: int,
     ) -> dict[str, Any]:
@@ -119,38 +130,219 @@ class ConnectorAdapter(Protocol):
         self,
         *,
         connection: dict[str, Any],
+        capability: str,
         operation: str,
         target: str,
         payload: dict[str, Any],
         idempotency_key: str,
     ) -> dict[str, Any]:
-        """Execute one reviewed action and return provider result metadata."""
+        """Execute one already-reviewed action.
+
+        The adapter MUST return an explicit outcome envelope:
+          {"ok": True, ...provider metadata...}
+        or:
+          {"ok": False, "error": "...", "retry_safe": bool, ...}
+
+        Raising, timing out, or returning no explicit boolean `ok` is an
+        ambiguous external outcome. Chengzhu records UNKNOWN_OUTCOME and MUST
+        NOT retry it automatically because the provider may already have
+        applied the side effect. The supplied idempotency_key is only a safety
+        primitive when the concrete provider actually enforces it.
+        """
 
 
 _ADAPTERS: dict[str, ConnectorAdapter] = {}
+_ACTIVE_EXECUTIONS: set[str] = set()
+# External side effects are deliberately serialized in the personal Desktop
+# runtime. This makes request claim + connection revoke/disconnect ordering
+# deterministic and prevents two UI/API execute requests from calling the
+# provider for one audit row at the same time.
+_EXECUTION_LOCK = threading.RLock()
 _CREDENTIAL_REF_RE = re.compile(r"^(?:keyring|oskeychain|provider|plugin):[A-Za-z0-9._:/-]{1,240}$")
+_SENSITIVE_KEY_RE = re.compile(
+    r"(?:^|[_-])(token|secret|authorization|credential|cookie|api[_-]?key|"
+    r"refresh[_-]?token|access[_-]?token|password|client[_-]?secret|private[_-]?key)(?:$|[_-])",
+    re.IGNORECASE,
+)
+
+_SECRET_VALUE_PATTERNS = (
+    re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{8,}"),
+    re.compile(r"\bya29\.[A-Za-z0-9._-]{8,}"),
+    re.compile(r"\b(?:ghp|gho|ghu|ghs|github_pat)_[A-Za-z0-9_]{8,}"),
+    re.compile(r"\bsk-[A-Za-z0-9_-]{16,}"),
+    re.compile(r"\b[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\b"),
+)
+
+
+def _redact_secret_values(value: str) -> str:
+    text = str(value or "")
+    for pattern in _SECRET_VALUE_PATTERNS:
+        text = pattern.sub("[REDACTED_SECRET]", text)
+    return text[:20_000]
+
+
+def _contains_secret_value(value: str) -> bool:
+    text = str(value or "")
+    return any(pattern.search(text) for pattern in _SECRET_VALUE_PATTERNS)
+
+
+def _provider_id(value: str) -> str:
+    provider = str(value or "").strip().upper()
+    if provider not in PROVIDER_CATALOG:
+        raise ValueError("Connector provider 不受支持")
+    return provider
+
+
+def _capabilities(values: list[str] | tuple[str, ...] | set[str]) -> list[str]:
+    result = sorted({str(v or "").strip() for v in values if str(v or "").strip()})
+    unknown = [v for v in result if v not in conversation_connectors.KNOWN_CAPABILITIES]
+    if unknown:
+        raise ValueError(f"Connector capability 不受支持：{', '.join(unknown)}")
+    return result
+
+
+def _expected_provider_scopes(provider: str, granted: set[str]) -> list[str]:
+    scope_map = dict(PROVIDER_CATALOG[provider].get("provider_scopes") or {})
+    expected = {
+        str(scope_map.get(capability) or "").strip()
+        for capability in granted
+        if str(scope_map.get(capability) or "").strip()
+    }
+    return sorted(expected)
+
+
+def _validated_provider_scopes(
+    provider: str,
+    granted: set[str],
+    supplied: Optional[list[str]],
+) -> list[str]:
+    expected = _expected_provider_scopes(provider, granted)
+    actual = sorted({str(value or "").strip() for value in (supplied or []) if str(value or "").strip()})
+    if not actual:
+        return expected
+    if provider == "MCP" and expected == ["server-defined"]:
+        if actual != ["server-defined"]:
+            raise ValueError("MCP provider scope 由 server 定义；Chengzhu 只记录 server-defined，不接受伪造 scope")
+        return actual
+    if actual != expected:
+        raise ValueError(
+            "provider_scopes 必须与 granted capabilities 的最小权限集合完全一致；"
+            f" expected={expected}, got={actual}"
+        )
+    return actual
+
+
+def _validate_credential_ref(value: str) -> str:
+    value = str(value or "").strip()
+    if not value:
+        return ""
+    if not _CREDENTIAL_REF_RE.fullmatch(value) or _contains_secret_value(value):
+        raise ValueError(
+            "credential_ref 只能保存 keyring/oskeychain/provider/plugin 的 opaque reference；不能直接或伪装保存 token"
+        )
+    return value
+
+
+def _sanitize(value: Any, *, depth: int = 0) -> Any:
+    if depth > 6:
+        return "[TRUNCATED_DEPTH]"
+    if isinstance(value, dict):
+        out: dict[str, Any] = {}
+        for raw_key, raw_value in list(value.items())[:200]:
+            key = str(raw_key)[:200]
+            if _SENSITIVE_KEY_RE.search(key):
+                continue
+            out[key] = _sanitize(raw_value, depth=depth + 1)
+        return out
+    if isinstance(value, (list, tuple, set)):
+        return [_sanitize(v, depth=depth + 1) for v in list(value)[:500]]
+    if isinstance(value, str):
+        return _redact_secret_values(value)
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    return str(value)[:20_000]
+
+
+def _safe_url(value: str) -> str:
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    try:
+        parts = urlsplit(raw)
+        if parts.scheme not in {"http", "https"}:
+            return ""
+        # Strip userinfo/query/fragment because provider URLs often carry
+        # credentials or sensitive IDs. Preserve host, optional port and path.
+        host = parts.hostname or ""
+        if not host:
+            return ""
+        display_host = f"[{host}]" if ":" in host and not host.startswith("[") else host
+        port = f":{parts.port}" if parts.port is not None else ""
+        return urlunsplit((parts.scheme, display_host + port, parts.path, "", ""))[:2000]
+    except ValueError:
+        return ""
 
 
 def register_adapter(adapter: ConnectorAdapter) -> None:
-    provider = str(getattr(adapter, "provider", "") or "").upper()
-    if provider not in PROVIDER_CATALOG:
-        raise ValueError("Connector provider 不受支持")
+    provider = _provider_id(getattr(adapter, "provider_id", ""))
+    supported = set(PROVIDER_CATALOG[provider]["capabilities"])
+    capabilities = set(_capabilities(set(getattr(adapter, "capabilities", set()) or set())))
+    if not capabilities:
+        raise ValueError("Connector adapter 至少声明一个 capability")
+    if not capabilities <= supported:
+        raise ValueError(
+            "Adapter 声明了 provider catalog 不允许的 capability: "
+            + ", ".join(sorted(capabilities - supported))
+        )
+    try:
+        health = _sanitize(dict(adapter.health(None) or {}))
+    except Exception as exc:
+        raise ValueError(_redact_secret_values(str(exc)) or "Connector adapter health check failed") from None
+    if not bool(health.get("ok", False)):
+        raise ValueError(_redact_secret_values(str(health.get("error") or "Connector adapter health check failed")))
     _ADAPTERS[provider] = adapter
+    conversation_connectors.register_provider(
+        provider,
+        capabilities,
+        health="AVAILABLE",
+        account_label=str(health.get("label") or PROVIDER_CATALOG[provider]["label"])[:160],
+    )
 
 
-def unregister_adapter(provider: str) -> None:
-    _ADAPTERS.pop(str(provider or "").upper(), None)
+def unregister_adapter(provider_id: str) -> None:
+    provider = _provider_id(provider_id)
+    _ADAPTERS.pop(provider, None)
+    conversation_connectors.unregister_provider(provider)
+
+
+def clear_adapters_for_tests() -> None:
+    for provider in list(_ADAPTERS):
+        conversation_connectors.unregister_provider(provider)
+    _ADAPTERS.clear()
+    _ACTIVE_EXECUTIONS.clear()
 
 
 def catalog() -> list[dict[str, Any]]:
-    out: list[dict[str, Any]] = []
+    rows: list[dict[str, Any]] = []
     for provider, spec in PROVIDER_CATALOG.items():
-        out.append({
-            "provider": provider,
-            **spec,
+        rows.append({
+            "provider_id": provider,
+            "label": spec["label"],
+            "capabilities": list(spec["capabilities"]),
+            "read_capabilities": [
+                cap for cap in spec["capabilities"]
+                if cap in conversation_connectors.READ_CAPABILITIES
+            ],
+            "write_capabilities": [
+                cap for cap in spec["capabilities"]
+                if cap in conversation_connectors.WRITE_CAPABILITIES
+            ],
+            "external_kinds": list(spec["external_kinds"]),
+            "provider_scopes": dict(spec["provider_scopes"]),
+            "sync": spec["sync"],
             "adapter_available": provider in _ADAPTERS,
         })
-    return out
+    return rows
 
 
 def _require_connection(connection_id: str) -> dict[str, Any]:
@@ -160,177 +352,243 @@ def _require_connection(connection_id: str) -> dict[str, Any]:
     return row
 
 
-def _validate_scopes(provider: str, scopes: list[str]) -> list[str]:
-    spec = PROVIDER_CATALOG[provider]
-    allowed = set(spec["read_scopes"]) | set(spec["write_scopes"])
-    clean = sorted({str(scope).strip() for scope in scopes if str(scope).strip()})
-    unknown = [scope for scope in clean if scope not in allowed]
-    if unknown:
-        raise ValueError(f"Connector scope 不受支持：{', '.join(unknown)}")
-    return clean
-
-
-def _validate_credential_ref(value: str) -> str:
-    value = str(value or "").strip()
-    if not value:
-        return ""
-    if not _CREDENTIAL_REF_RE.fullmatch(value):
-        raise ValueError("credential_ref 只能是 keyring/oskeychain/provider/plugin 的 opaque reference；不能直接存 token")
-    return value
-
-
 def create_connection(
-    provider: str,
+    provider_id: str,
     *,
     display_name: str = "",
-    granted_scopes: Optional[list[str]] = None,
+    granted_capabilities: Optional[list[str]] = None,
+    provider_scopes: Optional[list[str]] = None,
     credential_ref: str = "",
     account_hint: str = "",
 ) -> dict[str, Any]:
-    provider = str(provider or "").upper()
-    if provider not in PROVIDER_CATALOG:
-        raise ValueError("Connector provider 不受支持")
-    scopes = _validate_scopes(provider, list(granted_scopes or []))
+    provider = _provider_id(provider_id)
+    supported = set(PROVIDER_CATALOG[provider]["capabilities"])
+    granted = set(_capabilities(granted_capabilities or []))
+    if not granted:
+        raise ValueError("Connector connection 至少需要一个 capability")
+    if not granted <= supported:
+        raise ValueError(
+            "Provider 不支持 capability: " + ", ".join(sorted(granted - supported))
+        )
     credential_ref = _validate_credential_ref(credential_ref)
+    validated_scopes = _validated_provider_scopes(provider, granted, provider_scopes)
     ts = store.now()
     row = {
         "id": store.new_id("ccn_"),
-        "provider": provider,
-        "display_name": str(display_name or PROVIDER_CATALOG[provider]["label"])[:200],
+        "provider_id": provider,
+        "display_name": _redact_secret_values(str(display_name or PROVIDER_CATALOG[provider]["label"]))[:200],
         "status": "DISCONNECTED",
         "auth_mode": "OPAQUE_REFERENCE" if credential_ref else "NONE",
         "credential_ref": credential_ref,
-        "granted_scopes": scopes,
-        "capabilities": {
-            "read": list(PROVIDER_CATALOG[provider]["read_scopes"]),
-            "write": list(PROVIDER_CATALOG[provider]["write_scopes"]),
-            "external_kinds": list(PROVIDER_CATALOG[provider]["external_kinds"]),
-        },
-        "account_hint": str(account_hint or "")[:300],
+        "granted_capabilities": sorted(granted),
+        "provider_scopes": validated_scopes,
+        "account_hint": _redact_secret_values(str(account_hint or ""))[:300],
         "sync_cursor": "",
+        "sync_cursors": {},
         "last_sync_at": None,
         "last_error": "",
         "created_at": ts,
         "updated_at": ts,
     }
     store.insert("conversation_connector_connection", row)
-    return _require_connection(row["id"])
+    return public_connection(_require_connection(row["id"]))
+
+
+def public_connection(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        key: value
+        for key, value in row.items()
+        if key != "credential_ref"
+    } | {
+        "credential_ref_present": bool(row.get("credential_ref")),
+        "adapter_available": str(row.get("provider_id") or "") in _ADAPTERS,
+    }
 
 
 def list_connections() -> list[dict[str, Any]]:
-    rows = store.select("conversation_connector_connection", order="created_at ASC")
-    public: list[dict[str, Any]] = []
-    for row in rows:
-        item = {k: v for k, v in row.items() if k != "credential_ref"}
-        item["credential_ref_present"] = bool(row.get("credential_ref"))
-        item["adapter_available"] = row["provider"] in _ADAPTERS
-        public.append(item)
-    return public
+    return [
+        public_connection(row)
+        for row in store.select("conversation_connector_connection", order="created_at ASC")
+    ]
 
 
-def set_connection_status(connection_id: str, status: str, *, error: str = "") -> dict[str, Any]:
+def verify_and_connect(connection_id: str) -> dict[str, Any]:
     row = _require_connection(connection_id)
-    status = str(status or "").upper()
-    if status not in CONNECTION_STATUSES:
-        raise ValueError("Connector connection 状态不支持")
-    if status == "CONNECTED":
-        if row["provider"] not in _ADAPTERS:
-            raise ValueError("当前 provider adapter 未接线，不能标记 CONNECTED")
-        if not row.get("credential_ref"):
-            raise ValueError("缺少 opaque credential_ref，不能标记 CONNECTED")
+    provider = str(row["provider_id"])
+    adapter = _ADAPTERS.get(provider)
+    if adapter is None:
+        raise ValueError("Connector adapter 未接线，不能标记 CONNECTED")
+    if not row.get("credential_ref"):
+        raise ValueError("缺少 opaque credential_ref，不能标记 CONNECTED")
+    granted = set(row.get("granted_capabilities") or [])
+    if not granted <= set(getattr(adapter, "capabilities", set()) or set()):
+        raise ValueError("Adapter 不满足 connection 已授权 capability")
+    expected_scopes = _expected_provider_scopes(provider, granted)
+    if sorted(row.get("provider_scopes") or []) != expected_scopes:
+        raise ValueError("Connection provider scope 与最小 capability grant 不一致，拒绝 CONNECTED")
+    try:
+        health = _sanitize(dict(adapter.health(row) or {}))
+    except Exception as exc:
+        safe_error = _redact_secret_values(str(exc))[:2000] or "Connector health check failed"
+        store.update("conversation_connector_connection", connection_id, {
+            "status": "ERROR",
+            "last_error": safe_error,
+            "updated_at": store.now(),
+        })
+        raise ValueError(safe_error) from None
+    if not bool(health.get("ok", False)):
+        safe_error = _redact_secret_values(str(health.get("error") or "health check failed"))[:2000]
+        store.update("conversation_connector_connection", connection_id, {
+            "status": "ERROR",
+            "last_error": safe_error,
+            "updated_at": store.now(),
+        })
+        raise ValueError(safe_error)
     store.update("conversation_connector_connection", connection_id, {
-        "status": status,
-        "last_error": str(error or "")[:2000],
-        "updated_at": store.now(),
-    })
-    return _require_connection(connection_id)
-
-
-def revoke_connection(connection_id: str) -> dict[str, Any]:
-    _require_connection(connection_id)
-    store.update("conversation_connector_connection", connection_id, {
-        "status": "REVOKED",
-        "auth_mode": "NONE",
-        "credential_ref": "",
-        "sync_cursor": "",
+        "status": "CONNECTED",
         "last_error": "",
         "updated_at": store.now(),
     })
-    public = next((row for row in list_connections() if row["id"] == connection_id), None)
-    return public or {"id": connection_id, "status": "REVOKED", "credential_ref_present": False}
+    return public_connection(_require_connection(connection_id))
 
 
-_SENSITIVE_METADATA_KEY = re.compile(
-    r"(?:^|[_-])(token|secret|authorization|credential|cookie|api[_-]?key|refresh[_-]?token|access[_-]?token)(?:$|[_-])",
-    re.IGNORECASE,
-)
+def disconnect(connection_id: str) -> dict[str, Any]:
+    with _EXECUTION_LOCK:
+        _require_connection(connection_id)
+        store.update("conversation_connector_connection", connection_id, {
+            "status": "DISCONNECTED",
+            "updated_at": store.now(),
+        })
+        return public_connection(_require_connection(connection_id))
 
 
-def _sanitize_metadata(value: Any, *, depth: int = 0) -> Any:
-    if depth > 5:
-        return "[TRUNCATED]"
-    if isinstance(value, dict):
-        out: dict[str, Any] = {}
-        for key, item in list(value.items())[:100]:
-            key_text = str(key)[:200]
-            if _SENSITIVE_METADATA_KEY.search(key_text):
-                continue
-            out[key_text] = _sanitize_metadata(item, depth=depth + 1)
-        return out
-    if isinstance(value, list):
-        return [_sanitize_metadata(item, depth=depth + 1) for item in value[:100]]
-    if isinstance(value, (str, int, float, bool)) or value is None:
-        return value if not isinstance(value, str) else value[:4000]
-    return str(value)[:4000]
+def revoke(connection_id: str) -> dict[str, Any]:
+    with _EXECUTION_LOCK:
+        _require_connection(connection_id)
+        store.update("conversation_connector_connection", connection_id, {
+            "status": "REVOKED",
+            "auth_mode": "NONE",
+            "credential_ref": "",
+            "sync_cursor": "",
+            "sync_cursors": {},
+            "last_error": "",
+            "updated_at": store.now(),
+        })
+        return public_connection(_require_connection(connection_id))
 
 
-def _safe_source_url(value: str) -> str:
-    raw = str(value or "").strip()
-    if not raw:
-        return ""
+def _connection_usable(row: dict[str, Any], capability: str = "") -> bool:
+    provider = str(row.get("provider_id") or "")
+    adapter = _ADAPTERS.get(provider)
+    if row.get("status") != "CONNECTED" or adapter is None:
+        return False
+    if capability and capability not in set(row.get("granted_capabilities") or []):
+        return False
+    if capability and capability not in set(getattr(adapter, "capabilities", set()) or set()):
+        return False
     try:
-        parts = urlsplit(raw)
-        if parts.scheme not in {"http", "https"}:
-            return ""
-        return urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))[:2000]
-    except ValueError:
-        return ""
+        health = dict(adapter.health(row) or {})
+    except Exception:
+        return False
+    return bool(health.get("ok", False))
+
+
+def resolve_session_permissions(requested: list[str]) -> dict[str, Any]:
+    requested_caps = _capabilities(requested)
+    # Session Pack permissions are read-only. Writes have their own reviewed
+    # execution path and are never silently inherited from a read permission.
+    write_requested = [cap for cap in requested_caps if cap in conversation_connectors.WRITE_CAPABILITIES]
+    grants: list[dict[str, Any]] = []
+    blocked: list[dict[str, str]] = []
+    connections = store.select("conversation_connector_connection", order="created_at ASC")
+
+    for capability in requested_caps:
+        if capability in write_requested:
+            blocked.append({
+                "capability": capability,
+                "reason": "WRITE_REQUIRES_EXPLICIT_EXECUTION_FLOW",
+            })
+            continue
+        match = next(
+            (row for row in connections if _connection_usable(row, capability)),
+            None,
+        )
+        if match is None:
+            blocked.append({"capability": capability, "reason": "NO_CONNECTED_ACCOUNT"})
+            continue
+        grants.append({
+            "capability": capability,
+            "provider_id": match["provider_id"],
+            "connection_id": match["id"],
+            "account_hint": match.get("account_hint") or "",
+        })
+    return {
+        "requested": requested_caps,
+        "grants": grants,
+        "blocked": blocked,
+        "ok": not blocked,
+        "providers": conversation_connectors.providers(),
+        "write_execution_allowed": False,
+    }
 
 
 def _snapshot_hash(item: dict[str, Any]) -> str:
-    basis = {
+    """Canonical Chengzhu hash for one normalized external snapshot.
+
+    Provider-supplied hashes are metadata only. Provenance identity is derived
+    from the exact normalized fields Chengzhu freezes, including visibility and
+    the query-stripped source URL.
+    """
+    raw = json.dumps({
+        "capability": item.get("capability") or "",
         "external_kind": item.get("external_kind") or "",
         "external_id": item.get("external_id") or "",
         "title": item.get("title") or "",
         "excerpt": item.get("excerpt") or "",
+        "source_url": item.get("source_url") or "",
         "occurred_at": item.get("occurred_at"),
+        "visibility": item.get("visibility") or "PRIVATE",
         "metadata": item.get("metadata") or {},
-    }
-    raw = json.dumps(basis, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return hashlib.sha256(raw).hexdigest()
+    }, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
-def _store_snapshot(connection: dict[str, Any], space_id: str, item: dict[str, Any]) -> dict[str, Any]:
-    provider = connection["provider"]
-    kind = str(item.get("external_kind") or "").upper()
-    if kind not in PROVIDER_CATALOG[provider]["external_kinds"]:
-        raise ValueError(f"{provider} 不能提供 {kind or '空'} snapshot")
-    external_id = str(item.get("external_id") or "").strip()
+def _store_snapshot(
+    connection: dict[str, Any],
+    space_id: str,
+    capability: str,
+    raw: dict[str, Any],
+) -> dict[str, Any]:
+    kind = str(raw.get("external_kind") or "").upper()
+    if kind not in set(PROVIDER_CATALOG[connection["provider_id"]]["external_kinds"]):
+        raise ValueError(f"{connection['provider_id']} 不能提供 {kind or '空'} snapshot")
+    external_id = str(raw.get("external_id") or raw.get("id") or "").strip()
     if not external_id:
         raise ValueError("Connector snapshot 缺少 external_id")
+    canonical_metadata = _sanitize(dict(raw.get("metadata") or {}))
     normalized = {
+        "capability": capability,
         "external_kind": kind,
         "external_id": external_id[:500],
-        "title": str(item.get("title") or "")[:500],
-        "excerpt": str(item.get("excerpt") or "")[:20_000],
-        "occurred_at": item.get("occurred_at"),
-        "metadata": _sanitize_metadata(dict(item.get("metadata") or {})),
+        "title": str(raw.get("title") or "")[:500],
+        "excerpt": str(raw.get("excerpt") or raw.get("text") or "")[:20_000],
+        "source_url": _safe_url(str(raw.get("source_url") or "")),
+        "occurred_at": raw.get("occurred_at"),
+        "visibility": str(raw.get("visibility") or "PRIVATE").upper()[:80],
+        "metadata": canonical_metadata,
     }
-    content_hash = str(item.get("content_hash") or _snapshot_hash(normalized))
+    # Provider hashes are retained only as provenance metadata. They do not
+    # control Chengzhu's immutable identity and therefore are not hash inputs.
+    content_hash = _snapshot_hash(normalized)
+    stored_metadata = dict(canonical_metadata)
+    provider_content_hash = str(raw.get("content_hash") or "").strip()
+    if provider_content_hash:
+        stored_metadata["provider_content_hash"] = provider_content_hash[:500]
     existing = store.rows(
         "SELECT * FROM conversation_connector_snapshot "
-        "WHERE connection_id = ? AND external_kind = ? AND external_id = ? AND content_hash = ? LIMIT 1",
-        (connection["id"], kind, external_id, content_hash),
+        "WHERE space_id = ? AND connection_id = ? AND capability = ? AND external_kind = ? "
+        "AND external_id = ? AND content_hash = ? LIMIT 1",
+        (space_id, connection["id"], capability, kind, external_id, content_hash),
     )
     if existing:
         return existing[0]
@@ -339,60 +597,81 @@ def _store_snapshot(connection: dict[str, Any], space_id: str, item: dict[str, A
         "connection_id": connection["id"],
         "space_id": space_id,
         **normalized,
+        "metadata": stored_metadata,
         "content_hash": content_hash,
-        "source_url": _safe_source_url(str(item.get("source_url") or "")),
-        "visibility": str(item.get("visibility") or "PRIVATE").upper()[:80],
+        "source_url": normalized["source_url"],
+        "visibility": normalized["visibility"],
         "created_at": store.now(),
     }
     store.insert("conversation_connector_snapshot", row)
     return store.get("conversation_connector_snapshot", row["id"]) or row
 
 
-def sync_connection(connection_id: str, space_id: str, *, limit: int = 100) -> dict[str, Any]:
+def sync_connection(
+    connection_id: str,
+    space_id: str,
+    *,
+    capabilities: Optional[list[str]] = None,
+    query: Optional[dict[str, Any]] = None,
+    limit: int = 100,
+) -> dict[str, Any]:
+    # Delayed import avoids service import cycles.
     from services.product import conversations
 
     conversations.require_space(space_id)
     connection = _require_connection(connection_id)
-    provider = connection["provider"]
-    if connection["status"] != "CONNECTED":
-        raise ValueError("Connector 未连接")
+    provider = str(connection["provider_id"])
     adapter = _ADAPTERS.get(provider)
-    if adapter is None:
-        raise ValueError("Connector adapter 未接线")
-    granted = set(connection.get("granted_scopes") or [])
-    required_read = set(PROVIDER_CATALOG[provider]["read_scopes"])
-    if not granted.intersection(required_read):
-        raise ValueError("Connector 没有任何 read scope，不能同步")
+    if adapter is None or not _connection_usable(connection):
+        raise ValueError("Connector 未连接或 adapter 不可用")
 
+    requested = _capabilities(capabilities or list(connection.get("granted_capabilities") or []))
+    requested = [cap for cap in requested if cap in conversation_connectors.READ_CAPABILITIES]
+    allowed = set(connection.get("granted_capabilities") or [])
+    requested = [cap for cap in requested if cap in allowed]
+    if not requested:
+        raise ValueError("Connector 没有可同步的 read capability")
+
+    cursors = dict(connection.get("sync_cursors") or {})
+    # v8 compatibility: if exactly one capability is requested and no
+    # capability cursor exists yet, seed it from the legacy scalar cursor.
+    legacy_cursor = str(connection.get("sync_cursor") or "")
+    snapshots: list[dict[str, Any]] = []
     try:
-        result = adapter.read_snapshots(
-            connection=connection,
-            space_id=space_id,
-            cursor=str(connection.get("sync_cursor") or ""),
-            limit=max(1, min(int(limit), 500)),
-        )
-        items = list(result.get("items") or [])
-        snapshots = [_store_snapshot(connection, space_id, item) for item in items]
+        for capability in requested:
+            cursor = str(cursors.get(capability) or (legacy_cursor if len(requested) == 1 else ""))
+            result = adapter.read_context(
+                connection=connection,
+                capability=capability,
+                query=dict(query or {}),
+                cursor=cursor,
+                limit=max(1, min(int(limit), 500)),
+            ) or {}
+            for raw in list(result.get("items") or [])[:max(1, min(int(limit), 500))]:
+                snapshots.append(_store_snapshot(connection, space_id, capability, dict(raw or {})))
+            if result.get("next_cursor") is not None:
+                cursors[capability] = str(result.get("next_cursor") or "")[:4000]
         store.update("conversation_connector_connection", connection_id, {
-            "sync_cursor": str(result.get("next_cursor") or connection.get("sync_cursor") or "")[:4000],
+            "sync_cursors": cursors,
+            # Keep the scalar field readable for old beta tooling only when
+            # the sync is unambiguously a single capability.
+            "sync_cursor": str(cursors.get(requested[0]) or "") if len(requested) == 1 else "",
             "last_sync_at": store.now(),
             "last_error": "",
             "updated_at": store.now(),
         })
-        return {"connection": _require_connection(connection_id), "snapshots": snapshots}
+        return {"connection": public_connection(_require_connection(connection_id)), "snapshots": snapshots}
     except Exception as exc:
+        safe_error = _redact_secret_values(str(exc))[:2000] or "Connector sync failed"
         store.update("conversation_connector_connection", connection_id, {
             "status": "ERROR",
-            "last_error": str(exc)[:2000],
+            "last_error": safe_error,
             "updated_at": store.now(),
         })
-        raise
+        raise ValueError(safe_error) from None
 
 
 def list_snapshots(space_id: str, *, connection_id: str = "", limit: int = 200) -> list[dict[str, Any]]:
-    from services.product import conversations
-
-    conversations.require_space(space_id)
     if connection_id:
         return store.select(
             "conversation_connector_snapshot",
@@ -410,29 +689,39 @@ def list_snapshots(space_id: str, *, connection_id: str = "", limit: int = 200) 
     )
 
 
+def validate_snapshot_selection(space_id: str, snapshot_ids: list[str]) -> list[str]:
+    """Return a stable deduplicated selection or fail on cross-Space provenance."""
+    if not store.get("conversation_space", space_id):
+        raise ValueError("对话空间不存在")
+    selected: list[str] = []
+    seen: set[str] = set()
+    for raw_id in snapshot_ids:
+        snapshot_id = str(raw_id or "").strip()
+        if not snapshot_id or snapshot_id in seen:
+            continue
+        snapshot = store.get("conversation_connector_snapshot", snapshot_id)
+        if not snapshot:
+            raise ValueError(f"Connector Snapshot 不存在：{snapshot_id}")
+        if str(snapshot.get("space_id") or "") != space_id:
+            raise ValueError(f"Connector Snapshot 不属于当前 Space：{snapshot_id}")
+        seen.add(snapshot_id)
+        selected.append(snapshot_id)
+    return selected
+
+
 def snapshot_source_ref(snapshot: dict[str, Any]) -> dict[str, Any]:
     connection = _require_connection(snapshot["connection_id"])
     return {
         "kind": "CONNECTOR_SNAPSHOT",
         "id": snapshot["id"],
-        "provider": connection["provider"],
+        "provider_id": connection["provider_id"],
+        "capability": snapshot["capability"],
         "external_kind": snapshot["external_kind"],
         "external_id": snapshot["external_id"],
         "content_hash": snapshot["content_hash"],
         "occurred_at": snapshot.get("occurred_at"),
         "visibility": snapshot.get("visibility") or "PRIVATE",
     }
-
-
-def _idempotency_key(draft: dict[str, Any], connection_id: str, operation: str, target: str) -> str:
-    raw = "|".join([
-        draft["id"],
-        str(draft.get("updated_at") or ""),
-        connection_id,
-        operation,
-        target,
-    ]).encode("utf-8")
-    return hashlib.sha256(raw).hexdigest()
 
 
 def request_execution(
@@ -444,51 +733,60 @@ def request_execution(
     draft = store.get("conversation_draft_action", draft_action_id)
     if not draft:
         raise ValueError("DraftAction 不存在")
-    if draft["status"] != "APPROVED":
+    if draft.get("status") != "APPROVED":
         raise ValueError("只有 APPROVED DraftAction 才能请求外部执行")
-    mapping = DRAFT_OPERATION.get(str(draft.get("kind") or "").upper())
+    mapping = DRAFT_CAPABILITY.get(str(draft.get("kind") or "").upper())
     if not mapping:
         raise ValueError("DraftAction 没有 external execution mapping")
-    operation, required_scope = mapping
+    operation, capability = mapping
+
+    session = store.get("conversation_session", str(draft.get("session_id") or ""))
+    if not session:
+        raise ValueError("DraftAction 对应 Session 不存在")
+    if str((session.get("policy") or {}).get("external_writeback") or "REVIEW_REQUIRED") == "OFF":
+        raise ValueError("本场 External Write-back 已关闭")
+
     connection = _require_connection(connection_id)
-    provider = connection["provider"]
-    scopes = set(connection.get("granted_scopes") or [])
-    provider_write = set(PROVIDER_CATALOG[provider]["write_scopes"])
+    status = "PENDING"
+    error = ""
+    if not _connection_usable(connection, capability):
+        status = "BLOCKED"
+        error = f"Connection 没有真实可用 capability: {capability}"
 
     target_value = str(target or draft.get("target") or "")[:1000]
-    key = _idempotency_key(draft, connection_id, operation, target_value)
+    key_raw = "|".join([
+        draft["id"],
+        str(draft.get("updated_at") or ""),
+        connection_id,
+        capability,
+        operation,
+        target_value,
+    ])
+    idempotency_key = hashlib.sha256(key_raw.encode("utf-8")).hexdigest()
     existing = store.rows(
         "SELECT * FROM conversation_connector_execution WHERE idempotency_key = ? LIMIT 1",
-        (key,),
+        (idempotency_key,),
     )
     if existing:
         return existing[0]
-
-    status = "PENDING"
-    error = ""
-    if connection["status"] != "CONNECTED":
-        status, error = "BLOCKED", "Connector 未连接"
-    elif required_scope not in scopes or required_scope not in provider_write:
-        status, error = "BLOCKED", f"缺少 write scope：{required_scope}"
-    elif provider not in _ADAPTERS:
-        status, error = "BLOCKED", "Connector adapter 未接线"
 
     ts = store.now()
     row = {
         "id": store.new_id("cce_"),
         "draft_action_id": draft_action_id,
         "connection_id": connection_id,
+        "capability": capability,
         "operation": operation,
         "target": target_value,
-        "idempotency_key": key,
+        "idempotency_key": idempotency_key,
         "status": status,
-        "request": {
+        "request": _sanitize({
             "draft_kind": draft["kind"],
             "title": draft.get("title") or "",
             "content": draft.get("content") or "",
             "payload": draft.get("payload") or {},
             "source_refs": draft.get("source_refs") or [],
-        },
+        }),
         "response": {},
         "error": error,
         "created_at": ts,
@@ -499,69 +797,219 @@ def request_execution(
     return store.get("conversation_connector_execution", row["id"]) or row
 
 
-def execute_request(execution_id: str) -> dict[str, Any]:
-    row = store.get("conversation_connector_execution", execution_id)
-    if not row:
-        raise ValueError("External execution request 不存在")
-    if row["status"] == "SUCCEEDED":
-        return row
-    if row["status"] == "BLOCKED":
-        raise ValueError(row.get("error") or "External execution request 已阻断")
-    if row["status"] not in {"PENDING", "FAILED"}:
-        raise ValueError("External execution request 当前状态不能执行")
+def _recover_orphaned_executions() -> int:
+    """Convert persisted EXECUTING rows with no live in-process call to UNKNOWN."""
+    with _EXECUTION_LOCK:
+        recovered = 0
+        for row in store.select(
+            "conversation_connector_execution",
+            where="status = 'EXECUTING'",
+            order="updated_at ASC",
+            limit=1000,
+        ):
+            execution_id = str(row.get("id") or "")
+            if not execution_id or execution_id in _ACTIVE_EXECUTIONS:
+                continue
+            store.update("conversation_connector_execution", execution_id, {
+                "status": "UNKNOWN_OUTCOME",
+                "error": "Backend execution was interrupted; provider outcome must be reconciled before retry",
+                "updated_at": store.now(),
+            })
+            recovered += 1
+        return recovered
 
-    draft = store.get("conversation_draft_action", row["draft_action_id"])
-    if not draft or draft["status"] != "APPROVED":
-        store.update("conversation_connector_execution", execution_id, {
-            "status": "BLOCKED",
-            "error": "DraftAction 不再是 APPROVED",
-            "updated_at": store.now(),
-        })
-        raise ValueError("DraftAction 不再是 APPROVED")
 
-    connection = _require_connection(row["connection_id"])
-    if connection["status"] != "CONNECTED":
-        store.update("conversation_connector_execution", execution_id, {
-            "status": "BLOCKED", "error": "Connector 未连接", "updated_at": store.now(),
-        })
-        raise ValueError("Connector 未连接")
-    adapter = _ADAPTERS.get(connection["provider"])
-    if adapter is None:
-        store.update("conversation_connector_execution", execution_id, {
-            "status": "BLOCKED", "error": "Connector adapter 未接线", "updated_at": store.now(),
-        })
-        raise ValueError("Connector adapter 未接线")
-
-    store.update("conversation_connector_execution", execution_id, {
-        "status": "EXECUTING", "error": "", "updated_at": store.now(),
+def _retry_history_for(row: dict[str, Any]) -> list[dict[str, Any]]:
+    if row.get("status") != "FAILED":
+        return []
+    previous = dict(row.get("response") or {})
+    history = list(previous.pop("retry_history", []) or [])
+    history.append({
+        "status": "FAILED",
+        "response": previous,
+        "error": str(row.get("error") or "")[:4000],
+        "recorded_at": row.get("updated_at"),
     })
-    try:
-        result = adapter.execute(
-            connection=connection,
-            operation=row["operation"],
-            target=row.get("target") or "",
-            payload=dict(row.get("request") or {}),
-            idempotency_key=row["idempotency_key"],
-        )
-    except Exception as exc:
+    return history[-20:]
+
+
+def _with_retry_history(response: dict[str, Any], history: list[dict[str, Any]]) -> dict[str, Any]:
+    if not history:
+        return response
+    return {**response, "retry_history": history}
+
+
+def execute_request(execution_id: str) -> dict[str, Any]:
+    # Keep the state claim, final capability check, provider side effect and
+    # persisted outcome in one ordering boundary. Revoke/disconnect uses the
+    # same lock, so no new provider call can begin after revocation wins.
+    with _EXECUTION_LOCK:
+        row = store.get("conversation_connector_execution", execution_id)
+        if not row:
+            raise ValueError("External execution request 不存在")
+        if row["status"] == "EXECUTING":
+            if execution_id in _ACTIVE_EXECUTIONS:
+                raise ValueError("External execution request 正在当前进程执行")
+            store.update("conversation_connector_execution", execution_id, {
+                "status": "UNKNOWN_OUTCOME",
+                "error": "Backend execution was interrupted; provider outcome must be reconciled before retry",
+                "updated_at": store.now(),
+            })
+            row = store.get("conversation_connector_execution", execution_id) or row
+        if row["status"] == "SUCCEEDED":
+            return row
+        if row["status"] == "BLOCKED":
+            raise ValueError(row.get("error") or "External execution request 已阻断")
+        if row["status"] == "UNKNOWN_OUTCOME":
+            raise ValueError("External execution outcome 不确定；必须先在 provider 侧核对并记录 reconciliation，禁止直接重试")
+        if row["status"] == "FAILED":
+            prior_response = dict(row.get("response") or {})
+            if prior_response.get("retry_safe") is not True:
+                raise ValueError("上次 provider 明确失败但未声明 retry_safe；禁止直接重试")
+        elif row["status"] != "PENDING":
+            raise ValueError("External execution request 当前状态不能执行")
+        retry_history = _retry_history_for(row)
+
+        draft = store.get("conversation_draft_action", row["draft_action_id"])
+        if not draft or draft.get("status") != "APPROVED":
+            store.update("conversation_connector_execution", execution_id, {
+                "status": "BLOCKED",
+                "error": "DraftAction 不再是 APPROVED",
+                "updated_at": store.now(),
+            })
+            raise ValueError("DraftAction 不再是 APPROVED")
+
+        connection = _require_connection(row["connection_id"])
+        capability = str(row.get("capability") or "")
+        if not _connection_usable(connection, capability):
+            store.update("conversation_connector_execution", execution_id, {
+                "status": "BLOCKED",
+                "error": f"Connection 不再具备 {capability}",
+                "updated_at": store.now(),
+            })
+            raise ValueError(f"Connection 不再具备 {capability}")
+
+        adapter = _ADAPTERS[str(connection["provider_id"])]
+        _ACTIVE_EXECUTIONS.add(execution_id)
         store.update("conversation_connector_execution", execution_id, {
-            "status": "FAILED",
-            "error": str(exc)[:4000],
+            "status": "EXECUTING",
+            "error": "",
             "updated_at": store.now(),
+        })
+        try:
+            try:
+                raw_result = adapter.execute(
+                    connection=connection,
+                    capability=capability,
+                    operation=str(row.get("operation") or ""),
+                    target=str(row.get("target") or ""),
+                    payload=dict(row.get("request") or {}),
+                    idempotency_key=str(row.get("idempotency_key") or ""),
+                )
+                result = _sanitize(dict(raw_result or {}))
+            except Exception as exc:
+                store.update("conversation_connector_execution", execution_id, {
+                    "status": "UNKNOWN_OUTCOME",
+                    "response": _with_retry_history({}, retry_history),
+                    "error": _redact_secret_values(str(exc))[:4000],
+                    "updated_at": store.now(),
+                })
+                return store.get("conversation_connector_execution", execution_id) or row
+
+            if not isinstance(result.get("ok"), bool):
+                store.update("conversation_connector_execution", execution_id, {
+                    "status": "UNKNOWN_OUTCOME",
+                    "response": _with_retry_history(result, retry_history),
+                    "error": "Provider 未返回显式 boolean ok；无法确认外部副作用是否发生",
+                    "updated_at": store.now(),
+                })
+                return store.get("conversation_connector_execution", execution_id) or row
+
+            if result["ok"] is False:
+                store.update("conversation_connector_execution", execution_id, {
+                    "status": "FAILED",
+                    "response": _with_retry_history(result, retry_history),
+                    "error": str(result.get("error") or "Provider 明确返回失败")[:4000],
+                    "updated_at": store.now(),
+                })
+                return store.get("conversation_connector_execution", execution_id) or row
+
+            store.update("conversation_connector_execution", execution_id, {
+                "status": "SUCCEEDED",
+                "response": _with_retry_history(result, retry_history),
+                "error": "",
+                "updated_at": store.now(),
+                "executed_at": store.now(),
+            })
+            return store.get("conversation_connector_execution", execution_id) or row
+        finally:
+            _ACTIVE_EXECUTIONS.discard(execution_id)
+
+
+def reconcile_unknown_outcome(
+    execution_id: str,
+    outcome: str,
+    *,
+    note: str,
+    provider_reference: str = "",
+) -> dict[str, Any]:
+    """Record a human/provider-side reconciliation for UNKNOWN_OUTCOME.
+
+    This never guesses the provider state. The user must first verify the
+    outcome in the provider and leave an audit note.
+    """
+    outcome = str(outcome or "").upper()
+    if outcome not in {"CONFIRMED_SUCCEEDED", "CONFIRMED_NOT_APPLIED"}:
+        raise ValueError("reconciliation 只支持 CONFIRMED_SUCCEEDED / CONFIRMED_NOT_APPLIED")
+    note = str(note or "").strip()
+    if not note:
+        raise ValueError("reconciliation 必须记录 provider-side 核对说明")
+    note = _redact_secret_values(note)[:4000]
+    provider_reference = _redact_secret_values(str(provider_reference or ""))[:1000]
+
+    with _EXECUTION_LOCK:
+        row = store.get("conversation_connector_execution", execution_id)
+        if not row:
+            raise ValueError("External execution request 不存在")
+        if row.get("status") != "UNKNOWN_OUTCOME":
+            raise ValueError("只有 UNKNOWN_OUTCOME 才能记录 reconciliation")
+
+        previous = dict(row.get("response") or {})
+        audit = {
+            "outcome": outcome,
+            "provider_reference": provider_reference,
+            "note": note,
+            "recorded_at": store.now(),
+            "source": "USER_REPORTED_PROVIDER_CHECK",
+        }
+        if outcome == "CONFIRMED_SUCCEEDED":
+            status = "SUCCEEDED"
+            # Do not synthesize provider `ok=true`: this success was established
+            # by an explicit user-reported provider-side check, not by the
+            # original adapter response. The real execution timestamp is
+            # unknown, so executed_at deliberately remains unset.
+            response = {**previous, "reconciliation": audit}
+            error = ""
+            executed_at = None
+        else:
+            status = "FAILED"
+            # A provider-side check explicitly confirmed no side effect. This
+            # is the only reconciliation path that can make a retry safe.
+            response = {**previous, "retry_safe": True, "reconciliation": audit}
+            error = "Provider-side reconciliation confirmed the side effect was not applied"
+            executed_at = None
+
+        store.update("conversation_connector_execution", execution_id, {
+            "status": status,
+            "response": response,
+            "error": error,
+            "updated_at": store.now(),
+            "executed_at": executed_at,
         })
         return store.get("conversation_connector_execution", execution_id) or row
 
-    store.update("conversation_connector_execution", execution_id, {
-        "status": "SUCCEEDED",
-        "response": dict(result or {}),
-        "error": "",
-        "updated_at": store.now(),
-        "executed_at": store.now(),
-    })
-    return store.get("conversation_connector_execution", execution_id) or row
-
-
 def list_executions(*, draft_action_id: str = "", limit: int = 200) -> list[dict[str, Any]]:
+    _recover_orphaned_executions()
     if draft_action_id:
         return store.select(
             "conversation_connector_execution",
@@ -577,39 +1025,22 @@ def list_executions(*, draft_action_id: str = "", limit: int = 200) -> list[dict
     )
 
 
-def runtime_status(*, requested_permissions: Optional[list[str]] = None) -> dict[str, Any]:
-    requested = sorted({str(x).strip() for x in (requested_permissions or []) if str(x).strip()})
-    connections = list_connections()
-    usable = [
-        row for row in connections
-        if row["status"] == "CONNECTED" and row["provider"] in _ADAPTERS
-    ]
-    available_scopes: set[str] = set()
-    for row in usable:
-        available_scopes.update(row.get("granted_scopes") or [])
-    missing = [scope for scope in requested if scope not in available_scopes]
-    blockers = [
-        f"Connector permission {scope} 没有对应的已连接 adapter/scope；不会静默扩大权限。"
-        for scope in missing
-    ]
-    return {
-        "requested_permissions": requested,
-        "available_scopes": sorted(available_scopes),
-        "connected_provider_ids": [row["id"] for row in usable],
-        "missing_permissions": missing,
-        "blockers": blockers,
-        "live_access": "AVAILABLE" if requested and not missing else "NOT_REQUESTED" if not requested else "BLOCKED",
-        "snapshot_access": "EXPLICIT_SELECTION_ONLY",
-    }
-
-
 def diagnostics() -> dict[str, Any]:
+    recovered_orphans = _recover_orphaned_executions()
     connections = list_connections()
+    connected = [row for row in connections if row["status"] == "CONNECTED" and row["adapter_available"]]
     return {
         "catalog": catalog(),
         "connections": connections,
-        "connected": sum(1 for row in connections if row["status"] == "CONNECTED"),
-        "available_adapters": sorted(_ADAPTERS),
-        "external_execution": "REVIEW_REQUIRED_AND_EXPLICIT",
+        "connected_count": len(connected),
+        "registered_adapters": sorted(_ADAPTERS),
+        "snapshot_count": int(store.scalar("SELECT COUNT(*) FROM conversation_connector_snapshot") or 0),
+        "execution_count": int(store.scalar("SELECT COUNT(*) FROM conversation_connector_execution") or 0),
+        "external_execution": "REVIEW_SECOND_EXECUTE_WITH_AMBIGUOUS_OUTCOME_GUARD",
+        "unknown_outcome_count": int(store.scalar(
+            "SELECT COUNT(*) FROM conversation_connector_execution WHERE status = 'UNKNOWN_OUTCOME'"
+        ) or 0),
+        "orphaned_executions_recovered": recovered_orphans,
         "secret_storage": "OPAQUE_REFERENCE_ONLY",
+        "default": "NO_PROVIDER_ADAPTERS_CONFIGURED",
     }

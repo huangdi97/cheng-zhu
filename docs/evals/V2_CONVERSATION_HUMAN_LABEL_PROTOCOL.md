@@ -129,6 +129,116 @@ prediction_unavailable = true
 
 宁可从 precision 分母中排除，也禁止把 post-review truth 倒灌成模型 prediction。Decision / Commitment state 的独立 reviewer 应标注“在该 prediction 时刻、按 Truth Boundary 应输出的类型/状态”，而不是事后拿最终长期状态倒推当时预测。
 
+## 10.2 Human-report cohort contract v4
+
+`v2_conversation_human_eval.py` 现在输出：
+
+```text
+report_contract_version = v2.0-R1-human-eval-4
+cohort.status
+cohort.sessions[] = {session_id, profile, space_id}
+metrics_by_profile_and_label_source
+```
+
+同一 `session_id` 如果在标签文件中出现不一致的 profile / space，report 必须标记 `cohort.status=INCOMPLETE`。Stable evaluator v4 会 fail closed。
+
+Stable metric 不再读取“全 profile 总分”作为 promotion 分数，而只读取：
+
+```text
+PROJECT_SYNC + DESIGN_REVIEW
+×
+metric.allowed_label_sources
+```
+
+这意味着其它 Conversation Profile 的标签可以用于研发分析，但不能替首发验证楔子抬高 Stable Gate。
+
+对应 pilot manifest contract = `v2.0-R1-pilot-cohort-2`。manifest 逐场记录 `session_id / space_id / local pseudonymous user_ref`；Stable evaluator 自动推导 profile session 数、distinct pseudonymous users 与 cross-session Spaces，并验证 human-report Session 全部属于授权 cohort。policy v5 规定一个 Space 只有在 manifest 中枚举 **至少 3 个授权 Session** 时才计为 cross-session Space；该资格不能由 2 场重复使用、手填 aggregate count 或后处理推断替代。
+
+原始 label / report / manifest 都可能包含私人会议标识，继续保持本地受控存储，不应上传公开仓库或 CI artifact。
+
+## 10.3 Authorized pilot manifest builder
+
+Policy v4 不再建议手抄 `session_id / space_id / profile / period`。仓库提供本地 builder：
+
+```text
+scripts/v2_conversation_pilot_manifest.py
+```
+
+它只读取 `product.db` 中这些 Session 事实：
+
+- `session_id`；
+- `space_id`；
+- frozen Session `template/profile`；
+- `status`；
+- `started_at / ended_at`；
+- `consent_ack`；
+- matching Frozen Session Pack provenance。
+
+它**不会**读取或复制 transcript、参与者姓名、Space 标题、Guidance 内容、资料正文，也不会从数据库猜“这个人是谁”或“这场是否获得真实授权”。
+
+每个入选 Session 的 `user_ref` 必须由 pilot operator 显式提供本地匿名 token：
+
+```bash
+python scripts/v2_conversation_pilot_manifest.py \
+  --db <CHENGZHU_HOME>/data/product.db \
+  --session cv_project_01=pilot-user-01 \
+  --session cv_design_01=pilot-user-02 \
+  --out pilot-manifest.draft.json
+```
+
+默认输出故意是：
+
+```text
+evidence_type = DRAFT_AUTHORIZED_REAL_CONVERSATION_PILOT
+critical_incidents = null
+attestations = []
+```
+
+因此不能直接通过 Stable evaluator。
+
+Builder 会 fail closed：
+
+- 只允许 `ENDED` Session；
+- 只允许 `PROJECT_SYNC / DESIGN_REVIEW`；
+- 要求 Session consent acknowledgement；
+- 要求可验证 Frozen Session Pack；
+- 重复 / 不存在 Session 拒绝；
+- `user_ref` 只允许本地 pseudonym token 形状，不允许 email / free-text name；
+- period 从入选 Session 的真实时间自动推导为 timezone-aware UTC；
+- 输出文件已存在时拒绝覆盖。
+
+确认 draft 与真实授权 pilot 范围完全一致后，operator 必须重新显式 finalize，并逐项声明：
+
+```bash
+python scripts/v2_conversation_pilot_manifest.py \
+  --db <CHENGZHU_HOME>/data/product.db \
+  --session cv_project_01=pilot-user-01 \
+  --session cv_design_01=pilot-user-02 \
+  --finalize \
+  --critical-incidents 0 \
+  --attest AUTHORIZED_REAL_USE \
+  --attest NO_SYNTHETIC_ROWS_IN_HUMAN_EVAL \
+  --attest RAW_LABELS_KEPT_LOCAL \
+  --attest NO_CRITICAL_PRIVACY_INCIDENT \
+  --attest NO_KNOWN_DATA_LOSS \
+  --out real-pilot.json
+```
+
+少任意一项 attestation 或不显式提供 incident count，都不能 finalize。
+
+边界仍然是：
+
+```text
+DB session membership verified
+!= human identity verified
+!= authorization verified by system
+!= participant consent independently verified
+!= REAL_USER_VALIDATED
+!= PMF_PROVEN
+```
+
+五项 attestation 是 operator declaration，不是 Chengzhu 的身份认证或法律证明。manifest / labels / report 均应保存在本地受控路径，不上传公开仓库或 CI artifact。
+
 ## 11. 状态升级边界
 
 human-label report 本身只证明存在人工标签；它不能验证 reviewer 是否是真实外部用户，也不能单独支持 PMF_PROVEN = TRUE 或 V2_PRODUCTIZED_RELEASE = TRUE。
@@ -141,7 +251,7 @@ python scripts/v2_conversation_stable_readiness.py \
   real-pilot.json
 ```
 
-稳定版产品证据阈值见 `docs/evals/V2_CONVERSATION_STABLE_PROMOTION_POLICY.json`。policy v2 起每个指标同时冻结 `allowed_label_sources`：用户感知指标可接受本机 self-report，而 Recall / Source Attribution / Direct Question / Decision-State / Continue Accuracy 等客观质量指标要求 `INDEPENDENT_HUMAN_REVIEW`。总体 aggregate 再漂亮，也不能用错误来源替代该指标所需证据。即使全部通过，也只允许：
+稳定版产品证据阈值见 `docs/evals/V2_CONVERSATION_STABLE_PROMOTION_POLICY.json`。当前源码 policy v5 继承 v4 的 authorized-cohort binding、`allowed_label_sources` 与 metric population contract，并把 canonical 的 cross-session Space 定义机器化为“同一 Space 至少 3 个授权 Session”；2 场重复使用不能计入 Stable cross-session Space。用户感知指标可接受本机 self-report，而 Recall / Source Attribution / Direct Question / Decision-State / Continue Accuracy 等客观质量指标要求 `INDEPENDENT_HUMAN_REVIEW`。总体 aggregate 再漂亮，也不能用错误来源、错误 cohort 或 2-Session Space 替代该指标所需证据。即使全部通过，也只允许：
 
 ```text
 PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW = TRUE

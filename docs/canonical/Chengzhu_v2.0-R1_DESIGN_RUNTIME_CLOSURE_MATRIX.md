@@ -1027,3 +1027,376 @@ REAL_USER_VALIDATED = FALSE
 PMF_PROVEN = FALSE
 ```
 
+
+
+---
+
+## Direct Question evaluation provenance closure · 2026-10-11
+
+Pilot Evidence Bridge 继续审计后发现：Stable Promotion Policy 已要求 Direct Question Precision / Recall，但 pre-v11 runtime 只在命中直接问题时持久化 `TRANSCRIPT_DIRECT_QUESTION` Guidance，没有冻结每条 final transcript 的 detector true/false prediction。这样无法可靠构造 recall 的 predicted=false 分母，而且未来 detector 规则变化会导致历史预测漂移。
+
+当前源码已收口：
+
+```text
+PRODUCT_SCHEMA_VERSION = 11
+DIRECT_QUESTION_DETECTOR_VERSION = heuristic-v1
+CAPTURE_TIME_DQ_PREDICTION_SNAPSHOT = TRUE
+PRIMARY_AUDIO_TRUE_AND_FALSE_PREDICTIONS = FROZEN_WHEN_RUNTIME_ELIGIBLE
+AI_LIMITED_OR_FORBIDDEN_DQ_EVAL_ELIGIBLE = FALSE
+SELF_MIC_DQ_EVAL_ELIGIBLE = FALSE
+PRE_V11_RECLASSIFICATION = FORBIDDEN
+PRE_V11_MISSING_PREDICTION = prediction_unavailable
+DIRECT_QUESTION_REVIEW_QUEUE = SOURCE_READY
+DIRECT_QUESTION_STABLE_LABEL_SOURCE = INDEPENDENT_HUMAN_REVIEW
+REAL_USER_VALIDATED = FALSE
+PMF_PROVEN = FALSE
+```
+
+链路为：
+
+```text
+final transcript
+→ analysis.direct_question {eligible,predicted,detector_version,channel,ai_assistance}
+→ immutable product.db row
+→ v2_conversation_label_seed.py
+→ independent reviewer actual
+→ v2_conversation_human_eval.py
+→ source-aware stable readiness
+```
+
+这关闭的是 **evaluation reproducibility / provenance gap**，不是产品价值证据。schema v10/v11 的 Pilot Evidence Bridge 已随 `v2.0.0-beta.4` 进入公开下载；Stable v2 / REAL_USER_VALIDATED / PMF 状态不变。
+
+
+---
+
+## Pilot feedback retention integrity closure · 2026-10-11
+
+在 Pilot Evidence Bridge 收口后继续审计发现：schema v10 的 `conversation_human_feedback` 对 Guidance 使用逻辑 `target_id`，而旧 retention 只删除过期 `conversation_guidance_event`，不会同步删除对应 `GUIDANCE/SILENCE` feedback。结果可能出现：
+
+```text
+feedback row exists
+target Guidance missing
+→ exporter must skip
+→ local evidence becomes orphaned / unauditable
+```
+
+当前源码修复为：
+
+```text
+GUIDANCE_RETENTION_DELETE = TARGET + DEPENDENT_FEEDBACK
+LEGACY_ORPHAN_DETECTION = TRUE
+LEGACY_ORPHAN_EXPLICIT_PREVIEW = TRUE
+LEGACY_ORPHAN_CONFIRMED_CLEANUP = TRUE
+SESSION_LEVEL_FEEDBACK_RETENTION = PRESERVED
+DIAGNOSTIC_ORPHAN_COUNT = TRUE
+REMOTE_TELEMETRY = OFF
+REAL_USER_VALIDATED = FALSE
+PMF_PROVEN = FALSE
+```
+
+`retention_preview` 会分别显示 `dependent_human_feedback` 和 `orphan_human_feedback`。只有显式确认后才删除；不会为了评测永久保留已经按用户 retention 到期的 Guidance，也不会让失去目标事件的反馈继续冒充可审计证据。
+
+该修复不需要新的 schema migration；它修复的是 v10/v11 数据生命周期语义与本机 pilot evidence integrity。
+
+
+---
+
+## Auto-runtime Stable evidence closure · 2026-10-11
+
+继续审计 Pilot Evidence Bridge 后发现两个会污染真实 Stable Gate 的问题：
+
+1. pre-v12 的自动 transcript 路径只在“显示提示”时持久化 Guidance，多数“不提示”直接 `return None`，因此 Useful Silence 缺少真实自动运行分母；高级手工 Guidance Lab 反而会产生 SUPPRESSED event。
+2. `decision_commitment_state_precision` 旧聚合器把所有 truth item 都放进分母，OpenQuestion / Risk / Proposal 等非目标类会稀释 Decision / Commitment / Task precision。
+
+当前源码收口为：
+
+```text
+PRODUCT_SCHEMA_VERSION = 12
+GUIDANCE_ORIGIN_JSON = IMMUTABLE
+AUTO_RUNTIME_ORIGIN_KIND = TRANSCRIPT_AUTO
+AUTO_TURN_DECISION_EVIDENCE = SHOWN_OR_SILENT
+EXACT_TRANSCRIPT_SEGMENT_LINK = REQUIRED
+MANUAL_GUIDANCE_LAB_STABLE_ELIGIBLE = FALSE
+PRE_V12_GUIDANCE_RECLASSIFICATION = FORBIDDEN
+
+USEFUL_SILENCE_POPULATION = TRANSCRIPT_AUTO + ARBITER
+FORCED_SILENCE_STABLE_USEFUL_SILENCE = FALSE
+
+DECISION_COMMITMENT_PRECISION_PREDICTED_TYPES =
+  Decision + Commitment + Task
+OTHER_TRUTH_ITEM_DENOMINATOR_DILUTION = FORBIDDEN
+
+STABLE_PROMOTION_POLICY = v2.0-R1-stable-promotion-3
+NUMERICAL_THRESHOLDS_CHANGED_FROM_V2 = FALSE
+REAL_USER_VALIDATED = FALSE
+PMF_PROVEN = FALSE
+```
+
+真实 capture 链：
+
+```text
+final PRIMARY_AUDIO transcript
+→ transcript row
+→ exact auto Guidance decision
+→ origin {TRANSCRIPT_AUTO, transcript_segment_id, policy/mode, decision_class}
+→ local review queue / label seed
+→ allowed label source
+→ policy-v3 metric population
+→ Stable readiness
+```
+
+这次修改只修复证据来源与分母定义，不代表已经有真实用户证据。schema v10/v11/v12 的 Pilot Evidence Bridge 已随公开 `v2.0.0-beta.4` packaged prerelease 发布；现在可以开始真实、授权的 Project Sync / Design Review pilot，但仍必须满足 independent human review 与 Stable Promotion Policy v3，不能因此宣称 stable / REAL_USER_VALIDATED / PMF。
+
+
+---
+
+## Beta.4 publication closure · 2026-10-11
+
+`v2.0.0-beta.4` 已完成公开 prerelease 发布，publication provenance 见
+[`docs/releases/V2_0_0_BETA_4_PUBLICATION_PROVENANCE.md`](../releases/V2_0_0_BETA_4_PUBLICATION_PROVENANCE.md)。
+
+```text
+PUBLIC_BETA_TAG = v2.0.0-beta.4
+PUBLIC_BETA_SOURCE_SHA = 0e1d89ad381a93c1dcd9725418d9cbd5b3c71fcc
+PUBLIC_BETA_PRERELEASE = TRUE
+PUBLIC_BETA_DRAFT = FALSE
+STABLE_LATEST = v1.4.2
+RELEASE_RUN_304 = SUCCESS
+MAIN_CI_894 = SUCCESS
+TAG_SOURCE_INVARIANT = PASS
+DOWNLOAD_BACK_SHA256 = PASS
+DOWNLOADED_INSTALLER_REPLAY = PASS
+PACKAGED_SMOKE = PASS
+POST_PUBLISH_METADATA_REGRESSION = PASS
+
+PRODUCT_SCHEMA_VERSION = 12
+PILOT_EVIDENCE_CAPTURE_RUNTIME = PACKAGED_BETA_AVAILABLE
+PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW = FALSE
+V2_STABLE_RELEASE = FALSE
+REAL_USER_VALIDATED = FALSE
+PMF_PROVEN = FALSE
+```
+
+beta.4 的工程意义是：**真实 pilot 的采集与评估链已经进入用户可下载的 Windows Beta**。它不是 Stable promotion，也不是用户价值结论。
+
+下一阶段产品主线应从继续扩功能切换为：
+
+```text
+authorized Project Sync / Design Review pilot
+→ explicit local self-report
+→ independent human review
+→ policy-v3 metric populations
+→ stable-readiness evaluator
+→ human release review
+```
+
+同时继续补齐 Google Calendar / Drive / Gmail / Microsoft To Do 的适用 real-account evidence，以及 Gmail OAuth sensitive-scope/publication external gate。GitHub provider 的真实账号 replay evidence 保持独立记录。
+
+任何 beta.4 之后的源码提交都不得移动或重写 `v2.0.0-beta.4` tag；新的可下载代码必须使用新的版本和全新的 exact-SHA release cycle。
+
+
+---
+
+## Stable evidence cohort-binding closure · 2026-10-12
+
+继续审计 policy-v3 evaluator 后发现：旧 pilot manifest 只保存手填的 `distinct_users / sessions / cross_session_spaces` 数字，而 human-report 没有可供 Stable Gate 交叉验证的 Session cohort；同时 metrics 总分可包含首发目标之外的 Conversation Profile。两份各自“看起来有效”的证据理论上可以被错误拼接。
+
+当前源码 evaluator 收口为：
+
+```text
+STABLE_PROMOTION_POLICY = v2.0-R1-stable-promotion-4
+NUMERICAL_THRESHOLDS_CHANGED_FROM_V3 = FALSE
+
+HUMAN_REPORT_CONTRACT = v2.0-R1-human-eval-4
+PILOT_MANIFEST_CONTRACT = v2.0-R1-pilot-cohort-2
+
+HAND_ENTERED_PROFILE_COUNTS = FORBIDDEN
+PROFILE_COUNTS = DERIVED_FROM_ENUMERATED_SESSIONS
+LOCAL_PSEUDONYMOUS_USER_REF = REQUIRED
+TIMEZONE_AWARE_PILOT_PERIOD = REQUIRED
+
+HUMAN_LABEL_SESSION_MEMBERSHIP =
+  exact session_id + profile + space_id match
+
+STABLE_METRIC_PROFILES =
+  PROJECT_SYNC + DESIGN_REVIEW
+EACH_STABLE_METRIC_REQUIRES_BOTH_LAUNCH_PROFILES = TRUE
+
+OUT_OF_SCOPE_PROFILE_SCORE_INFLATION = FORBIDDEN
+REAL_USER_IDENTITY_SYSTEM_VERIFIED = FALSE
+REAL_USER_VALIDATED = FALSE
+PMF_PROVEN = FALSE
+```
+
+manifest 的 `user_ref` 只是本地匿名代号；这条链提高的是 evidence consistency / auditability，不把 Chengzhu 变成身份认证系统，也不替代 `AUTHORIZED_REAL_USE` attestation。
+
+公开 `v2.0.0-beta.4` 的 publication provenance 仍然正确记录其发布时的 Stable Promotion Policy v3。policy v4 最初是 **post-beta.4 evaluator hardening**，现已随 `v2.0.0-beta.5` 进入公开 packaged prerelease；仍不得倒写成 beta.4 binary/source 已包含的能力。
+
+因此成熟度仍保持：
+
+```text
+V2_PUBLIC_BETA = v2.0.0-beta.5
+PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW = FALSE
+V2_STABLE_RELEASE = FALSE
+REAL_USER_VALIDATED = FALSE
+PMF_PROVEN = FALSE
+```
+
+
+---
+
+## Beta.5 publication closure · 2026-10-12
+
+beta.4 publication 后完成的 dependency-security 与 Stable evaluator cohort-binding hardening 已经通过新的 exact-SHA release cycle 进入公开 Beta：
+
+```text
+PUBLIC_BETA_TAG = v2.0.0-beta.5
+PUBLIC_BETA_SOURCE_SHA = 3c29112b6256d78f26c7d70670b558c6c24d6a3b
+PUBLIC_BETA_PRERELEASE = TRUE
+PUBLIC_BETA_DRAFT = FALSE
+STABLE_LATEST = v1.4.2
+
+MAIN_CI_923 = SUCCESS
+RELEASE_RUN_316 = SUCCESS
+TAG_SOURCE_INVARIANT = PASS
+DOWNLOAD_BACK_SHA256 = PASS
+DOWNLOADED_INSTALLER_REPLAY = PASS
+PACKAGED_SMOKE = PASS
+POST_PUBLISH_METADATA_REGRESSION = PASS
+DOWNLOAD_BACK_VERIFICATION_ARTIFACT = PASS
+
+FRONTEND_PRODUCTION_HIGH_CRITICAL = 0
+DESKTOP_FULL_HIGH_CRITICAL = 0
+ELECTRON_RUNTIME_BLOCKING = 0
+ELECTRON_BUILDER = 26.17.0
+VITE = 6.4.4
+
+STABLE_PROMOTION_POLICY = v2.0-R1-stable-promotion-4
+HUMAN_REPORT_CONTRACT = v2.0-R1-human-eval-4
+PILOT_MANIFEST_CONTRACT = v2.0-R1-pilot-cohort-2
+HAND_ENTERED_PROFILE_COUNTS = FORBIDDEN
+AUTHORIZED_COHORT_SESSION_BINDING = REQUIRED
+OUT_OF_SCOPE_PROFILE_SCORE_INFLATION = FORBIDDEN
+
+PRODUCT_FEATURE_SCOPE_CHANGE = NONE
+PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW = FALSE
+V2_STABLE_RELEASE = FALSE
+REAL_USER_VALIDATED = FALSE
+PMF_PROVEN = FALSE
+```
+
+Publication provenance:
+[`docs/releases/V2_0_0_BETA_5_PUBLICATION_PROVENANCE.md`](../releases/V2_0_0_BETA_5_PUBLICATION_PROVENANCE.md).
+
+beta.5 的目的已经完成：后续真实 Project Sync / Design Review pilot 可以使用与当前 hardened runtime、scope-aware dependency-security gate 和 Stable Promotion Policy v4 cohort contract 一致的 Windows prerelease。
+
+从这里开始，**新增 Beta 功能不是主线**。没有新的真实 pilot 证据、real-account connector evidence 或明确 runtime defect 时，不应继续通过版本号递增制造“进展”。beta.5 tag/source/provenance 必须保持不可变；后续源码提交若改变可下载代码，必须使用新的版本和全新的 exact-SHA release cycle。
+
+
+
+---
+
+## Post-beta.5 Stable cross-session qualification correction · 2026-10-12
+
+在 beta.5 发布后继续做 pre-pilot evaluator 审计时发现一个 cohort denominator bug：
+
+```text
+Canonical:
+cross-session Space = same Space has >= 3 authorized Sessions
+
+policy-v4 evaluator implementation:
+cross-session Space = same Space has >= 2 authorized Sessions
+```
+
+这意味着一个仍未达到 canonical “跨场连续使用”定义的 2-Session Space，可能被错误计入 `cross_session_spaces`，从而放松每个 launch profile 必须至少有 3 个 cross-session Spaces 的 Stable pilot floor。
+
+当前源码修复为：
+
+```text
+STABLE_PROMOTION_POLICY = v2.0-R1-stable-promotion-5
+NUMERICAL_QUALITY_THRESHOLDS_CHANGED_FROM_V4 = FALSE
+PROFILE_USER_FLOOR_CHANGED = FALSE
+PROFILE_SESSION_FLOOR_CHANGED = FALSE
+REQUIRED_CROSS_SESSION_SPACES_CHANGED = FALSE
+
+CROSS_SESSION_SPACE_MIN_SESSIONS = 3
+POLICY_VALUE_BELOW_3 = FAIL_CLOSED
+TWO_SESSION_SPACE_COUNTS_AS_CROSS_SESSION = FALSE
+THREE_OR_MORE_SESSION_SPACE_COUNTS_AS_CROSS_SESSION = TRUE
+
+HUMAN_REPORT_CONTRACT = v2.0-R1-human-eval-4
+PILOT_MANIFEST_CONTRACT = v2.0-R1-pilot-cohort-2
+REAL_USER_VALIDATED = FALSE
+PMF_PROVEN = FALSE
+```
+
+新增 negative regression 专门构造：
+
+```text
+20 Sessions
+5 pseudonymous users
+3 repeated Spaces
+2 Sessions in each repeated Space
+```
+
+旧实现会把它错误算成 `cross_session_spaces = 3`；policy v5 必须算成 0 并返回 `NO_GO`。
+
+该修复是 **post-beta.5 source truth**。公开 `v2.0.0-beta.5` 仍然不可变地包含发布时的 policy-v4 evaluator；不得把 policy v5 倒写进 beta.5 provenance。若要把该 evaluator 修复提供为新的可下载版本，必须使用新的版本号和全新的 exact-SHA release cycle。
+
+这仍不是用户价值证据：
+
+```text
+PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW = FALSE
+V2_STABLE_RELEASE = FALSE
+REAL_USER_VALIDATED = FALSE
+PMF_PROVEN = FALSE
+```
+
+---
+
+## Post-beta.5 pilot-operator manifest tooling · 2026-10-12
+
+在 beta.5 已公开发布之后，policy v4 的最后一个纯仓库操作摩擦是：authorized pilot cohort 虽然要求逐 Session 枚举，但 operator 仍需手抄 `session_id / space_id / profile / period` 到 manifest，容易产生 cohort mismatch。
+
+当前源码增加本地、fail-closed 的：
+
+```text
+scripts/v2_conversation_pilot_manifest.py
+```
+
+边界：
+
+```text
+SOURCE_TOOLING_AFTER_BETA5 = TRUE
+PACKAGED_IN_BETA5_BINARY = FALSE
+
+DEFAULT_MANIFEST_MODE = DRAFT
+DRAFT_STABLE_EVALUATOR_ELIGIBLE = FALSE
+
+SESSION_ID = EXPLICIT_OPERATOR_SELECTION
+USER_REF = EXPLICIT_LOCAL_PSEUDONYM
+SPACE_ID / PROFILE / PERIOD = DERIVED_FROM_PRODUCT_DB
+
+SESSION_STATUS_REQUIRED = ENDED
+SESSION_CONSENT_ACK_REQUIRED = TRUE
+FROZEN_SESSION_PACK_REQUIRED = TRUE
+ALLOWED_PROFILES = PROJECT_SYNC + DESIGN_REVIEW
+
+TRANSCRIPT_CONTENT_EXPORTED = FALSE
+PARTICIPANT_NAME_EXPORTED = FALSE
+SPACE_TITLE_EXPORTED = FALSE
+
+AUTHORIZED_REAL_USE_AUTO_INFERRED = FALSE
+IDENTITY_SYSTEM_VERIFIED = FALSE
+PARTICIPANT_CONSENT_SYSTEM_VERIFIED = FALSE
+
+FINALIZE_REQUIRES_ALL_ATTESTATIONS = TRUE
+FINALIZE_REQUIRES_EXPLICIT_CRITICAL_INCIDENT_COUNT = TRUE
+
+REAL_USER_VALIDATED = FALSE
+PMF_PROVEN = FALSE
+```
+
+静态 manifest template 同步改为 DRAFT / 空 attestations / `critical_incidents=null`，避免复制模板本身就携带授权与零事故结论。
+
+这项工具只减少 pilot operator 的抄录错误并把 DB 可验证 runtime provenance 与人为 attestation 分开；它不是新的 Conversation 用户功能，也不构成 beta.6 的理由。只有未来真实 pilot 结果、外部 provider evidence 或 runtime defect 需要改变可下载产品时，才进入新的 release cycle。

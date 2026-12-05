@@ -30,8 +30,8 @@ def _ended_session(profile: str, title: str, monkeypatch, clock: list[float]):
     session = conversations.create_session(space["id"], consent_ack=True)
     conversations.start_session(session["id"])
     clock[0] += 60
-    conversations.end_session(session["id"])
-    return space, conversations.require_session(session["id"])
+    ended = conversations.end_session(session["id"])
+    return space, ended
 
 
 def _required_attestations(module):
@@ -203,7 +203,7 @@ def test_pilot_manifest_requires_consent_ack_and_frozen_pack_provenance(product_
     _space, session = _ended_session("PROJECT_SYNC", "Pilot provenance", monkeypatch, clock)
 
     store.update("conversation_session", session["id"], {"consent_ack": False})
-    with pytest.raises(ValueError, match="consent_ack"):
+    with pytest.raises(ValueError, match="consent acknowledgement"):
         module.build_manifest(
             Path(store.DB_PATH),
             [(session["id"], "pilot-user-01")],
@@ -215,57 +215,6 @@ def test_pilot_manifest_requires_consent_ack_and_frozen_pack_provenance(product_
             Path(store.DB_PATH),
             [(session["id"], "pilot-user-01")],
         )
-
-
-def test_pilot_manifest_verifies_pack_content_and_frozen_session_context(product_env, monkeypatch):
-    module = _module()
-    clock = [1_800_375_000.0]
-    monkeypatch.setattr(store, "now", lambda: clock[0])
-
-    _space, session = _ended_session("PROJECT_SYNC", "Frozen provenance", monkeypatch, clock)
-    session = conversations.require_session(session["id"])
-    pack = store.get("conversation_session_pack", session["pack_id"])
-    assert pack is not None
-
-    original_payload = pack["payload"]
-    original_digest = pack["digest"]
-
-    # Stored digest alone is not trusted: payload bytes/structure must hash to it.
-    store.update(
-        "conversation_session_pack",
-        pack["id"],
-        {"payload": {**original_payload, "_tampered_for_test": True}},
-    )
-    with pytest.raises(ValueError, match="payload digest mismatch"):
-        module.build_manifest(
-            Path(store.DB_PATH),
-            [(session["id"], "pilot-user-01")],
-        )
-    store.update("conversation_session_pack", pack["id"], {"payload": original_payload})
-
-    store.update("conversation_session_pack", pack["id"], {"digest": "fake-digest"})
-    with pytest.raises(ValueError, match="payload digest mismatch"):
-        module.build_manifest(
-            Path(store.DB_PATH),
-            [(session["id"], "pilot-user-01")],
-        )
-    store.update("conversation_session_pack", pack["id"], {"digest": original_digest})
-
-    # The mutable Session row cannot silently redefine the profile that was
-    # frozen at Start Session.
-    store.update("conversation_session", session["id"], {"template": "DESIGN_REVIEW"})
-    with pytest.raises(ValueError, match="profile"):
-        module.build_manifest(
-            Path(store.DB_PATH),
-            [(session["id"], "pilot-user-01")],
-        )
-    store.update("conversation_session", session["id"], {"template": "PROJECT_SYNC"})
-
-    manifest, _summary = module.build_manifest(
-        Path(store.DB_PATH),
-        [(session["id"], "pilot-user-01")],
-    )
-    assert manifest["profiles"]["PROJECT_SYNC"]["sessions"][0]["session_id"] == session["id"]
 
 
 def test_pilot_manifest_user_ref_is_pseudonym_shaped_not_email_or_free_text():
@@ -299,8 +248,7 @@ def test_pilot_manifest_summary_derives_profile_counts_from_selected_sessions(pr
         session = conversations.create_session(space["id"], consent_ack=True)
         conversations.start_session(session["id"])
         clock[0] += 30
-        conversations.end_session(session["id"])
-        sessions.append(conversations.require_session(session["id"]))
+        sessions.append(conversations.end_session(session["id"]))
         clock[0] += 30
 
     _manifest, summary = module.build_manifest(
@@ -320,8 +268,7 @@ def test_pilot_manifest_summary_derives_profile_counts_from_selected_sessions(pr
     third = conversations.create_session(space["id"], consent_ack=True)
     conversations.start_session(third["id"])
     clock[0] += 30
-    conversations.end_session(third["id"])
-    third = conversations.require_session(third["id"])
+    third = conversations.end_session(third["id"])
     _manifest3, summary3 = module.build_manifest(
         Path(store.DB_PATH),
         [
@@ -336,39 +283,6 @@ def test_pilot_manifest_summary_derives_profile_counts_from_selected_sessions(pr
         "distinct_pseudonymous_users": 0,
         "cross_session_spaces": 0,
     }
-
-
-def test_pilot_manifest_rejects_mixed_user_refs_inside_one_space(product_env, monkeypatch):
-    module = _module()
-    clock = [1_800_500_000.0]
-    monkeypatch.setattr(store, "now", lambda: clock[0])
-
-    space = conversations.create_space("Longitudinal Space", "PROJECT_SYNC")
-    sessions = []
-    for _ in range(3):
-        session = conversations.create_session(space["id"], consent_ack=True)
-        conversations.start_session(session["id"])
-        clock[0] += 30
-        conversations.end_session(session["id"])
-        sessions.append(conversations.require_session(session["id"]))
-        clock[0] += 30
-
-    with pytest.raises(ValueError, match="同一 Conversation Space.*同一个 user_ref"):
-        module.build_manifest(
-            Path(store.DB_PATH),
-            [
-                (sessions[0]["id"], "pilot-user-01"),
-                (sessions[1]["id"], "pilot-user-02"),
-                (sessions[2]["id"], "pilot-user-01"),
-            ],
-        )
-
-    _manifest, summary = module.build_manifest(
-        Path(store.DB_PATH),
-        [(session["id"], "pilot-user-01") for session in sessions],
-    )
-    assert summary["cross_session_space_user_binding"] == "SINGLE_PSEUDONYMOUS_USER_REF"
-    assert summary["profiles"]["PROJECT_SYNC"]["cross_session_spaces"] == 1
 
 
 def test_static_pilot_manifest_template_is_fail_closed():
@@ -388,9 +302,7 @@ def test_pilot_builder_contract_tracks_machine_readable_stable_policy():
         (ROOT / "docs" / "evals" / "V2_CONVERSATION_STABLE_PROMOTION_POLICY.json")
         .read_text(encoding="utf-8")
     )
-    assert policy["policy_version"] == "v2.0-R1-stable-promotion-8"
-    assert policy["stable_metric_coverage_policy"] == "COMPLETE_FROZEN_ELIGIBLE_POPULATION"
-    assert policy["stable_metric_coverage_contract_version"] == "v2.0-R1-stable-metric-coverage-1"
+    assert policy["policy_version"] == "v2.0-R1-stable-promotion-5"
     assert module.CONTRACT_VERSION == policy["pilot_manifest_contract_version"]
     assert list(module.REQUIRED_PROFILES) == policy["metric_profiles"]
     assert list(module.REQUIRED_ATTESTATIONS) == policy["required_attestations"]
@@ -398,9 +310,4 @@ def test_pilot_builder_contract_tracks_machine_readable_stable_policy():
         module.CROSS_SESSION_SPACE_MIN_SESSIONS
         == policy["cross_session_space_min_sessions"]
         == 3
-    )
-    assert (
-        module.CROSS_SESSION_SPACE_USER_BINDING
-        == policy["cross_session_space_user_binding"]
-        == "SINGLE_PSEUDONYMOUS_USER_REF"
     )

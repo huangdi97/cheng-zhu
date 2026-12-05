@@ -447,87 +447,81 @@ export interface SkillBuilderAnswerResult {
   project_done?: string
 }
 
+// --- 本地语音识别组件（安装包不再内置 faster-whisper / ctranslate2 / onnxruntime 时按需下载） ---
+export type LocalAsrPackState = 'idle' | 'downloading' | 'installing' | 'ready' | 'error'
 
-export interface ProductGoal {
-  id: number
-  goal_id: number
-  title: string
-  role: string
-  company: string
-  jd_text?: string
-  resume_text?: string
-  insight_status?: string
-  questions_status?: string
-  skill_card_count?: number
-  stage: string
-  interview_round: string
-  next_interview_at?: number | null
-  next_focus: Array<{ type?: string; title: string; reason?: string; action?: string; priority?: string }>
-  offer: Record<string, unknown>
-  quick_note_count: number
-  updated_at?: number
-}
+/** 当前阶段：wheels = 下载运行时组件，model = 下载 Whisper 模型权重。 */
+export type LocalAsrPackPhase = 'wheels' | 'model' | null
 
-export interface QuickNote {
-  id: number
-  scope: 'GLOBAL' | 'GOAL' | string
-  goal_id?: number | null
-  title: string
-  content: string
-  pinned: number | boolean
-  sort_order: number
-  created_at: number
-  updated_at: number
-}
-
-export interface QuestionBank {
-  id: number
-  name: string
-  scope: string
-  role: string
-  company: string
-  source_type: string
-  item_count?: number
-  items?: QuestionBankItem[]
-  created_at: number
-  updated_at: number
-}
-
-export interface QuestionBankItem {
-  id: number
-  bank_id: number
-  question: string
-  category: string
-  difficulty: string
-  origin: string
-  source_url: string
-  created_at: number
-}
-
-export interface PinMoment {
-  id: number
-  session_id: string
-  goal_id?: number | null
-  turn_id: string
-  label: string
-  question: string
-  transcript_excerpt: string
-  note: string
-  created_at: number
+export interface LocalAsrPackStatus {
+  pack_version: string
+  /** 组件的绝对安装路径，仅用于展示。 */
+  install_dir: string
+  models_dir: string
+  /** 当前安装包已内置运行时：前端不再显示下载入口。 */
+  bundled: boolean
+  /** 组件文件已落盘。 */
+  installed: boolean
+  /** 运行时此刻能否被真正 import。 */
+  importable: boolean
+  /** 安装完成时写入 pack.json 的文件数与字节数，展示用。 */
+  installed_files: number | null
+  installed_bytes: number | null
+  /** 需要下载的 wheel 数量。 */
+  wheels: number
+  /** 需要下载的总字节数。 */
+  pack_bytes: number
+  /** 当前配置的 Whisper 模型名。 */
+  model: string
+  model_present: boolean
+  state: LocalAsrPackState
+  phase: LocalAsrPackPhase
+  /** 当前阶段的进度，0..1。 */
+  progress: number
+  bytes: number
+  total: number
+  files_done: number
+  files_total: number
+  error: string | null
 }
 
 export const api = {
   getConfig: () => request('/api/config'),
   // 本机暴露自检：报告仍是明文的产物，不做承诺。
+  // verdict 为 PROTECTED 之外的状态都不是通过：EXPOSED 是已知明文，UNKNOWN 是查不清。
   privacyExposure: () => request<{
     data_dir: string
     platform: string
-    verdict: 'clean' | 'exposed'
+    verdict: 'PROTECTED' | 'EXPOSED' | 'UNKNOWN'
     gaps: string[]
-    at_rest: { available: boolean; scheme: string }
-    resume_uploads: { total: number; protected: number; plaintext: number }
-    resume_rows: { total: number; protected: number }
-    disk_encryption: { checked: boolean; protected: boolean | null; source: string | null }
+    unknowns: string[]
+    at_rest: {
+      available: boolean
+      scheme: string
+      asset_policy: Record<string, string>
+      failures: { count: number; reasons: Record<string, number>; last: string | null }
+    }
+    databases: {
+      status: 'ok' | 'missing' | 'unreadable'
+      note: string | null
+      files: { name: string; bytes: number | null; wal_bytes: number; shm_bytes: number }[]
+    }
+    resume_uploads: { total: number; protected: number; plaintext: number; unreadable: number; status: string }
+    resume_rows: {
+      db_present: boolean
+      db_readable: boolean
+      total: number
+      protected: number
+      partial: number
+      exposed: number
+      unverified: number
+      damaged: number
+      empty: number
+      status: string
+      note: string | null
+      fields: Record<string, Record<string, number>>
+    }
+    disk_encryption: { checked: boolean; protected: boolean | null; source: string | null; volume?: string }
   }>('/api/privacy/exposure'),
   updateConfig: (data: Record<string, any>) =>
     request('/api/config', { method: 'POST', body: JSON.stringify(data) }),
@@ -642,6 +636,17 @@ export const api = {
   askFromServerScreens: (images: string[]) =>
     request('/api/ask-from-server-screens', { method: 'POST', body: JSON.stringify({ images }) }),
   getSttStatus: () => request('/api/stt/status'),
+  // 本地语音识别组件：状态 / 后台安装 / 卸载，三者返回同一份状态。
+  getLocalAsrPack: () => request<LocalAsrPackStatus>('/api/stt/local-pack'),
+  installLocalAsrPack: (model?: string) => {
+    const trimmed = (model ?? '').trim()
+    return request<LocalAsrPackStatus>('/api/stt/local-pack/install', {
+      method: 'POST',
+      body: JSON.stringify(trimmed ? { model: trimmed } : {}),
+    })
+  },
+  uninstallLocalAsrPack: () =>
+    request<LocalAsrPackStatus>('/api/stt/local-pack/uninstall', { method: 'POST', body: '{}' }),
   askFromServerScreenRegion: (region: { left: number; top: number; width: number; height: number }) =>
     request('/api/ask-from-server-screen-region', { method: 'POST', body: JSON.stringify(region) }),
   checkModelsHealth: () => request('/api/models/health', { method: 'POST' }),

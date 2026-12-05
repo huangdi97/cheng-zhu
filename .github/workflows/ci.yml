@@ -14,7 +14,7 @@ concurrency:
 jobs:
   # ── Backend ──────────────────────────────────────────────
   backend:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: backend
@@ -89,7 +89,7 @@ jobs:
 
   # ── Frontend ─────────────────────────────────────────────
   frontend:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: frontend
@@ -136,7 +136,7 @@ jobs:
   # missing focus rings, a modal whose focus escapes or ignores Escape, cue over
   # three bullets, an expanded transcript, or forbidden copy.
   hva:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: frontend
@@ -178,7 +178,7 @@ jobs:
   # Keep the Electron main-process helpers covered even though the desktop
   # package does not participate in the frontend build.
   desktop:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: desktop
@@ -203,7 +203,7 @@ jobs:
   # ── Playwright E2E (mocked backend, no live API needed) ──
   e2e-playwright:
     needs: [frontend]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: frontend
@@ -279,7 +279,7 @@ jobs:
   # workflow on the feature branch to regenerate them.
   e2e-visual:
     needs: [frontend]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: frontend
@@ -328,7 +328,7 @@ jobs:
   # ── End-to-end smoke (real backend boot + API contracts) ─
   e2e-smoke:
     needs: [backend, frontend]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
 
     steps:
@@ -414,7 +414,7 @@ jobs:
 
   # ── Dependency security: separate shipped/runtime risk from build tooling ──
   dependency-security:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -460,7 +460,7 @@ jobs:
   ci-gate:
     needs: [backend, frontend, hva, desktop, dependency-security, e2e-playwright, e2e-smoke, e2e-visual, packaged-smoke]
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Check all required jobs succeeded or were skipped
         run: |

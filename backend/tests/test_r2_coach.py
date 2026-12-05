@@ -397,3 +397,19 @@ def test_helper_app_exposes_only_coach_routes():
     assert c.post("/coach/api/cue", json={"text": "x"}).status_code == 401
     for path in ("/api/options", "/api/config", "/api/intelligence/facts", "/docs", "/openapi.json", "/"):
         assert c.get(path).status_code == 404, path
+
+
+def test_state_endpoint_rechecks_policy_after_it_is_tightened(client, monkeypatch):
+    """A helper looking at the page must lose transcript/resume access the moment
+    the human policy stops allowing it, not when the token happens to expire."""
+    import api.coach.router as router
+
+    r = client.post("/api/coach/sessions", json={"session_kind": "practice"})
+    token = r.json()["urls"]["local"].split("#t=")[1]
+
+    assert client.get("/coach/api/state", headers={"X-Coach-Token": token}).status_code == 200
+
+    monkeypatch.setattr(router, "_human_policy_for", lambda kind, target="": "HUMAN_FORBIDDEN")
+
+    blocked = client.get("/coach/api/state", headers={"X-Coach-Token": token})
+    assert blocked.status_code == 403

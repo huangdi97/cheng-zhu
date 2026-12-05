@@ -16,6 +16,7 @@ import requests
 
 from core.logger import get_logger
 from services.stt import _cuda
+from services.stt import asr_pack
 from .text_utils import TECH_VOCAB, _postprocess, _build_initial_prompt
 
 _cuda.ensure_cuda_dll_path()
@@ -529,13 +530,39 @@ class STTEngine:
                 return
             self._loading = True
             try:
-                from faster_whisper import WhisperModel
+                # Local ASR is an optional component: put a downloaded pack on
+                # sys.path before importing, so the same code works whether the
+                # runtime ships inside the installer or is installed from Settings.
+                asr_pack.activate()
+                try:
+                    from faster_whisper import WhisperModel
+                except ImportError as exc:
+                    raise RuntimeError(
+                        "本地语音识别组件尚未安装。请在 设置 → 语音 → 本地语音识别 中"
+                        "一键下载安装，或改用外部流式 ASR 提供方。"
+                    ) from exc
                 device, compute_type = self._best_device()
-                self._model = WhisperModel(
-                    self.model_size,
-                    device=device,
-                    compute_type=compute_type,
-                )
+                try:
+                    self._model = WhisperModel(
+                        self.model_size,
+                        device=device,
+                        compute_type=compute_type,
+                        download_root=asr_pack.models_dir(),
+                    )
+                except Exception as exc:
+                    # A GPU may be present while the CUDA runtime is not (the
+                    # slim installer no longer ships cuBLAS/cuDNN, and the pack
+                    # never did): fall back to CPU instead of failing the load.
+                    if device != "cuda" or not self._is_cuda_runtime_error(exc):
+                        raise
+                    _log.warning("Whisper CUDA load failed; falling back to CPU: %s", exc)
+                    device, compute_type = "cpu", "int8"
+                    self._model = WhisperModel(
+                        self.model_size,
+                        device=device,
+                        compute_type=compute_type,
+                        download_root=asr_pack.models_dir(),
+                    )
                 self._device = device
                 try:
                     # Warm up CUDA/cuDNN kernels so the first real decode is fast
@@ -551,6 +578,7 @@ class STTEngine:
                             self.model_size,
                             device="cpu",
                             compute_type="int8",
+                            download_root=asr_pack.models_dir(),
                         )
                         self._device = "cpu"
             finally:
@@ -580,6 +608,7 @@ class STTEngine:
                 self.model_size,
                 device="cpu",
                 compute_type="int8",
+                download_root=asr_pack.models_dir(),
             )
             self._device = "cpu"
 

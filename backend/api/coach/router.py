@@ -202,6 +202,7 @@ def helper_page():
 @helper_router.get("/coach/api/state")
 def helper_state(x_coach_token: Optional[str] = Header(default=None)):
     session = _auth(x_coach_token)
+    _policy_guard(session)
     state: dict[str, Any] = {
         "session": {
             "kind": session.session_kind,
@@ -266,12 +267,26 @@ class HelperCue(BaseModel):
     text: str = Field(min_length=1, max_length=coach.MAX_TEXT_CHARS)
 
 
-def _guard(session: coach.CoachSession) -> None:
+def _policy_guard(session: coach.CoachSession) -> None:
+    """Re-check the human policy for this request.
+
+    Separate from the rate limit so read endpoints can use it: after a policy is
+    tightened to HUMAN_FORBIDDEN, a helper must lose access to transcript,
+    resume/JD and cues immediately, not when the token happens to expire.
+    """
     try:
-        coach.registry.check_policy(session, _human_policy_for(session.session_kind, session.live_session_id))
-        coach.registry.take_rate(session)
+        coach.registry.check_policy(
+            session,
+            _human_policy_for(session.session_kind, session.live_session_id),
+        )
     except CoachPolicyError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from None
+
+
+def _guard(session: coach.CoachSession) -> None:
+    _policy_guard(session)
+    try:
+        coach.registry.take_rate(session)
     except CoachRateLimited:
         raise HTTPException(status_code=429, detail="发送太频繁，请稍后再试") from None
 

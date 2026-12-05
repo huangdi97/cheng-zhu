@@ -23,6 +23,9 @@ const HUMAN_OPTIONS: Array<[string, string]> = [
   ['HUMAN_ALLOWED', '允许（需面试方明确允许外部协助）'],
 ]
 
+export const SHARE_PRIVACY_COPY =
+  '用于减少成竹中的私人资料意外出现在受支持的屏幕共享或录制路径中。不同系统和捕获方式行为不同，这不是安全或“不可检测”保证。'
+
 export default function PolicyPrivacySection({ mode = 'full' }: { mode?: 'full' | 'about' }) {
   const config = useInterviewStore((s) => s.config)
   const save = (patch: Record<string, unknown>) => { void updateConfigAndRefresh(patch) }

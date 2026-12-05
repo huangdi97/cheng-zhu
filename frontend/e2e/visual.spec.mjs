@@ -207,12 +207,189 @@ const FROZEN_PACK = {
   },
 }
 
+
+const PRACTICE_OPTIONS = {
+  rounds: [
+    { key: 'PRODUCT_CASE', label: '产品 / Case' },
+    { key: 'BEHAVIORAL', label: '行为面' },
+    { key: 'HIRING_MANAGER', label: 'Hiring Manager' },
+  ],
+  demeanors: [
+    { key: 'NEUTRAL', label: '正常' },
+    { key: 'PRESSURE', label: '追问更紧' },
+    { key: 'FRIENDLY', label: '友好' },
+  ],
+  difficulties: [
+    { key: 'STANDARD', label: '标准' },
+    { key: 'HARD', label: '偏难' },
+  ],
+  sources: [
+    { key: 'GOAL_GRAPH', label: '当前目标' },
+    { key: 'RECENT_WEAKNESS', label: '最近暴露的问题' },
+    { key: 'ROLE_BANK', label: '岗位题库' },
+  ],
+  personas: [
+    { key: 'PRODUCT_LEAD', label: '产品负责人', concern: '产品判断', followup_style: '追问取舍、验证和失败回退', demeanor: 'NEUTRAL' },
+    { key: 'CROSS_FUNCTION', label: '跨职能面试官', concern: '协作', followup_style: '追问推进过程与冲突处理', demeanor: 'NEUTRAL' },
+    { key: 'BUSINESS', label: '业务负责人', concern: '结果', followup_style: '追问业务价值与指标', demeanor: 'NEUTRAL' },
+  ],
+  defaults: {
+    round: 'PRODUCT_CASE',
+    focus: FOCUS,
+    demeanor: 'NEUTRAL',
+    difficulty: 'STANDARD',
+    sources: ['GOAL_GRAPH', 'RECENT_WEAKNESS', 'ROLE_BANK'],
+  },
+}
+
+const HISTORY_ITEMS = {
+  items: [
+    RECENT_SESSION,
+    {
+      key: 'practice:ui-1',
+      type: 'PRACTICE',
+      guided: true,
+      reflection_ref: { session_kind: 'PRACTICE', session_ref: 'practice-ui-1' },
+      review_session_id: null,
+      goal_id: GOAL_ID,
+      goal_title: GOAL.title,
+      round: 'PRODUCT_CASE',
+      title: '产品 Case · 针对产品判断',
+      panel: false,
+      started_at: T - 172_800,
+      ended_at: T - 170_400,
+      turn_count: 5,
+      has_reflection_actions: true,
+    },
+    {
+      key: 'review:901',
+      type: 'REAL',
+      guided: false,
+      reflection_ref: { session_kind: 'REVIEW', session_ref: '901' },
+      review_session_id: 901,
+      goal_id: GOAL_ID,
+      goal_title: GOAL.title,
+      round: 'BEHAVIORAL',
+      title: 'AI 产品经理 · HR 初筛',
+      panel: false,
+      started_at: T - 604_800,
+      ended_at: T - 601_200,
+      turn_count: 6,
+      has_reflection_actions: false,
+    },
+  ],
+}
+
+const MY_FACTS = {
+  candidate_id: 'candidate-ui-v2',
+  facts: [
+    { id: 'fact-1', text: '主导 AI 产品从需求到灰度上线', type: 'PROJECT', source: 'WenNian', provenance_status: 'DIRECT_EVIDENCE', provenance_label: '有直接证据', user_assertion_status: 'USER_CONFIRMED', user_assertion_label: '用户已确认', source_ids: ['src-1'] },
+    { id: 'fact-2', text: '负责 Agent 评测体系设计', type: 'PROJECT', source: 'Chengzhu', provenance_status: 'DIRECT_EVIDENCE', provenance_label: '有直接证据', user_assertion_status: 'USER_CONFIRMED', user_assertion_label: '用户已确认', source_ids: ['src-2'] },
+    { id: 'fact-3', text: '有企业客户实际交付经验', type: 'CLAIM', source: 'resume', provenance_status: 'NO_EVIDENCE', provenance_label: '暂无证据', user_assertion_status: 'UNREVIEWED', user_assertion_label: '待确认', source_ids: [] },
+  ],
+  evidence: [
+    { id: 'src-1', source: '项目文档', text: 'WenNian 产品设计与上线记录' },
+    { id: 'src-2', source: '项目文档', text: 'Chengzhu 评测与发布记录' },
+  ],
+}
+
+const MY_STORIES = [
+  { id: 'story-1', title: '从错误方向切回最小可验证产品', situation: '最初把产品范围铺得过大', challenge: '时间和数据都不足以支撑完整方案', action: '缩小到核心任务并重设验证指标', result: '按期完成验证并避免继续投入错误方向', reflection: '先验证最关键的不确定性，再扩范围', tags: ['Trade-off'], source_ids: ['src-1'], skill_ids: ['skill-1'], last_used_session: 'review-902' },
+  { id: 'story-2', title: '跨团队推动一次高风险改版', situation: '产品、算法和工程目标不一致', challenge: '排期冲突且上线风险高', action: '先明确共同指标和回退边界', result: '完成上线并保留可回滚路径', reflection: '先对齐决策边界，再讨论实现偏好', tags: ['Collaboration'], source_ids: ['src-2'], skill_ids: ['skill-2'] },
+]
+
+
+const STORY_COVERAGE = {
+  categories: [
+    { key: 'Ownership', label: 'Ownership 担当', story_ids: [] },
+    { key: 'Conflict', label: '冲突处理', story_ids: [] },
+    { key: 'Failure', label: '失败与反思', story_ids: [] },
+    { key: 'Leadership', label: '领导力', story_ids: [] },
+    { key: 'Ambiguity', label: '模糊情境决策', story_ids: [] },
+    { key: 'Collaboration', label: '协作', story_ids: ['story-2'] },
+    { key: 'Difficult Problem', label: '解决困难问题', story_ids: [] },
+    { key: 'Influence', label: '影响他人', story_ids: [] },
+    { key: 'Trade-off', label: '取舍', story_ids: ['story-1'] },
+    { key: 'Learning', label: '学习成长', story_ids: [] },
+  ],
+  missing: [
+    { key: 'Failure', label: '失败与反思' },
+    { key: 'Ownership', label: 'Ownership 担当' },
+  ],
+}
+
+const PROJECT_MATERIALS = {
+  items: [
+    {
+      id: 'mat-ui-1',
+      kind: 'PROJECT',
+      usage: 'FACTS',
+      title: 'WenNian 产品设计与上线记录',
+      active_version_id: 'mv-1',
+      created_at: T - 864000,
+      updated_at: T - 7200,
+      lifecycle: {
+        state: 'READY',
+        active_version: { id: 'mv-1', version: 3, filename: 'wennian-product.md', status: 'READY', error: '', chars: 18420, created_at: T - 7200 },
+        latest_version: { id: 'mv-1', version: 3, filename: 'wennian-product.md', status: 'READY', error: '', chars: 18420, created_at: T - 7200 },
+        error: '',
+        actions: ['replace'],
+      },
+    },
+    {
+      id: 'mat-ui-2',
+      kind: 'PROJECT',
+      usage: 'REFERENCE',
+      title: 'Agent 评测方法与指标参考',
+      active_version_id: 'mv-2',
+      created_at: T - 604800,
+      updated_at: T - 10800,
+      lifecycle: {
+        state: 'READY',
+        active_version: { id: 'mv-2', version: 1, filename: 'agent-eval-reference.pdf', status: 'READY', error: '', chars: 9630, created_at: T - 10800 },
+        latest_version: { id: 'mv-2', version: 1, filename: 'agent-eval-reference.pdf', status: 'READY', error: '', chars: 9630, created_at: T - 10800 },
+        error: '',
+        actions: ['replace'],
+      },
+    },
+    {
+      id: 'mat-ui-3',
+      kind: 'PROJECT',
+      usage: 'BOTH',
+      title: 'Chengzhu 设计复盘与评测记录',
+      active_version_id: 'mv-3',
+      created_at: T - 432000,
+      updated_at: T - 5400,
+      lifecycle: {
+        state: 'READY',
+        active_version: { id: 'mv-3', version: 2, filename: 'chengzhu-review.md', status: 'READY', error: '', chars: 12750, created_at: T - 5400 },
+        latest_version: { id: 'mv-3', version: 2, filename: 'chengzhu-review.md', status: 'READY', error: '', chars: 12750, created_at: T - 5400 },
+        error: '',
+        actions: ['replace'],
+      },
+    },
+  ],
+}
+
+const MY_SKILLS = [
+  { id: 11, space_id: 1, space_title: GOAL.title, project_name: 'WenNian', status: 'READY', user_reviewed: true, card: { background: 'Healthspan 产品与算法设计' } },
+  { id: 12, space_id: 1, space_title: GOAL.title, project_name: 'Chengzhu', status: 'READY', user_reviewed: true, card: { background: 'Interview Intelligence 产品与工程' } },
+]
+
 const STUDIO_OVERRIDES = (pathname, method) => {
   if (method !== 'GET') return undefined
   if (pathname === '/api/product/home') return HOME
   if (pathname === '/api/product/goals') return { items: [GOAL] }
   if (pathname === `/api/product/goals/${GOAL_ID}`) return GOAL_DETAIL
   if (pathname === '/api/product/reflection/review/902') return REFLECTION
+  if (pathname === '/api/product/practice/options') return PRACTICE_OPTIONS
+  if (pathname === '/api/product/history') return HISTORY_ITEMS
+  if (pathname === '/api/intelligence/facts') return MY_FACTS
+  if (pathname === '/api/intelligence/stories') return MY_STORIES
+  if (pathname === '/api/product/stories/coverage') return STORY_COVERAGE
+  if (pathname === '/api/product/materials') return PROJECT_MATERIALS
+  if (pathname === '/api/intelligence/skill-cards') return MY_SKILLS
+  if (pathname === '/api/product/fact-inbox') return { count: 0, items: [], batch: null, merge_suggestions: [], policy: { mode: 'STANDARD', reasons: [] } }
   return undefined
 }
 
@@ -422,6 +599,73 @@ test.describe('@visual v2 Studio surfaces', () => {
     await expect(page.getByText('把“为什么这样设计”提前到答案第一句').first()).toBeVisible()
     await page.waitForTimeout(250)
     await expect(page).toHaveScreenshot('reflection.png', SNAPSHOT)
+  })
+
+
+  test('Practice setup — focused Goal', async ({ page }) => {
+    await page.goto(`/#/practice?goal=${GOAL_ID}`)
+    await expect(page.getByTestId('practice-setup')).toBeVisible()
+    await expect(page.getByText('把 AI 产品判断讲到可验证', { exact: true })).toBeVisible()
+    await expect(page.getByText('产品负责人', { exact: true })).toBeVisible()
+    await expect(page.getByTestId('practice-start')).toBeVisible()
+    await expect(page.getByTestId('practice-start')).toBeInViewport()
+    await expectInterviewStudioNav(page)
+    await page.waitForTimeout(250)
+    await expect(page).toHaveScreenshot('practice-setup.png', SNAPSHOT)
+  })
+
+  test('History — mixed real and practice sessions', async ({ page }) => {
+    await page.goto('/#/history')
+    await expect(page.getByTestId('history-page')).toBeVisible()
+    await expect(page.getByText('真实面试 · 产品 / Case · 字节跳动 · AI 产品经理')).toBeVisible()
+    await expect(page.getByText('引导练习 · 产品 / Case · 字节跳动 · AI 产品经理')).toBeVisible()
+    await expectInterviewStudioNav(page)
+    await page.waitForTimeout(250)
+    await expect(page).toHaveScreenshot('history.png', SNAPSHOT)
+  })
+
+  test('My Chengzhu — overview', async ({ page }) => {
+    await page.goto('/#/me')
+    await expect(page.getByRole('heading', { name: '我的成竹', exact: true })).toBeVisible()
+    await expect(page.getByTestId('my-overview')).toBeVisible()
+    const overview = page.getByTestId('my-overview')
+    await expect(overview.getByText('有直接证据', { exact: true })).toBeVisible()
+    await expect(overview.getByText('Stories', { exact: true })).toBeVisible()
+    await expectInterviewStudioNav(page)
+    await page.waitForTimeout(250)
+    await expect(page).toHaveScreenshot('me-overview.png', SNAPSHOT)
+  })
+
+
+  test('Library — project material boundaries', async ({ page }) => {
+    await page.goto('/#/library/materials')
+    await expect(page.getByTestId('library-page')).toBeVisible()
+    await expect(page.getByText('项目资料先决定“怎么被使用”')).toBeVisible()
+    await expect(page.getByText('WenNian 产品设计与上线记录')).toBeVisible()
+    await expect(page.getByText('Agent 评测方法与指标参考')).toBeVisible()
+    await page.waitForTimeout(250)
+    await expect(page).toHaveScreenshot('library-materials.png', SNAPSHOT)
+  })
+
+  test('Stories — reusable personal evidence', async ({ page }) => {
+    await page.goto('/#/me/stories')
+    await expect(page.getByRole('heading', { name: '我的成竹', exact: true })).toBeVisible()
+    await expect(page.getByText('2 / 10')).toBeVisible()
+    await expect(page.getByText('从错误方向切回最小可验证产品')).toBeVisible()
+    await expect(page.getByTestId('story-builder')).toBeVisible()
+    await expectInterviewStudioNav(page)
+    await page.waitForTimeout(250)
+    await expect(page).toHaveScreenshot('me-stories.png', SNAPSHOT)
+  })
+
+  test('Settings — decision-first general', async ({ page }) => {
+    await page.goto('/#/settings/general')
+    await expect(page.getByTestId('settings-page')).toBeVisible()
+    await expect(page.getByRole('heading', { name: '常用偏好', exact: true })).toBeVisible()
+    await expect(page.getByText('外观、回答呈现和常用运行偏好。')).toBeVisible()
+    await expectInterviewStudioNav(page)
+    await page.waitForTimeout(250)
+    await expect(page).toHaveScreenshot('settings-general.png', SNAPSHOT)
   })
 
   test('Person resume workspace', async ({ page }) => {

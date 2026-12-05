@@ -93,11 +93,11 @@ Synthetic, CI, mock and Dry Run sessions do not count.
 
 A metric below its sample floor is failure, not “N/A but okay”. Sample size and threshold are computed only from that metric's frozen `allowed_label_sources`; `UNSPECIFIED` rows and disallowed sources are ignored for Stable promotion even when the overall aggregate looks good.
 
-Thresholds are frozen in:
+Thresholds and metric populations are frozen in:
 
 `docs/evals/V2_CONVERSATION_STABLE_PROMOTION_POLICY.json`
 
-Current repository evaluator policy = `v2.0-R1-stable-promotion-5`. Numerical quality thresholds and the profile floors (5 users / 20 Sessions / 3 cross-session Spaces per launch profile) are unchanged from policy v4. v5 fixes one **pre-pilot cohort-semantics bug**: canonical always defined a cross-session Space as at least 3 authorized Sessions in that same Space, while the v4 evaluator implementation incorrectly counted 2-Session Spaces. v5 makes `cross_session_space_min_sessions = 3` machine-readable and fail-closed against lowering below 3. Published beta.5 provenance remains correctly bound to the packaged policy-v4 evaluator; this v5 correction is post-beta.5 source truth and must not be back-attributed to beta.5 binaries. Thresholds must not be lowered, and sample populations must not be broadened, after seeing a failing pilot merely to create a PASS.
+Current policy = `v2.0-R1-stable-promotion-3`. Its numerical thresholds are unchanged from policy v2; v3 is a **pre-pilot provenance/population correction made before any real pilot result exists**. Thresholds must not be lowered, and sample populations must not be broadened, after seeing a failing pilot merely to create a PASS.
 
 ---
 
@@ -202,84 +202,6 @@ Stable population rules:
 - Decision/Commitment State Precision denominator = immutable predictions whose `predicted_type` is `Decision / Commitment / Task`; other predicted truth types cannot dilute the metric.
 
 No threshold was lowered by this correction. Historical events are not reclassified from reason strings.
-
-## 5.4 Authorized cohort + metric-profile binding
-
-Policy v4 introduced authorized cohort + metric-profile binding; policy v5 preserves that contract and fixes the cross-session Space qualification bug before real pilot evidence is accepted.
-
-Old failure mode:
-
-```text
-human-report from cohort A
-+
-manifest says "20 sessions / 5 users" for cohort B
-+
-good labels from an unrelated Conversation profile
-→ structurally possible to satisfy independent checks
-```
-
-Current gate:
-
-```text
-human-label row
-→ session_id + profile + space_id
-→ HUMAN_EVAL report cohort contract v4
-→ exact membership in authorized pilot manifest v2
-→ only PROJECT_SYNC / DESIGN_REVIEW
-→ only metric.allowed_label_sources
-→ policy threshold
-```
-
-Hard rules:
-
-- the same `session_id` cannot map to two profiles or Spaces;
-- every human-report Session must match one enumerated manifest Session by `session_id + profile + space_id`;
-- profile floors are derived from unique manifest Sessions, local pseudonymous `user_ref` values, and Spaces containing at least three authorized Sessions;
-- labels from Presentation/Q&A, 1:1, Client Call, Negotiation or any other non-target profile cannot inflate the v2 Stable metric score;
-- every Stable metric must have at least one policy-allowed sample from **both** Project Sync and Design Review; one launch profile cannot stand in for an entirely unmeasured other profile;
-- a timezone-aware pilot period is mandatory;
-- old count-only manifests fail closed under policy v4+; policy v5 additionally fails closed if `cross_session_space_min_sessions < 3`.
-
-This is evidence consistency, not cryptographic identity attestation and not PMF proof.
-
-## 5.5 Cross-session Space qualification integrity
-
-Canonical pilot floor has always meant:
-
-```text
-cross-session Space
-= one authorized Space with >= 3 authorized Sessions
-```
-
-The policy-v4 evaluator implementation accidentally used `len(session_ids) >= 2`. That could let three 2-Session Spaces satisfy `cross_session_spaces >= 3`, even though the canonical requirement was not met.
-
-Policy v5 closes this before real pilot evidence is accepted:
-
-```text
-cross_session_space_min_sessions = 3
-2-Session Space = NOT cross-session for Stable Gate
-3+ Session Space = eligible
-policy value < 3 = fail closed
-```
-
-No quality threshold, user floor, total Session floor or required cross-session-Space count is lowered. This is a denominator/cohort-definition correction, not a post-hoc attempt to create a PASS.
-
-## 5.6 Recommended operator workflow
-
-The low-level scripts remain canonical building blocks, but the recommended real-pilot path is now the fail-closed Pilot Workspace orchestrator:
-
-```text
-v2_conversation_pilot_workspace.py init
-→ independent review
-→ v2_conversation_pilot_workspace.py finalize
-→ v2_conversation_pilot_workspace.py evaluate
-```
-
-It freezes the exact policy snapshot, limits exports to explicitly selected Sessions, records local source/evidence hashes, refuses frozen-input drift and refuses overwrite of an existing workspace/evaluation. It does not create new evidence semantics and does not verify identity, real-world authorization, participant consent or PMF.
-
-Full operator procedure:
-
-`docs/evals/V2_CONVERSATION_REAL_PILOT_RUNBOOK.md`
 
 ## 6. Tooling
 

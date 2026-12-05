@@ -976,3 +976,173 @@ REAL_USER_VALIDATED     = FALSE  (BLOCKED_HUMAN_EVIDENCE · PMF_PROVEN = FALSE)
 `30 days`（已修复 + 4 组判别 token 回归测试）；一个负载相关的单元测试假红（按真实契约修正同步条件）。
 
 公开 Beta 已推进到 `v2.0.0-beta.3` prerelease；下一阶段不再通过继续堆 Beta 功能冒充验证，而应优先获取 Project Sync / Design Review 真实用户证据与 Google / Microsoft real-account evidence。仍不声明 stable。
+
+---
+
+## Pilot Evidence Bridge closure · 2026-10-11
+
+beta.3 公开后，下一阶段工程目标从“继续增加 Conversation 功能”切换为“可信地采集真实 pilot 证据”。当前源码 runtime 已新增以下闭环；它们尚未进入已发布 beta.3 二进制：
+
+```text
+PRODUCT_SCHEMA_VERSION = 10
+IMMUTABLE_AI_PREDICTION_SNAPSHOT = TRUE
+POST_REVIEW_LABEL_LEAKAGE_GUARD = TRUE
+LOCAL_EXPLICIT_SELF_REPORT = TRUE
+REMOTE_PILOT_TELEMETRY = OFF
+PIN_USED_DISMISS_AS_QUALITY_LABEL = FORBIDDEN
+MULTI_SOURCE_HUMAN_EVAL = TRUE
+LABEL_SOURCE_AWARE_STABLE_GATE = TRUE
+REAL_USER_VALIDATED = FALSE
+PMF_PROVEN = FALSE
+```
+
+### Prediction truth
+
+AI_EXTRACTED Conversation Item 创建时冻结 `prediction_json`；后续 Continue CONFIRM / EDIT / REJECT / DONE / SUPERSEDE 只能改变当前 truth row，不能改写原始 prediction。pre-v10 已审核 row 若没有可恢复 prediction，则 label seed 输出 `prediction_unavailable=true`，不允许拿审核后的 type/state 冒充预测。
+
+### Explicit feedback truth
+
+Continue 会后面板可显式记录：
+
+- Guidance usefulness / interruption regret / source correctness / Recall correctness；
+- SILENT / suppression correctness；
+- Continue write-back accuracy；
+- cognitive-load delta；
+- same-Space reuse intent。
+
+这些 row 只写本机 `conversation_human_feedback`，Product API 固定 reviewer provenance 为 `SELF_USER`。它们不会从 Pin / Used / Dismissed 推断，不会自动上传，也不会自动改变 release maturity。
+
+### Stable evidence-source truth
+
+Stable Promotion Policy v3 对每个指标同时冻结可接受 `allowed_label_sources` 与 metric population contract。用户感知指标允许 `LOCAL_IN_PRODUCT_EXPLICIT_SELF_REPORT`；Recall / Source Attribution / Direct Question / Decision-State / Continue Accuracy 等客观质量指标要求 `INDEPENDENT_HUMAN_REVIEW`。聚合总分、`UNSPECIFIED` labels 或大量 self-report 不能替代需要独立复核的指标。
+
+因此当前状态仍为：
+
+```text
+V2_PUBLIC_BETA = v2.0.0-beta.3
+PILOT_EVIDENCE_CAPTURE_RUNTIME = SOURCE_READY_PENDING_RELEASE
+PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW = FALSE
+V2_STABLE_RELEASE = FALSE
+REAL_USER_VALIDATED = FALSE
+PMF_PROVEN = FALSE
+```
+
+
+
+---
+
+## Direct Question evaluation provenance closure · 2026-10-11
+
+Pilot Evidence Bridge 继续审计后发现：Stable Promotion Policy 已要求 Direct Question Precision / Recall，但 pre-v11 runtime 只在命中直接问题时持久化 `TRANSCRIPT_DIRECT_QUESTION` Guidance，没有冻结每条 final transcript 的 detector true/false prediction。这样无法可靠构造 recall 的 predicted=false 分母，而且未来 detector 规则变化会导致历史预测漂移。
+
+当前源码已收口：
+
+```text
+PRODUCT_SCHEMA_VERSION = 11
+DIRECT_QUESTION_DETECTOR_VERSION = heuristic-v1
+CAPTURE_TIME_DQ_PREDICTION_SNAPSHOT = TRUE
+PRIMARY_AUDIO_TRUE_AND_FALSE_PREDICTIONS = FROZEN_WHEN_RUNTIME_ELIGIBLE
+AI_LIMITED_OR_FORBIDDEN_DQ_EVAL_ELIGIBLE = FALSE
+SELF_MIC_DQ_EVAL_ELIGIBLE = FALSE
+PRE_V11_RECLASSIFICATION = FORBIDDEN
+PRE_V11_MISSING_PREDICTION = prediction_unavailable
+DIRECT_QUESTION_REVIEW_QUEUE = SOURCE_READY
+DIRECT_QUESTION_STABLE_LABEL_SOURCE = INDEPENDENT_HUMAN_REVIEW
+REAL_USER_VALIDATED = FALSE
+PMF_PROVEN = FALSE
+```
+
+链路为：
+
+```text
+final transcript
+→ analysis.direct_question {eligible,predicted,detector_version,channel,ai_assistance}
+→ immutable product.db row
+→ v2_conversation_label_seed.py
+→ independent reviewer actual
+→ v2_conversation_human_eval.py
+→ source-aware stable readiness
+```
+
+这关闭的是 **evaluation reproducibility / provenance gap**，不是产品价值证据。已发布 `v2.0.0-beta.3` 仍不包含 schema v10/v11 的 Pilot Evidence Bridge；这些能力进入公开下载需要新的 prerelease candidate。Stable v2 / REAL_USER_VALIDATED / PMF 状态不变。
+
+
+---
+
+## Pilot feedback retention integrity closure · 2026-10-11
+
+在 Pilot Evidence Bridge 收口后继续审计发现：schema v10 的 `conversation_human_feedback` 对 Guidance 使用逻辑 `target_id`，而旧 retention 只删除过期 `conversation_guidance_event`，不会同步删除对应 `GUIDANCE/SILENCE` feedback。结果可能出现：
+
+```text
+feedback row exists
+target Guidance missing
+→ exporter must skip
+→ local evidence becomes orphaned / unauditable
+```
+
+当前源码修复为：
+
+```text
+GUIDANCE_RETENTION_DELETE = TARGET + DEPENDENT_FEEDBACK
+LEGACY_ORPHAN_DETECTION = TRUE
+LEGACY_ORPHAN_EXPLICIT_PREVIEW = TRUE
+LEGACY_ORPHAN_CONFIRMED_CLEANUP = TRUE
+SESSION_LEVEL_FEEDBACK_RETENTION = PRESERVED
+DIAGNOSTIC_ORPHAN_COUNT = TRUE
+REMOTE_TELEMETRY = OFF
+REAL_USER_VALIDATED = FALSE
+PMF_PROVEN = FALSE
+```
+
+`retention_preview` 会分别显示 `dependent_human_feedback` 和 `orphan_human_feedback`。只有显式确认后才删除；不会为了评测永久保留已经按用户 retention 到期的 Guidance，也不会让失去目标事件的反馈继续冒充可审计证据。
+
+该修复不需要新的 schema migration；它修复的是 v10/v11 数据生命周期语义与本机 pilot evidence integrity。
+
+
+---
+
+## Auto-runtime Stable evidence closure · 2026-10-11
+
+继续审计 Pilot Evidence Bridge 后发现两个会污染真实 Stable Gate 的问题：
+
+1. pre-v12 的自动 transcript 路径只在“显示提示”时持久化 Guidance，多数“不提示”直接 `return None`，因此 Useful Silence 缺少真实自动运行分母；高级手工 Guidance Lab 反而会产生 SUPPRESSED event。
+2. `decision_commitment_state_precision` 旧聚合器把所有 truth item 都放进分母，OpenQuestion / Risk / Proposal 等非目标类会稀释 Decision / Commitment / Task precision。
+
+当前源码收口为：
+
+```text
+PRODUCT_SCHEMA_VERSION = 12
+GUIDANCE_ORIGIN_JSON = IMMUTABLE
+AUTO_RUNTIME_ORIGIN_KIND = TRANSCRIPT_AUTO
+AUTO_TURN_DECISION_EVIDENCE = SHOWN_OR_SILENT
+EXACT_TRANSCRIPT_SEGMENT_LINK = REQUIRED
+MANUAL_GUIDANCE_LAB_STABLE_ELIGIBLE = FALSE
+PRE_V12_GUIDANCE_RECLASSIFICATION = FORBIDDEN
+
+USEFUL_SILENCE_POPULATION = TRANSCRIPT_AUTO + ARBITER
+FORCED_SILENCE_STABLE_USEFUL_SILENCE = FALSE
+
+DECISION_COMMITMENT_PRECISION_PREDICTED_TYPES =
+  Decision + Commitment + Task
+OTHER_TRUTH_ITEM_DENOMINATOR_DILUTION = FORBIDDEN
+
+STABLE_PROMOTION_POLICY = v2.0-R1-stable-promotion-3
+NUMERICAL_THRESHOLDS_CHANGED_FROM_V2 = FALSE
+REAL_USER_VALIDATED = FALSE
+PMF_PROVEN = FALSE
+```
+
+真实 capture 链：
+
+```text
+final PRIMARY_AUDIO transcript
+→ transcript row
+→ exact auto Guidance decision
+→ origin {TRANSCRIPT_AUTO, transcript_segment_id, policy/mode, decision_class}
+→ local review queue / label seed
+→ allowed label source
+→ policy-v3 metric population
+→ Stable readiness
+```
+
+这次修改只修复证据来源与分母定义，不代表已经有真实用户证据。公开 `v2.0.0-beta.3` 仍不包含 schema v10/v11/v12 的 Pilot Evidence Bridge；进入真实 pilot 前应发布新的 prerelease candidate。

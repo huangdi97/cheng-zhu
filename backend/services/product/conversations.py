@@ -1317,6 +1317,7 @@ def _persist_guidance(
     status: str,
     reason: str = "",
     score: Optional[OpportunityScore] = None,
+    origin: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     ts = store.now()
     row = {
@@ -1330,6 +1331,7 @@ def _persist_guidance(
         "status": status,
         "reason": reason,
         "score": {"value": score.value, **score.__dict__} if score else {},
+        "origin": dict(origin or {}),
         "user_action": "NONE",
         "rendered_at": ts if status == "SHOWN" else None,
         "created_at": ts,
@@ -1428,8 +1430,128 @@ def evaluate_guidance(session_id: str, body: dict[str, Any]) -> dict[str, Any]:
     return {"guidance": None, "suppressed": "NO_HIGH_VALUE_GUIDANCE", "event": event}
 
 
-def guidance_from_transcript(session_id: str, text: str) -> Optional[dict[str, Any]]:
-    """Conservative automatic guidance from final Conversation ASR text."""
+DIRECT_QUESTION_DETECTOR_VERSION = "heuristic-v1"
+
+
+def _looks_like_direct_question(text: str) -> bool:
+    normalized = str(text or "").strip().lower()
+    if not normalized:
+        return False
+    if "?" in normalized or "？" in normalized:
+        return True
+    if normalized.endswith(("吗", "呢", "么")):
+        return True
+    head = normalized[:80]
+    zh_markers = (
+        "为什么", "怎么", "如何", "是否", "能不能", "可以不可以",
+        "有没有", "哪个", "哪一个", "谁", "什么时候", "何时", "多少",
+    )
+    en_markers = (
+        "what ", "why ", "how ", "who ", "when ", "which ",
+        "can you ", "could you ", "do you ", "did you ", "is there ", "are there ",
+    )
+    return any(marker in head for marker in zh_markers) or any(head.startswith(marker) for marker in en_markers)
+
+
+def direct_question_prediction(
+    text: str,
+    *,
+    channel: str = "PRIMARY_AUDIO",
+    ai_assistance: str = "AI_ALLOWED",
+) -> dict[str, Any]:
+    """Return the detector decision that must be frozen with a final transcript.
+
+    Eligibility reflects the runtime policy that existed at capture time. A
+    PRIMARY_AUDIO row from an AI_FORBIDDEN session must not enter detector
+    precision/recall merely because the text could be classified offline.
+    The version string is part of evaluation provenance; historical rows must
+    never be reclassified by a newer detector during label export.
+    """
+    normalized_channel = str(channel or "PRIMARY_AUDIO").upper()
+    normalized_policy = str(ai_assistance or "").upper()
+    eligible = (
+        normalized_channel != "SELF_MIC"
+        and normalized_policy in {"AI_ALLOWED", "AI_EXPECTED"}
+    )
+    return {
+        "eligible": eligible,
+        "predicted": bool(eligible and _looks_like_direct_question(text)),
+        "detector_version": DIRECT_QUESTION_DETECTOR_VERSION,
+        "channel": normalized_channel,
+        "ai_assistance": normalized_policy,
+    }
+
+
+def _transcript_auto_origin(
+    *,
+    transcript_segment_id: str,
+    channel: str,
+    session: dict[str, Any],
+    decision_class: str = "SHOWN",
+) -> dict[str, Any]:
+    """Immutable provenance for Stable-eligible automatic Guidance evidence."""
+    segment_id = str(transcript_segment_id or "").strip()
+    if not segment_id:
+        return {}
+    policy = _normalize_session_policy(session.get("policy"))
+    return {
+        "kind": "TRANSCRIPT_AUTO",
+        "runtime": "AUTOMATIC_TRANSCRIPT_GUIDANCE",
+        "transcript_segment_id": segment_id,
+        "channel": str(channel or "PRIMARY_AUDIO").upper(),
+        "ai_assistance": str(policy.get("ai_assistance") or ""),
+        "assistance_mode": str(session.get("assistance_mode") or "BALANCED").upper(),
+        "decision_class": str(decision_class or "SHOWN").upper(),
+    }
+
+
+def _persist_transcript_silence(
+    session_id: str,
+    *,
+    session: dict[str, Any],
+    transcript_segment_id: str,
+    channel: str,
+    reason: str,
+    decision_class: str,
+    kind: str = "RECALL",
+    source_refs: Optional[list[dict[str, Any]]] = None,
+) -> None:
+    # Direct unit/dogfood calls that are not attached to a persisted transcript
+    # remain engineering-only and do not manufacture Stable evidence.
+    origin = _transcript_auto_origin(
+        transcript_segment_id=transcript_segment_id,
+        channel=channel,
+        session=session,
+        decision_class=decision_class,
+    )
+    if not origin:
+        return
+    _persist_guidance(
+        session_id,
+        kind=kind,
+        action=ExpressionAction.SILENT.value,
+        text="",
+        source_refs=list(source_refs or []),
+        status="SUPPRESSED",
+        reason=reason,
+        origin=origin,
+    )
+
+
+def guidance_from_transcript(
+    session_id: str,
+    text: str,
+    *,
+    channel: str = "PRIMARY_AUDIO",
+    frozen_direct_question: Optional[dict[str, Any]] = None,
+    transcript_segment_id: str = "",
+) -> Optional[dict[str, Any]]:
+    """Conservative automatic guidance from a final Conversation ASR segment.
+
+    PRIMARY_AUDIO may trigger a direct-question cue or one sourced proactive
+    recall/opportunity. SELF_MIC only updates the topic; it never interrupts
+    the user with an automatic proactive card.
+    """
     session = require_session(session_id)
     if session["status"] != "ACTIVE":
         return None
@@ -1438,8 +1560,93 @@ def guidance_from_transcript(session_id: str, text: str) -> Optional[dict[str, A
     store.update("conversation_session", session_id, {"state": state, "updated_at": store.now()})
     if str(session.get("assistance_mode") or "BALANCED").upper() == "QUIET":
         return None
-    recall = _recall_for_topic(session["space_id"], state["current_topic"])
-    if not recall:
+
+    # Direct questions are first-class and remain allowed in Quiet mode. Use
+    # only pre-existing/frozen context as the answer cue source; the just-saved
+    # transcript question itself is not an answer.
+    if direct_question["predicted"]:
+        result = ask(session_id, cleaned)
+        useful = next(
+            (
+                match for match in result.get("matches") or []
+                if match.get("authority") != "OBSERVED_NOT_CONFIRMED"
+            ),
+            None,
+        )
+        if useful:
+            refs = list(useful.get("source_refs") or [])
+            if refs and not _source_visibility_allows_guidance(refs):
+                useful = None
+        if useful:
+            answer_text = {
+                "CONFIRMED_TRUTH": "已确认历史",
+                "PERSONAL_EVIDENCE": "本场个人证据",
+                "REFERENCE_SOURCE": "本场参考来源",
+                "USER_NOTE_NOT_EVIDENCE": "本场 Quick Note（非证据）",
+            }.get(str(useful.get("authority") or ""), "可追溯来源")
+            cue = f"{answer_text}：{useful.get('title') or ''}"
+            excerpt = str(useful.get("excerpt") or "").strip()
+            if excerpt and excerpt != useful.get("title"):
+                cue += f" — {excerpt[:260]}"
+            refs = list(useful.get("source_refs") or [])
+        else:
+            cue = "这是一个直接问题；本场冻结来源里没有足够直接的可追溯答案。先回答已知部分，并明确不确定项。"
+            refs = []
+
+        recent = store.select(
+            "conversation_guidance_event",
+            where="session_id = ? AND reason = 'TRANSCRIPT_DIRECT_QUESTION' AND text = ? AND created_at >= ?",
+            params=(session_id, cue, store.now() - 20.0),
+            order="created_at DESC",
+            limit=1,
+        )
+        if recent:
+            _persist_transcript_silence(
+                session_id,
+                session=session,
+                transcript_segment_id=transcript_segment_id,
+                channel=normalized_channel,
+                reason="TRANSCRIPT_DUPLICATE_DIRECT_QUESTION",
+                decision_class="ARBITER",
+                kind="ANSWER_CUE",
+                source_refs=refs,
+            )
+            return None
+        return _persist_guidance(
+            session_id,
+            kind="ANSWER_CUE",
+            action=ExpressionAction.ANSWER.value,
+            text=cue[:1200],
+            source_refs=refs,
+            status="SHOWN",
+            reason="TRANSCRIPT_DIRECT_QUESTION",
+            origin=_transcript_auto_origin(
+                transcript_segment_id=transcript_segment_id,
+                channel=normalized_channel,
+                session=session,
+            ),
+        )
+
+    mode = str(session.get("assistance_mode") or "BALANCED").upper()
+    if mode == "QUIET":
+        _persist_transcript_silence(
+            session_id,
+            session=session,
+            transcript_segment_id=transcript_segment_id,
+            channel=normalized_channel,
+            reason="TRANSCRIPT_MODE_QUIET",
+            decision_class="MODE_FORCED",
+        )
+        return None
+    if _suggestion_budget_exhausted(session_id, mode):
+        _persist_transcript_silence(
+            session_id,
+            session=session,
+            transcript_segment_id=transcript_segment_id,
+            channel=normalized_channel,
+            reason="TRANSCRIPT_SUGGESTION_BUDGET",
+            decision_class="ARBITER",
+        )
         return None
     refs = list(recall.get("source_refs") or [])
     if not refs:
@@ -1451,7 +1658,93 @@ def guidance_from_transcript(session_id: str, text: str) -> Optional[dict[str, A
         order="created_at DESC",
         limit=1,
     )
-    if recent:
+    if not useful:
+        _persist_transcript_silence(
+            session_id,
+            session=session,
+            transcript_segment_id=transcript_segment_id,
+            channel=normalized_channel,
+            reason="TRANSCRIPT_NO_GROUNDED_OPPORTUNITY",
+            decision_class="ARBITER",
+        )
+        return None
+
+    refs = list(useful.get("source_refs") or [])
+    if not refs or not _source_visibility_allows_guidance(refs):
+        _persist_transcript_silence(
+            session_id,
+            session=session,
+            transcript_segment_id=transcript_segment_id,
+            channel=normalized_channel,
+            reason="TRANSCRIPT_SOURCE_NOT_ELIGIBLE",
+            decision_class="PROVENANCE_FORCED",
+            source_refs=refs,
+        )
+        return None
+
+    authority = str(useful.get("authority") or "")
+    if authority == "CONFIRMED_TRUTH":
+        if not _guidance_kind_allowed(session, "RECALL"):
+            _persist_transcript_silence(
+                session_id,
+                session=session,
+                transcript_segment_id=transcript_segment_id,
+                channel=normalized_channel,
+                reason="TRANSCRIPT_PROFILE_GUIDANCE_NOT_ALLOWED",
+                decision_class="PROFILE_FORCED",
+                kind="RECALL",
+                source_refs=refs,
+            )
+            return None
+        kind = "RECALL"
+        action = ExpressionAction.RECALL.value
+        cue = str(useful.get("title") or "")[:1200]
+        reason = "TRANSCRIPT_TOPIC_RECALL"
+    else:
+        if _guidance_kind_allowed(session, "CONTRIBUTION_OPPORTUNITY"):
+            kind = "CONTRIBUTION_OPPORTUNITY"
+            reason = "TRANSCRIPT_SOURCE_OPPORTUNITY"
+        elif _guidance_kind_allowed(session, "TALKING_POINT"):
+            kind = "TALKING_POINT"
+            reason = "TRANSCRIPT_SOURCE_TALKING_POINT"
+        else:
+            _persist_transcript_silence(
+                session_id,
+                session=session,
+                transcript_segment_id=transcript_segment_id,
+                channel=normalized_channel,
+                reason="TRANSCRIPT_PROFILE_GUIDANCE_NOT_ALLOWED",
+                decision_class="PROFILE_FORCED",
+                kind="CONTRIBUTION_OPPORTUNITY",
+                source_refs=refs,
+            )
+            return None
+        action = ExpressionAction.ADD_TALKING_POINT.value
+        cue = str(useful.get("excerpt") or useful.get("title") or "")[:1200]
+
+    if not cue:
+        _persist_transcript_silence(
+            session_id,
+            session=session,
+            transcript_segment_id=transcript_segment_id,
+            channel=normalized_channel,
+            reason="TRANSCRIPT_EMPTY_CUE",
+            decision_class="ARBITER",
+            kind=kind,
+            source_refs=refs,
+        )
+        return None
+    if _recent_duplicate_guidance(session_id, cue, seconds=45.0):
+        _persist_transcript_silence(
+            session_id,
+            session=session,
+            transcript_segment_id=transcript_segment_id,
+            channel=normalized_channel,
+            reason="TRANSCRIPT_DUPLICATE_GUIDANCE",
+            decision_class="ARBITER",
+            kind=kind,
+            source_refs=refs,
+        )
         return None
     return _persist_guidance(
         session_id,
@@ -1460,7 +1753,43 @@ def guidance_from_transcript(session_id: str, text: str) -> Optional[dict[str, A
         text=recall["title"],
         source_refs=refs,
         status="SHOWN",
-        reason="TRANSCRIPT_TOPIC_RECALL",
+        reason=reason,
+        origin=_transcript_auto_origin(
+            transcript_segment_id=transcript_segment_id,
+            channel=normalized_channel,
+            session=session,
+        ),
+    )
+
+def record_human_coach_cue(
+    session_id: str,
+    *,
+    text: str = "",
+    coach_session_id: str,
+    voice_id: str = "",
+) -> dict[str, Any]:
+    """Persist Human Coach advice as auditable Guidance, never as truth/evidence."""
+    session = require_session(session_id)
+    policy = _normalize_session_policy(session.get("policy"))
+    if session.get("status") != "ACTIVE":
+        raise ValueError("Conversation Session 未处于进行中")
+    if policy["human_assistance"] != "HUMAN_ALLOWED":
+        raise ValueError("本场 Human Assistance policy 不允许人工教练")
+    refs = [{
+        "kind": "HUMAN_COACH_SESSION",
+        "id": str(coach_session_id or ""),
+        "voice_id": str(voice_id or ""),
+        "visibility": "PRIVATE",
+        "is_evidence": False,
+    }]
+    return _persist_guidance(
+        session_id,
+        kind="HUMAN_COACH",
+        action="HUMAN_ADVICE",
+        text=(str(text or "").strip() or ("语音教练建议" if voice_id else "人工教练建议"))[:1200],
+        source_refs=refs,
+        status="SHOWN",
+        reason="HUMAN_COACH",
     )
 
 
@@ -2264,6 +2593,25 @@ def diagnostics() -> dict[str, Any]:
     ) or 0)
     shown = int(store.scalar("SELECT COUNT(*) FROM conversation_guidance_event WHERE status = 'SHOWN'") or 0)
     suppressed = int(store.scalar("SELECT COUNT(*) FROM conversation_guidance_event WHERE status = 'SUPPRESSED'") or 0)
+    guidance_origin_rows = store.rows(
+        "SELECT origin_json, status FROM conversation_guidance_event ORDER BY created_at ASC"
+    )
+    auto_guidance_shown = 0
+    auto_arbiter_silent = 0
+    auto_forced_silent = 0
+    guidance_without_auto_origin = 0
+    for guidance_row in guidance_origin_rows:
+        origin = guidance_row.get("origin")
+        if not isinstance(origin, dict) or origin.get("kind") != "TRANSCRIPT_AUTO":
+            guidance_without_auto_origin += 1
+            continue
+        decision_class = str(origin.get("decision_class") or "")
+        if guidance_row.get("status") == "SHOWN":
+            auto_guidance_shown += 1
+        elif decision_class == "ARBITER":
+            auto_arbiter_silent += 1
+        else:
+            auto_forced_silent += 1
     sourced_shown = int(store.scalar(
         "SELECT COUNT(*) FROM conversation_guidance_event "
         "WHERE status = 'SHOWN' AND source_refs_json NOT IN ('[]','null','')"
@@ -2374,8 +2722,24 @@ def diagnostics() -> dict[str, Any]:
                 "real_cross_session_value",
                 "real_user_cognitive_load",
             ],
+            "direct_question_prediction_provenance": {
+                "detector_version": DIRECT_QUESTION_DETECTOR_VERSION,
+                "final_non_self_transcript_rows": len(transcript_eval_rows),
+                "evaluation_eligible": direct_question_prediction_available,
+                "explicitly_ineligible": direct_question_prediction_ineligible,
+                "prediction_unavailable": direct_question_prediction_unavailable,
+                "historical_reclassification": "FORBIDDEN",
+            },
+            "auto_runtime_guidance_provenance": {
+                "auto_shown": auto_guidance_shown,
+                "auto_arbiter_silent": auto_arbiter_silent,
+                "auto_forced_silent": auto_forced_silent,
+                "manual_or_pre_v12_unclassified": guidance_without_auto_origin,
+                "stable_live_population": "TRANSCRIPT_AUTO_ONLY",
+                "useful_silence_population": "TRANSCRIPT_AUTO_DECISION_CLASS_ARBITER_ONLY",
+            },
             "explicit_feedback_boundary": "LOCAL_EXPLICIT_SELF_REPORT; reviewer identity and authorized real-use status are not system-verified.",
-            "interpretation": "Observed proxies are not precision/quality/PMF claims. Local self-report rows are evidence inputs only; they are not real-user identity proof or release evidence until independently labeled and paired with an authorized pilot manifest.",
+            "interpretation": "Observed proxies are not precision/quality/PMF claims. Direct-question precision/recall uses only capture-time frozen predictions plus independent human actual labels. Stable live-guidance metrics use only v12 TRANSCRIPT_AUTO origin; Useful Silence counts only ARBITER silence, while manual/pre-v12 and forced silence remain audit history outside that denominator. Local self-report rows are evidence inputs only; they are not real-user identity proof or release evidence until independently labeled and paired with an authorized pilot manifest.",
         },
         "health": {
             "database": "AVAILABLE" if store.schema_version() == LATEST_SCHEMA_VERSION else "NEEDS_ACTION",

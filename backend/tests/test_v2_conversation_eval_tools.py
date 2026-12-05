@@ -36,6 +36,7 @@ def test_human_eval_missing_labels_stay_insufficient():
     assert report["metrics"]["opportunity_precision"]["value"] is None
     assert report["metrics"]["opportunity_precision"]["n"] == 0
     assert report["claims"]["PMF_PROVEN"] is False
+    assert report["claims"]["REAL_CONVERSATION_USER_EVIDENCE_AVAILABLE"] is False
 
 
 def test_human_eval_uses_only_explicit_human_labels():
@@ -80,6 +81,8 @@ def test_human_eval_uses_only_explicit_human_labels():
     assert report["metrics"]["useful_silence_rate"] == {"value": 1.0, "n": 1}
     assert report["metrics"]["direct_question_precision"] == {"value": 1.0, "n": 1}
     assert report["claims"]["PMF_PROVEN"] is False
+    assert report["claims"]["HUMAN_LABELS_AVAILABLE"] is True
+    assert report["claims"]["REAL_CONVERSATION_USER_EVIDENCE_AVAILABLE"] is False
 
 
 def test_label_seed_is_unlabeled_review_queue(product_env, tmp_path):

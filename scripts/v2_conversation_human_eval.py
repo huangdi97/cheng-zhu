@@ -58,9 +58,9 @@ def load_rows(path: Path) -> list[dict[str, Any]]:
         kind = str(row.get("kind") or "")
         if kind not in ALLOWED_KINDS:
             raise ValueError(f"line {lineno}: unsupported kind {kind!r}")
-        if not str(row.get("reviewer") or "").strip():
+        if str(row.get("reviewer") or "").strip().upper() in {"", "REPLACE", "TBD", "PLACEHOLDER"}:
             raise ValueError(f"line {lineno}: reviewer is required")
-        if not str(row.get("session_id") or "").strip():
+        if str(row.get("session_id") or "").strip().upper() in {"", "REPLACE", "TBD", "PLACEHOLDER"}:
             raise ValueError(f"line {lineno}: session_id is required")
         rows.append(row)
     return rows
@@ -168,11 +168,12 @@ def aggregate(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "metrics": metrics,
         "status": "HAS_HUMAN_LABELS" if rows and labeled_metric_count else "INSUFFICIENT_EVIDENCE",
         "claims": {
-            "REAL_CONVERSATION_USER_EVIDENCE_AVAILABLE": bool(rows and labeled_metric_count),
+            "REAL_CONVERSATION_USER_EVIDENCE_AVAILABLE": False,
+            "HUMAN_LABELS_AVAILABLE": bool(rows and labeled_metric_count),
             "PMF_PROVEN": False,
         },
         "interpretation": (
-            "Metrics are descriptive human-label aggregates. No threshold in this script upgrades PMF or stable-release status."
+            "Human label aggregates do not verify that respondents were real external users. No threshold in this script upgrades PMF or release status."
         ),
     }
 

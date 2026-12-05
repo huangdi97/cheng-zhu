@@ -68,3 +68,9 @@ cognitive_load_delta 建议使用 -2 到 +2：-2 明显降低，-1 略有降低�
 ## 11. 状态升级边界
 
 human-label report 可以支持 REAL_CONVERSATION_USER_EVIDENCE_AVAILABLE = TRUE，但不能单独支持 PMF_PROVEN = TRUE 或 V2_PRODUCTIZED_RELEASE = TRUE。稳定发布仍由 packaged/release gate 决定；PMF 需要持续使用、留存、价值与愿付费等更长期证据。
+
+## 证据来源核验边界
+
+标注工具本身不能核验 reviewer 身份或参会者是否属于真实外部用户。`HUMAN_LABELS_AVAILABLE` 只表示有非空人工标签；`REAL_CONVERSATION_USER_EVIDENCE_AVAILABLE` 默认保持 `false`。只有独立、获得适当授权的真实使用记录与研究协议才能进一步支持真实用户结论。
+
+导出的标签种子可能包含私人会议内容与 source excerpt。只允许用户明确指定本地数据库和输出路径，采取最小化、脱敏和受控访问；不得把原始标签自动上传公开 GitHub 或 CI artifact。

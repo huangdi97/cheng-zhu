@@ -758,21 +758,16 @@ def test_auto_screen_preflight_requires_explicit_consent_transparency_and_never_
     assert conversations.screen_auto_status(session["id"])["active"] is False
 
 
-def test_human_assistance_fails_closed_without_participant_transparency(product_env):
+def test_human_assistance_runtime_remains_blocked(product_env):
     space = conversations.create_space("Human Boundary", "PROJECT_SYNC")
     session = conversations.create_session(
         space["id"],
         consent_ack=True,
-        policy={
-            "human_assistance": "HUMAN_ALLOWED",
-            "participant_transparency_plan": "NOT_RECORDED",
-        },
+        policy={"human_assistance": "HUMAN_ALLOWED"},
     )
     check = conversations.preflight(session["id"])
-    assert any(item["key"] == "human_assistance_transparency" for item in check["blockers"])
-    human = next(item for item in check["items"] if item["key"] == "human")
-    assert human["ok"] is False
-    with pytest.raises(ValueError, match="透明告知计划"):
+    assert any(item["key"] == "human_assistance_runtime" for item in check["blockers"])
+    with pytest.raises(ValueError, match="Human Coach runtime"):
         conversations.start_session(session["id"])
 
 
@@ -3759,10 +3754,7 @@ def test_diagnostics_separates_observed_proxies_from_human_label_metrics(product
     assert "interruption_regret" in diag["evaluation"]["requires_human_labels"]
     assert "not precision/quality/PMF" in diag["evaluation"]["interpretation"]
     assert diag["health"]["conversation_screen_context"] == "MANUAL_AND_EXPLICIT_AUTO_RUNTIME_AVAILABLE"
-    assert diag["health"]["conversation_human_coach"] == "RUNTIME_CANDIDATE_EXPLICIT_SESSION_LINK"
-    assert diag["privacy"]["human_coach_default"] == "OFF_EXPLICIT_START_ONLY"
-    assert diag["privacy"]["human_coach_truth_authority"] == "ADVICE_ONLY_NOT_EVIDENCE"
-    assert diag["privacy"]["human_coach_public_relay"] == "BLOCKED_UNLESS_CONFIGURED"
+    assert diag["health"]["conversation_human_coach"] == "BLOCKED_NOT_WIRED"
     assert diag["privacy"]["emotion_sentiment_profiling"] == "OFF"
     assert diag["privacy"]["hidden_intent_claims"] == "OFF"
 

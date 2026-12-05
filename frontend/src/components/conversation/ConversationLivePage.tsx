@@ -56,8 +56,6 @@ export default function ConversationLivePage({ sessionId }: { sessionId: string 
   const [screenAuto, setScreenAuto] = useState<ConversationScreenAutoStatus | null>(null)
   const [screenAutoStatusError, setScreenAutoStatusError] = useState(true)
   const [screenAutoInterval, setScreenAutoInterval] = useState('30')
-  const [sharePrivacyRuntime, setSharePrivacyRuntime] = useState<ConversationSharePrivacyRuntime | null>(null)
-  const [sharePrivacyStatusError, setSharePrivacyStatusError] = useState(false)
   const capturePollGate = useRef(createLivePollGate()).current
 
   useEffect(() => {
@@ -386,7 +384,6 @@ export default function ConversationLivePage({ sessionId }: { sessionId: string 
     <Page wide testId="conversation-live">
       <PageHeader eyebrow="Conversation Beta" title={s.title} subtitle={`${s.status} · ${s.assistance_mode} · ${s.processing_mode} · AI ${s.policy?.ai_assistance ?? 'AI_ALLOWED'} · Human ${s.policy?.human_assistance ?? 'HUMAN_PRACTICE_ONLY'}`}
         actions={<div className="flex flex-wrap items-center gap-2">
-          {s.policy?.share_privacy === 'PRIVATE_OVERLAY' ? <StatusBadge tone={sharePrivacyStatusError ? 'warn' : sharePrivacyRuntime?.protected ? 'ok' : 'warn'}>SHARE PRIVACY · {sharePrivacyStatusError ? 'UNKNOWN' : sharePrivacyRuntime?.protected ? 'ACTIVE' : 'NOT VERIFIED'}</StatusBadge> : null}
           {s.policy?.screen_context === 'AUTO' ? <StatusBadge tone={screenAutoStatusError ? 'warn' : screenAuto?.active ? (screenAuto.paused ? 'warn' : 'ok') : screenAuto?.last_error ? 'warn' : 'muted'}>SCREEN AUTO · {screenAutoStatusError ? 'UNKNOWN' : screenAuto?.active ? (screenAuto.paused ? 'OFF THE RECORD' : 'ACTIVE') : screenAuto?.last_error ? 'STOPPED' : 'NOT STARTED'}</StatusBadge> : null}
           <PrimaryButton disabled={busy || captureBusy || s.status === 'ENDED'} onClick={end} icon={<Square className="h-3.5 w-3.5" />}>结束并 Continue</PrimaryButton>
         </div>} />

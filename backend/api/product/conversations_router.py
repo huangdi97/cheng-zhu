@@ -7,13 +7,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
 from api.product.common import domain_errors
-from services.product import (
-    conversation_capture,
-    conversation_feedback,
-    conversation_integrations,
-    conversation_screen,
-    conversations,
-)
+from services.product import conversation_capture, conversation_screen, conversations
 
 router = APIRouter(prefix="/conversation", tags=["product-conversation"])
 

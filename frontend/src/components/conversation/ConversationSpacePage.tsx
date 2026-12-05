@@ -1144,7 +1144,6 @@ export default function ConversationSpacePage({ spaceId, tab }: { spaceId: strin
                   <span>External execution · {preflight.processing_runtime.data_path.external_execution}</span>
                   <span>Audio retention · {preflight.processing_runtime.data_path.audio_retention}</span>
                   <span>Screen · {['MANUAL', 'AUTO'].includes(preflight.screen_runtime.mode) ? `${preflight.screen_runtime.mode} / ${preflight.screen_runtime.route} / ${preflight.screen_runtime.model_id || preflight.screen_runtime.model_name || 'vision'}` : preflight.screen_runtime.mode}</span>
-                  <span>Share Privacy · {preflight.share_privacy_runtime.requested === 'PRIVATE_OVERLAY' ? 'VERIFY_AT_START / Electron content protection' : 'OFF'}</span>
                   <span>Raw screen image · {preflight.screen_runtime.raw_image_persisted ? 'PERSISTED' : 'NOT STORED'}</span>
                 </div>
                 <p className="mt-2">“Local”不会把 capture / STT / inference / retention / write-back / vision 混成一个标签；任何一段与 policy 不一致都会 fail-closed。MANUAL 每次由你主动抓取；AUTO 即使通过 Preflight，也必须在 Live 再次显式启动并持续显示 ACTIVE / OFF THE RECORD 状态。两种模式都不把原图写入 product.db。</p>

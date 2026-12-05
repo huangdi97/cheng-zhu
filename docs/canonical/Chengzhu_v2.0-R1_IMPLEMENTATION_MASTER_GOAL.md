@@ -878,7 +878,7 @@ PMF_PROVEN = TRUE
 - Counterparty 不做隐藏心理事实化；
 - participant consent / transparency 只记录用户报告，不伪装系统已验证/已通知；
 - Local processing fail-closed；
-- Manual + explicit-start AUTO Screen Context、Conversation Human Coach、desktop Private Overlay / Share Privacy 均已有真实 runtime 并进入 beta.2；Calendar / Docs / Mail / project-tracker connectors 与真实 external execution 仍明确 unavailable；
+- Manual + explicit-start AUTO Screen Context 可用；coach / private overlay / connectors 明确 blocked；
 - diagnostics 分 observed proxy 与 human-label metrics，并暴露 Pack / retrieval / state / arbiter / export-delete 等子系统健康；
 - 全局 Conversation Search 返回 grounded Item + Space / Session / time / source；
 - Ctrl+K Find Decision / Commitment / Open Question 与 current Session export 为真实 runtime；
@@ -909,17 +909,16 @@ PMF_PROVEN = TRUE
 
 当前下一阶段按顺序是：
 
-1. 使用已经公开发布的 `v2.0.0-beta.2` 进行 local dogfood，优先 Project Sync / Design Review；
-2. 进行真实 Project Sync / Design Review 小规模使用；
-3. 用现有 human-label tooling 标注 Recall Precision、Opportunity Precision、Interruption Regret、Useful Silence、continuity value 与 cognitive load；
-4. 只有真实证据满足门槛后，才决定是否进入 stable v2 发布门禁；
-5. 根据真实使用再决定六类 Profile 的专属行为优化优先级；
-6. 外部依赖按独立能力推进：
-   - Calendar / Docs / Mail / project-tracker read connectors；
-   - actual external email/task/issue/decision-log execution；
-   - participant automatic chat notice / watermark；
-   - Organization / shared team truth registry；
-   - code signing、macOS signing/notarization 等发布治理。
+1. 发布 `v2.0.0-beta.1` GitHub Prerelease，保持 v1.4.2 为 Stable Latest；
+2. 用该可下载安装包进行 local dogfood；
+3. 真实 Project Sync / Design Review 小规模使用；
+4. 收集 human-labeled Guidance / missed-moment / continuity evidence；
+5. 根据真实证据再决定是否继续投入：
+   - Human Coach；
+   - Private Overlay；
+   - Calendar / Docs / Mail / project-tracker connectors；
+   - actual external write-back；
+   - Presentation / 1:1 / Client Call / Negotiation 专属行为优化。
 
 已经进入 beta.2 的 Human Coach、Share Privacy、Manual/AUTO Screen Context 不再列为“待实现”；它们下一步需要的是 dogfood / real-session evidence 与成熟度验证，而不是重复补一套 runtime。
 

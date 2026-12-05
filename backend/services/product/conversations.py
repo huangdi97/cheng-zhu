@@ -4557,17 +4557,10 @@ def diagnostics() -> dict[str, Any]:
             "export_delete_integrity": "AVAILABLE",
             "processing_policy": "AVAILABLE",
             "speaker_diarization": "LIMITED_CHANNEL_ONLY",
-            "external_connectors": (
-                "CONNECTED"
-                if integration["connected_count"] > 0
-                else "ADAPTER_AVAILABLE_NOT_CONNECTED"
-                if integration["registered_adapters"]
-                else "NOT_CONFIGURED"
-            ),
+            "external_connectors": "NOT_CONFIGURED",
             "conversation_screen_context": "MANUAL_AND_EXPLICIT_AUTO_RUNTIME_AVAILABLE",
-            "conversation_share_privacy": "DESKTOP_RUNTIME_AVAILABLE_VERIFY_AT_START",
-            "conversation_human_coach": "RUNTIME_CANDIDATE_EXPLICIT_SESSION_LINK",
-            "external_writeback_execution": "REVIEWED_SECOND_EXPLICIT_EXECUTION_BOUNDARY",
+            "conversation_human_coach": "BLOCKED_NOT_WIRED",
+            "external_writeback_execution": "DRAFT_ONLY_NO_CONNECTOR_EXECUTION",
         },
         "evidence": {
             "engineering": "SYNTHETIC_AND_LOCAL_RUNTIME",

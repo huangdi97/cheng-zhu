@@ -27,8 +27,9 @@ Current channel truth:
 
 ```text
 Stable Latest = v1.4.2
-Conversation Beta Published = v2.0.0-beta.6
-Published Beta tag/source SHA = 38a70b719b2d5b0c9e8273e6a908fed9229ab706
+Conversation Beta Published = v2.0.0-beta.8
+Published Beta tag/source SHA = 9442e9891453aff3b1e482933056593b893f6288
+Published Beta packaged Stable Policy = v2.0-R1-stable-promotion-8
 V2_BETA_PRERELEASE_PUBLISHED = TRUE
 Stable v2 = NOT CLAIMED
 PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW = FALSE
@@ -36,7 +37,9 @@ REAL_USER_VALIDATED = FALSE
 PMF_PROVEN = FALSE
 ```
 
-Published beta.6 provenance is recorded in `docs/releases/V2_0_0_BETA_6_PUBLICATION_PROVENANCE.md`. beta.6 is the **real-pilot operationalization** prerelease. It was published from exact green main/tag SHA `38a70b719b2d5b0c9e8273e6a908fed9229ab706` through main CI #980 and Release run #318 after Backend/Frontend/Desktop gates, dependency-security/release consistency, Windows build, packaged UI evidence, clean-install replay, draft download-back, downloaded-asset SHA256 verification, downloaded-installer replay, packaged smoke, prerelease-channel verification, Stable-Latest preservation, public tag/source equality and post-publish verification-artifact upload all completed successfully. The release includes the immediate post-Session Quick Debrief and the current fail-closed real-pilot/evidence-integrity source truth present at that exact SHA, including Stable Policy v6, authorized pilot workspace, privacy-minimized Session inventory, WAL/TOCTOU selected-cohort provenance, frozen independent-review seed binding and unique-event-per-metric sample enforcement. These are validation/productization mechanisms, not real-user or PMF evidence. beta.5 / beta.4 / beta.3 remain immutable historical releases and must not be rewritten as containing beta.6 changes. The original beta.6 release-notes asset contains candidate/future-tense wording because it was authored pre-publication; keep that artifact immutable and use the beta.6 publication provenance/current channel truth for post-publication status.
+Published beta.8 provenance is recorded in `docs/releases/V2_0_0_BETA_8_PUBLICATION_PROVENANCE.md`. beta.8 is the current **Stable-evidence correctness** prerelease and the canonical packaged baseline for new Stable-readiness workspaces. It packages Stable Policy v8, which closes favorable-subset / denominator-selection bias by requiring complete coverage of the frozen eligible event×metric population before Stable metrics can pass. beta.8 was published from exact green main SHA `9442e9891453aff3b1e482933056593b893f6288` after CI #1015 and Release #326 completed successfully; Stable Latest remains `v1.4.2`.
+
+beta.8 was published from exact green main/tag SHA `9442e9891453aff3b1e482933056593b893f6288` through main CI #1015 and Release run #326 after dependency-security, Backend/Frontend/Desktop gates, Windows build, packaged UI evidence, clean-install replay, installed-layout smoke, draft download-back, SHA256 verification, final publish, Release-page truth regression, Stable-Latest preservation, tag/source equality and post-publish verification-artifact upload all completed successfully. It retains beta.7's single-user cross-session Space binding and further packages **Stable Policy v8** complete frozen eligible-population coverage. Numerical quality thresholds, min_n values and profile floors remain unchanged. beta.7 / beta.6 / beta.5 / beta.4 / beta.3 remain immutable historical releases and must not be rewritten as containing beta.8 changes.
 
 The generic publisher is `.github/workflows/publish-current-version-on-green-main.yml`. It reads the version from the exact green main SHA and dispatches `release.yml` against that immutable SHA. Historical version-specific publishers may remain for release provenance; they must no-op when the current version does not match their pinned version.
 

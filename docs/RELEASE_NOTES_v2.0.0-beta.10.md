@@ -1,6 +1,6 @@
 # Chengzhu v2.0.0-beta.10
 
-Status: **PUBLISHED PRERELEASE** · exact source/tag SHA `a6a673326f64e1b6b78e06992e1e2a196bab9076` · Main CI #1074 SUCCESS · Release #404 SUCCESS · Stable Latest remains `v1.4.2`.
+Status: **PRERELEASE CANDIDATE — not published until the exact green main SHA completes the full release workflow.**
 
 ## Why beta.10 exists
 
@@ -195,16 +195,14 @@ PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW
 
 It still requires a separate human release review, exact-current-main authorization, successful Stable release workflow and public tag/assets. PMF remains a separate longer-horizon question.
 
-## Published baseline and next step
+## Publication boundary
 
-The full beta.10 release workflow has now succeeded:
+Until the full beta.10 release workflow succeeds:
 
 ```text
-CURRENT_PUBLIC_BETA = v2.0.0-beta.10
-PUBLIC_BETA_SOURCE_SHA = a6a673326f64e1b6b78e06992e1e2a196bab9076
-MAIN_CI = #1074 SUCCESS
-RELEASE = #404 SUCCESS
+CURRENT_PUBLIC_BETA = v2.0.0-beta.9
+NEXT_BETA_CANDIDATE = v2.0.0-beta.10
 STABLE_LATEST = v1.4.2
 ```
 
-Use beta.10 as the canonical packaged baseline for **new** Stable-readiness Project Sync / Design Review pilots. Do not create another Beta merely to continue engineering; a later prerelease should be driven by a material defect or necessary correction discovered through real pilot evidence. Stable v2, real-user validation and PMF remain unclaimed.
+Do not rewrite public/downloadable truth to beta.10 from a version bump or green PR alone.

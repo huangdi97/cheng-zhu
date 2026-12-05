@@ -1757,3 +1757,465 @@ PMF_PROVEN = FALSE
 ```
 
 beta.9 的存在理由是 **evaluator reproducibility / provenance**，不是功能扩张。只有 beta.9 exact green main SHA 完成 Windows build、clean-install、draft download-back、SHA256、downloaded-install replay、public tag/source invariant、prerelease channel 与 post-publish provenance gate 后，才允许把公开 Beta truth 从 beta.8 改写为 beta.9。
+
+
+---
+
+## Beta.9 evaluator-provenance publication closure · 2026-10-13
+
+After beta.8 packaged Stable Policy v8, a post-publication audit found a separate reproducibility gap: frozen cohort/policy/seed evidence could still be re-evaluated by a later-changed evaluator implementation without proving toolchain drift.
+
+That source-side gap is now packaged and published:
+
+```text
+PUBLIC_BETA_TAG = v2.0.0-beta.9
+PUBLIC_BETA_SOURCE_SHA = 146db913a4467e179d547b37fc006753f64655bb
+PUBLIC_BETA_PRERELEASE = TRUE
+PUBLIC_BETA_DRAFT = FALSE
+STABLE_LATEST = v1.4.2
+
+MAIN_CI_1021 = SUCCESS
+RELEASE_RUN_328 = SUCCESS
+TAG_SOURCE_INVARIANT = PASS
+PACKAGED_UI_EVIDENCE = PASS
+CLEAN_INSTALL_REPLAY = PASS
+DOWNLOAD_BACK_SHA256 = PASS
+POST_PUBLISH_VERIFICATION = PASS
+
+STABLE_PROMOTION_POLICY = v2.0-R1-stable-promotion-8
+PILOT_WORKSPACE_CONTRACT = v2.0-R1-pilot-workspace-5
+PILOT_TOOLCHAIN_FINGERPRINT_CONTRACT = v2.0-R1-pilot-toolchain-1
+EVALUATOR_TOOLCHAIN_SHA256_FREEZE = TRUE
+TOOLCHAIN_DRIFT = FAIL_CLOSED
+```
+
+beta.9 makes evaluator implementation provenance part of the frozen pilot workspace. It does **not** prove reviewer identity/independence, participant consent, real-user value, Stable readiness or PMF.
+
+Current maturity boundary:
+
+```text
+PRODUCT_VALIDATION_INFRA_COMPLETE = TRUE
+PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW = FALSE
+V2_STABLE_RELEASE = FALSE
+REAL_USER_VALIDATED = FALSE
+PMF_PROVEN = FALSE
+```
+
+The canonical next action is **new authorized Project Sync / Design Review pilot evidence on beta.9**, not another feature-driven prerelease. Publication provenance: `docs/releases/V2_0_0_BETA_9_PUBLICATION_PROVENANCE.md`.
+
+
+---
+
+## Stable Release Review Handoff · source closure after beta.9
+
+beta.9 freezes the real-pilot evaluator toolchain, but a Policy v8 PASS still requires a separate human Stable release review. Source now adds a privacy-minimized handoff layer:
+
+```text
+frozen Pilot Workspace v5
+→ evaluate under Stable Policy v8
+→ PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW
+→ stable-review-handoff
+→ all release checks = PENDING_HUMAN_RELEASE_REVIEW
+→ separate human release decision
+```
+
+The handoff re-verifies frozen evaluation/workspace SHA256 provenance, refuses NO_GO or claim escalation, and copies no transcript / Guidance text / reviewer notes.
+
+Truth remains:
+
+```text
+PUBLIC_BETA = v2.0.0-beta.9
+STABLE_REVIEW_HANDOFF_SOURCE_READY = TRUE
+PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW = FALSE  # until real pilot PASS exists
+V2_STABLE_RELEASE = FALSE
+REAL_USER_VALIDATED = FALSE
+PMF_PROVEN = FALSE
+```
+
+This is operator/release-governance closure, not another product feature cycle and not evidence that a real pilot has happened.
+
+
+---
+
+## Stable handoff provenance-consistency closure · source after beta.9
+
+Post-beta.9 Stable release-review handoff audit found that handoff v1 correctly re-hashed referenced evidence files, but still trusted several mutable summary fields from `evaluation-manifest.json` without cross-checking them against independent frozen artifacts. In particular, evaluator toolchain metadata, Stable claims and Stable metric coverage could be edited in the evaluation manifest alone while the referenced file hashes remained valid.
+
+Current source closes that local consistency gap with handoff contract v2:
+
+```text
+STABLE_REVIEW_HANDOFF_CONTRACT = v2.0-R1-stable-review-handoff-2
+
+WORKSPACE_CONTRACT
+  == FINALIZATION_CONTRACT
+  == EVALUATION_CONTRACT
+
+WORKSPACE_TOOLCHAIN
+  == FINALIZATION_TOOLCHAIN
+  == EVALUATION_TOOLCHAIN
+
+SELECTED_COHORT_SHA256 + CANONICAL_LOGICAL_SHA256
+  == workspace
+  == finalization
+  == evaluation
+
+POLICY_SHA256 + POLICY_VERSION
+  == workspace
+  == finalization
+  == evaluation
+  == stable-readiness
+
+EVALUATION_CLAIMS
+  == STABLE_READINESS_CLAIMS
+
+EVALUATION_STABLE_METRIC_COVERAGE
+  == HUMAN_REPORT_STABLE_METRIC_COVERAGE
+
+DRAFT / FINAL MANIFEST + REVIEW_SEED + SELF_REPORT HASHES
+  = REVERIFIED_ACROSS_AVAILABLE_FROZEN_ANCHORS
+```
+
+Handoff v2 uses the independently frozen workspace toolchain and human-report coverage after equality checks instead of treating evaluation-manifest summaries as self-authenticating provenance.
+
+Boundary remains explicit:
+
+```text
+LOCAL_PROVENANCE_CONSISTENCY = FAIL_CLOSED
+COORDINATED_REWRITE_OF_ALL_LOCAL_FILES = OUTSIDE_CRYPTOGRAPHIC_VERIFICATION_BOUNDARY
+REVIEWER_IDENTITY_SYSTEM_VERIFIED = FALSE
+REVIEWER_INDEPENDENCE_SYSTEM_VERIFIED = FALSE
+PARTICIPANT_CONSENT_SYSTEM_VERIFIED = FALSE
+PUBLIC_BETA = v2.0.0-beta.9
+PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW = FALSE
+V2_STABLE_RELEASE = FALSE
+PMF_PROVEN = FALSE
+```
+
+This is source-side release-governance hardening after beta.9. It does not justify a feature-driven beta.10 and does not claim that a real pilot has occurred.
+
+
+---
+
+## Stable publication authorization enforcement · 2026-10-14
+
+在 beta.9 后继续审计 Stable handoff 时发现一个治理绕过面：Stable handoff 虽然把所有 release-review check 标记为 `PENDING_HUMAN_RELEASE_REVIEW`，但旧 `publish-current-version-on-green-main.yml` / `release.yml` 并不消费这条证据链。理论上只要把版本改成稳定 SemVer 并让 main CI 通过，就可能直接走 Stable `--latest` 发布。
+
+当前源码收口为：
+
+```text
+STABLE_RELEASE_REVIEW_DECISION_CONTRACT =
+  v2.0-R1-stable-release-review-decision-1
+
+STABLE_RELEASE_AUTHORIZATION_CONTRACT =
+  v2.0-R1-stable-release-authorization-1
+
+STABLE_V2_GENERIC_AUTO_PUBLISH = FORBIDDEN
+STABLE_V2_MANUAL_RELEASE_REQUIRED = TRUE
+STABLE_V2_HUMAN_GO_TOKEN_REQUIRED = TRUE
+AUTHORIZATION_EXACT_SOURCE_SHA_BINDING = TRUE
+AUTHORIZATION_EXACT_VERSION_BINDING = TRUE
+ALL_REQUIRED_RELEASE_CHECKS_EXPLICIT = TRUE
+PENDING_CHECK_FINALIZATION = FORBIDDEN
+NO_GO_RELEASE_TOKEN = FORBIDDEN
+TAG_PUSH_BYPASS = FORBIDDEN
+PRE_PUBLISH_AUTHORIZATION_RECHECK = TRUE
+RELEASE_AUTHORIZATION_ASSET = SHA256_AND_DOWNLOAD_BACK_AUDITED
+
+AUTHORIZATION_IS_NOT_PUBLICATION = TRUE
+V2_STABLE_RELEASE = FALSE
+REAL_USER_VALIDATED = FALSE
+PMF_PROVEN = FALSE
+```
+
+Stable review decision 由本地 privacy-minimized handoff 生成，不复制 transcript、Guidance text 或 reviewer notes。人工 reviewer 必须逐项给出 PASS/FAIL 与非敏感 evidence reference；只有所有 required checks 均 PASS 才产生 GO authorization token。
+
+generic publisher 对 Stable v2+ 明确 no-op；手动 Release workflow 才能携带 authorization token。Release workflow 仍必须完成 exact-SHA build、clean-install、download-back、SHA256、tag/source 与最终 channel 校验。GO 仅代表“允许进入发布流水线”，不能提前写成 `V2_STABLE_RELEASE=true`。
+
+当前公开下载仍是：
+
+```text
+V2_PUBLIC_BETA = v2.0.0-beta.9
+PUBLIC_BETA_SOURCE_SHA = 146db913a4467e179d547b37fc006753f64655bb
+STABLE_LATEST = v1.4.2
+PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW = FALSE
+V2_STABLE_RELEASE = FALSE
+REAL_USER_VALIDATED = FALSE
+PMF_PROVEN = FALSE
+```
+
+该修复属于 post-beta.9 release-governance source hardening，不改变 beta.9 二进制/tag，也不构成新的真实用户证据。
+
+
+---
+
+## Stable v2 publication source closure · 2026-10-14
+
+Stable release governance now separates three independent gates:
+
+```text
+1. PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW
+2. HUMAN_STABLE_RELEASE_REVIEW_GO bound to exact SHA/version
+3. EXACT_CURRENT_GREEN_MAIN at build start and immediately before publish
+```
+
+A human GO for a clean branch commit is not sufficient. Stable v2+ publication requires the authorized source SHA to equal current `main` and to have a successful main push CI run; if main advances during packaging, publication fails closed.
+
+This changes release governance only. Current truth remains:
+
+```text
+V2_PUBLIC_BETA = v2.0.0-beta.9
+V2_STABLE_RELEASE = FALSE
+PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW = FALSE
+REAL_USER_VALIDATED = FALSE
+PMF_PROVEN = FALSE
+```
+
+
+---
+
+## Stable packaged Python environment replay hardening · source candidate after beta.9
+
+Packaged runtime provenance v13 closes the “pilot on runtime A / Stable on runtime B” gap, including the exact resolved Python distribution SHA. A further release-operability audit found a narrower problem: the previous Stable pipeline could **detect** Python environment drift after rebuilding, but could not actively reproduce the pilot environment. Because `backend/requirements.txt` intentionally uses compatible ranges and the clean sidecar builder resolves PyPI dependencies at build time, a later Stable build could fail closed on dependency drift even when normalized product source/runtime had not changed.
+
+Current source candidate adds a reproducible build boundary:
+
+```text
+SIDECAR_PYTHON_VERSION = 3.13.16
+PYTHON_VERSION_PIN_IS_RUNTIME_FINGERPRINT_INPUT = TRUE
+CI_RELEASE_SIDECAR_VENV = CLEAN
+STABLE_PILOT_PYTHON_DISTRIBUTIONS = FROZEN_IN_GO_TOKEN
+
+Stable v2+ build:
+  exact human GO token
+  → exact source/version/runtime re-check
+  → validate pilot Python environment SHA
+  → accept only safe exact name==version pins
+  → reject URL / VCS / editable / marker / range specs
+  → PIP_CONSTRAINT
+  → clean sidecar venv
+  → resolved environment pre-check against pilot SHA
+  → PyInstaller
+  → existing embedded provenance check
+  → existing Stable authorization environment re-check
+```
+
+Python 3.13.16 is a deliberate **new prerelease baseline**, not a rewrite of beta.9. beta.9 remains immutable and continues to represent its original packaged Python/runtime environment. A new Stable-readiness pilot must use a later prerelease that actually packages the v13 runtime baseline and this pinned/replayable build environment.
+
+The constraint replay is not an additional package source: it cannot install URL/VCS/editable specifications and it does not make the human authorization token a cryptographic signature. It only constrains the clean build to package versions already frozen by the packaged pilot environment. The independently computed post-build Python-environment SHA remains the final machine gate.
+
+Maturity remains unchanged:
+
+```text
+PUBLIC_BETA = v2.0.0-beta.9
+NEXT_RUNTIME_BASELINE_PRERELEASE = PENDING
+PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW = FALSE
+V2_STABLE_RELEASE = FALSE
+REAL_USER_VALIDATED = FALSE
+PMF_PROVEN = FALSE
+```
+
+
+---
+
+## Stable Python wheel-artifact provenance closure · source candidate after beta.9
+
+继续攻击式审计上一节的“Python environment replay”后发现：仅冻结
+
+```text
+Python patch version
++ pip freeze name==version
+```
+
+仍不足以证明构建输入字节可重放。理论上同一个 `name==version` 可以对应不同 wheel / mirror artifact；旧 environment SHA 只哈希包名与版本，因此无法区分这种 drift。
+
+当前源码把发布 provenance 再收紧一层：
+
+```text
+PYTHON_ARTIFACT_PROVENANCE_CONTRACT =
+  v2.0-R1-python-artifact-provenance-1
+
+PILOT_WORKSPACE_CONTRACT =
+  v2.0-R1-pilot-workspace-7
+
+PILOT_TOOLCHAIN_CONTRACT =
+  v2.0-R1-pilot-toolchain-3
+
+PILOT_RUNTIME_BASELINE_CONTRACT =
+  v2.0-R1-pilot-runtime-baseline-2
+
+STABLE_REVIEW_HANDOFF_CONTRACT =
+  v2.0-R1-stable-review-handoff-4
+
+STABLE_RELEASE_REVIEW_DRAFT / DECISION / AUTHORIZATION =
+  v3
+
+STABLE_PYTHON_REPLAY_CONTRACT =
+  v2.0-R1-stable-python-environment-replay-2
+
+STABLE_RUNTIME_EQUIVALENCE_CONTRACT =
+  v2.0-R1-stable-runtime-equivalence-3
+```
+
+### Packaged prerelease build
+
+每次 clean sidecar build 都必须通过 pip installation report 冻结实际安装构件：
+
+```text
+distribution name
+version
+wheel filename
+wheel sha256
+```
+
+并满足：
+
+```text
+ONLY_WHEEL_ARTIFACTS = TRUE
+DIRECT_URL_VCS_LOCAL_INSTALL = FORBIDDEN
+YANKED_ARTIFACT = FORBIDDEN
+ARTIFACT_SET == FINAL_PIP_FREEZE_SET
+ARTIFACT_VERSION == FINAL_PIP_FREEZE_VERSION
+ARTIFACT_PROVENANCE_SHA256 = CANONICAL
+```
+
+### Pilot baseline
+
+Workspace v7 只允许同一 baseline 中所有 selected Sessions 同时满足：
+
+```text
+same normalized runtime fingerprint
+same source build
+same Python interpreter / architecture
+same resolved name==version environment SHA
+same wheel artifact-set SHA
+```
+
+因此：
+
+```text
+same versions + different wheel bytes
+!= same Stable-pilot runtime baseline
+```
+
+pre-beta.10 / pre-artifact packaged runtime 没有 capture-time artifact provenance，不能事后用当前 PyPI 重新解析再“升级”为 Workspace v7。
+
+### Stable build replay
+
+Stable v2+ 发布不再使用普通 `PIP_CONSTRAINT` 作为最终可重放边界，而是从 human GO authorization 生成完整 hash-checking requirements：
+
+```text
+pip bootstrap:
+  name==version --hash=sha256:<pilot-wheel-hash>
+
+runtime/build distributions:
+  name==version --hash=sha256:<pilot-wheel-hash>
+```
+
+安装必须：
+
+```text
+--require-hashes
+--only-binary :all:
+--no-cache-dir
+clean venv
+```
+
+构建后独立重算：
+
+```text
+candidate runtime fingerprint SHA
+candidate Python environment SHA
+candidate Python artifact provenance SHA
+```
+
+三者都必须与 authorization / pilot baseline 一致，才允许继续 Stable publication。
+
+### Truth boundary
+
+该修复关闭的是 **build input artifact reproducibility / provenance**，不是 supply-chain signature verification，也不是 reviewer identity、participant consent、真实用户价值或 PMF 证明。
+
+当前发布真相不变：
+
+```text
+PUBLIC_BETA = v2.0.0-beta.9
+PUBLIC_BETA_SOURCE_SHA = 146db913a4467e179d547b37fc006753f64655bb
+NEXT_CANONICAL_STABLE_PILOT_PRERELEASE = PENDING
+TARGET_NEXT_PRERELEASE = v2.0.0-beta.10
+PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW = FALSE
+V2_STABLE_RELEASE = FALSE
+REAL_USER_VALIDATED = FALSE
+PMF_PROVEN = FALSE
+```
+
+只有后续 prerelease 真正通过 exact-SHA Windows build、packaged smoke、clean-install、download-back、tag/source 和 publication provenance，并把该 artifact provenance contract 打进下载包，才允许它成为新的 Stable-readiness pilot baseline。
+
+
+---
+
+## beta.10 Stable runtime-artifact reproducibility release candidate · 2026-10-14
+
+beta.9 已公开冻结 Stable Policy v8 与 Pilot Workspace v5 evaluator-toolchain provenance。随后源码继续关闭了 Stable promotion 的 runtime/build provenance 缺口，因此不能继续把 beta.9 当作下一轮 artifact-provenance pilot baseline。
+
+当前候选真值：
+
+```text
+CURRENT_PUBLIC_BETA = v2.0.0-beta.9
+CURRENT_PUBLIC_BETA_SOURCE_SHA = 146db913a4467e179d547b37fc006753f64655bb
+CURRENT_PUBLIC_PACKAGED_POLICY = v2.0-R1-stable-promotion-8
+
+NEXT_BETA_CANDIDATE = v2.0.0-beta.10
+CANDIDATE_STABLE_POLICY = v2.0-R1-stable-promotion-8
+CANDIDATE_PRODUCT_SCHEMA = 13
+CANDIDATE_PILOT_WORKSPACE_CONTRACT = v2.0-R1-pilot-workspace-7
+CANDIDATE_TOOLCHAIN_CONTRACT = v2.0-R1-pilot-toolchain-3
+CANDIDATE_RUNTIME_BASELINE_CONTRACT = v2.0-R1-pilot-runtime-baseline-2
+CANDIDATE_PYTHON_ARTIFACT_PROVENANCE = v2.0-R1-python-artifact-provenance-1
+CANDIDATE_STABLE_REPLAY_CONTRACT = v2.0-R1-stable-python-environment-replay-2
+CANDIDATE_STABLE_REVIEW_HANDOFF = v2.0-R1-stable-review-handoff-4
+
+SIDE_CAR_PYTHON = 3.13.16
+CLEAN_VENV_REQUIRED = TRUE
+WHEEL_ONLY_ARTIFACTS = TRUE
+WHEEL_SHA256_SET_FROZEN = TRUE
+STABLE_HASH_CHECKING_REPLAY = TRUE
+CURRENT_MAIN_EQUALITY_GATE_FOR_STABLE = TRUE
+EXPLICIT_HUMAN_STABLE_GO_REQUIRED = TRUE
+
+STABLE_POLICY_THRESHOLDS_CHANGED_FROM_BETA9 = FALSE
+MIN_N_CHANGED_FROM_BETA9 = FALSE
+PROFILE_FLOORS_CHANGED_FROM_BETA9 = FALSE
+
+PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW = FALSE
+V2_STABLE_RELEASE = FALSE
+REAL_USER_VALIDATED = FALSE
+PMF_PROVEN = FALSE
+```
+
+### Candidate purpose
+
+beta.10 不是功能扩张，而是把 beta.9 之后已经完成的以下 fail-closed 链路打包成可下载的真实 pilot baseline：
+
+```text
+packaged prerelease
+→ exact source/runtime fingerprint
+→ exact Python interpreter + resolved environment
+→ exact wheel filename/hash set
+→ Session schema-v13 packaged provenance
+→ Workspace v7
+→ Stable Policy v8 evidence
+→ Stable handoff
+→ explicit human GO
+→ current-main exact-SHA gate
+→ Stable --require-hashes wheel replay
+→ post-build environment/artifact equivalence
+```
+
+只有 beta.10 的 exact green main SHA 完成 Windows build、packaged smoke、clean-install、draft download-back、asset SHA256、downloaded-install replay、prerelease-channel / Stable-Latest preservation、tag/source invariant 与 post-publish verification 后，才允许把公开 Beta truth 从 beta.9 改写为 beta.10。
+
+在此之前：
+
+```text
+BETA_10_VERSION_BUMP != BETA_10_PUBLISHED
+GREEN_PR != PUBLIC_RELEASE
+PUBLIC_BETA = v2.0.0-beta.9
+```

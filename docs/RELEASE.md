@@ -30,9 +30,13 @@ Stable Latest = v1.4.2
 Conversation Beta Published = v2.0.0-beta.8
 Published Beta tag/source SHA = 9442e9891453aff3b1e482933056593b893f6288
 Published Beta packaged Stable Policy = v2.0-R1-stable-promotion-8
-Next Conversation Beta Candidate = v2.0.0-beta.9
-Candidate Pilot Workspace Contract = v2.0-R1-pilot-workspace-5
-Candidate Toolchain Fingerprint Contract = v2.0-R1-pilot-toolchain-1
+Published Pilot Workspace Contract = v2.0-R1-pilot-workspace-5
+Published Toolchain Fingerprint Contract = v2.0-R1-pilot-toolchain-1
+Next Conversation Beta Candidate = v2.0.0-beta.10
+Candidate Pilot Workspace Contract = v2.0-R1-pilot-workspace-7
+Candidate Toolchain Contract = v2.0-R1-pilot-toolchain-3
+Candidate Runtime Baseline Contract = v2.0-R1-pilot-runtime-baseline-2
+Candidate Python Artifact Provenance Contract = v2.0-R1-python-artifact-provenance-1
 V2_BETA_PRERELEASE_PUBLISHED = TRUE
 Stable v2 = NOT CLAIMED
 REAL_USER_VALIDATED = FALSE
@@ -41,7 +45,9 @@ PMF_PROVEN = FALSE
 
 Published beta.8 provenance is recorded in `docs/releases/V2_0_0_BETA_8_PUBLICATION_PROVENANCE.md`. beta.8 is the current **public** Stable-evidence correctness prerelease. It packages Stable Policy v8, which closes favorable-subset / denominator-selection bias by requiring complete coverage of the frozen eligible event×metric population before Stable metrics can pass. beta.8 was published from exact green main SHA `9442e9891453aff3b1e482933056593b893f6288` after CI #1015 and Release #326 completed successfully; Stable Latest remains `v1.4.2`.
 
-Post-beta.8 source has additionally closed evaluator-implementation drift by freezing SHA256 fingerprints for the real-pilot evaluator toolchain in workspace contract v5. Because beta.8 does **not** contain workspace v5, `v2.0.0-beta.9` is the next prerelease candidate. Until beta.9 completes the full exact-SHA release path, public/downloadable truth remains beta.8. New Stable-readiness workspaces intended to use toolchain provenance should wait for beta.9 or use the exact current source checkout without mislabeling it as published beta.8 capability.
+Post-beta.9 source has additionally closed Stable runtime/build replay gaps: schema v13 packaged runtime provenance, fail-closed Stable handoff + explicit human GO, current-green-main publication equality, exact Python 3.13.16 environment replay, and exact wheel artifact-set SHA256 provenance/replay. Because published beta.9 does **not** contain these capture-time runtime/artifact contracts, `v2.0.0-beta.10` is the next prerelease candidate. Until beta.10 completes the full exact-SHA Windows release path, public/downloadable truth remains beta.9; pre-beta.10 pilot runtime must not be retroactively relabeled as workspace-v7 artifact provenance.
+
+beta.8 / beta.7 / beta.6 / beta.5 / beta.4 / beta.3 remain immutable historical prereleases. Do not rewrite older workspaces/releases as if they had workspace-v5 evaluator-toolchain provenance.
 
 beta.7 It was published from exact green main/tag SHA `dc2188cd6b796b5dca9baf0eac2372da7be5bbf2` through main CI #992 and Release run #324 after dependency-security, Backend/Frontend/Desktop gates, Windows build, packaged UI evidence, clean-install replay, installed-layout smoke, draft download-back, SHA256 verification, final publish, Release-page truth regression, Stable-Latest preservation, public tag/source equality and post-publish verification-artifact upload all completed successfully. It retains beta.6's real-pilot operationalization stack and packages **Stable Policy v7**: a qualifying longitudinal Space must contain >=3 authorized Sessions all bound to the same pseudonymous `user_ref`; mixed-user Spaces fail closed. Numerical quality thresholds, min_n values, profile floors, label-source rules and the unique-event-per-metric sample unit remain unchanged. beta.6 / beta.5 / beta.4 / beta.3 remain immutable historical releases and must not be rewritten as containing beta.7 changes. The original beta.7 release-notes asset was authored pre-publication and remains immutable; the generated published-status block plus beta.7 publication provenance are authoritative for current publication state.
 

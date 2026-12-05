@@ -5,10 +5,9 @@
 Use these in order:
 
 1. runtime / repository / CI facts;
-2. `docs/canonical/Chengzhu_v1.3-R2_CANONICAL.md` + `Chengzhu_v1.4-R1_VALIDATION_HARDENING.md` — current stable Interview product;
-3. `docs/canonical/Chengzhu_v2.0-R1_PERSONAL_CONVERSATION_INTELLIGENCE.md` — Conversation design/runtime truth;
-4. `docs/canonical/Chengzhu_v2.1-R1_CONVERSATION_BETA_PRODUCTIZATION.md` — current Conversation Beta productization/evidence gate;
-5. `docs/canonical/Chengzhu_v1.2-R2_CANONICAL.md` — frozen Verified Core.
+2. `docs/canonical/Chengzhu_v1.3-R2_CANONICAL.md` — current product Canonical;
+3. `docs/canonical/Chengzhu_v1.4-R1_VALIDATION_HARDENING.md` — current validation/hardening addendum;
+4. `docs/canonical/Chengzhu_v1.2-R2_CANONICAL.md` — frozen Verified Core.
 
 Do not rebuild the product from v1.0 / old Stage docs.
 
@@ -22,41 +21,33 @@ Do not rebuild the product from v1.0 / old Stage docs.
 | `backend/sidecar.py` | packaged backend entry |
 | `frontend/` | React + TypeScript + Vite + Zustand Goal-centered UI |
 | `frontend/src/components/os/` | Action Home, Goal Room, Practice, Library, History, Settings, Reflection |
-| `frontend/src/components/live/` | Interview Live Cockpit / companions |
-| `frontend/src/components/conversation/` | Conversation Home / Spaces / Prepare / Live / Continue / History |
+| `frontend/src/components/live/` | Live Cockpit / companions |
 | `desktop/` | Electron main process, Overlay / Share Privacy, backend launcher |
 | `packaging/` | PyInstaller spec |
 | `scripts/` | build, smoke, benchmark, soak, release/validation tooling |
 
 ## Product architecture rule
 
-The shell is profile-aware and does not expose internal subsystems as top-level pages.
-
-Interview Profile:
+Current top-level IA:
 
 ```text
-首页 → 求职目标 → 我的成竹 → 练习 → 资料库 → 历史 → 设置
-                                      [上场]
+首页
+求职目标
+我的成竹
+练习
+资料库
+历史
+设置
+
+                         [上场]
 ```
 
-Conversation Profile:
+Do not add a top-level page for an internal subsystem.
 
-```text
-首页 → 对话空间 → 我的成竹 → 资料库 → 历史 → 设置
-                                  [开始]
-```
-
-Interview loop:
+The product loop is:
 
 ```text
 Goal → Next Focus → Prepare → Practice → Preflight → Live → Reflection → Next Focus
-```
-
-Conversation loop:
-
-```text
-Conversation Home → Space → Prepare → Preflight → Frozen Session Pack
-→ Participate → Continue → Next Focus → same Space
 ```
 
 Verified Core must remain independent from the Studio UI.
@@ -133,10 +124,9 @@ Deterministic engineering evidence:
 
 ```bash
 python scripts/v14_validation_evidence.py
-python scripts/v21_conversation_beta_evidence.py
 ```
 
-v2.1 additionally produces a local-only Conversation human-label/evaluation artifact. Do not describe either synthetic output or dogfood labels as real-user evidence or PMF.
+Do not describe synthetic output as real-user evidence.
 
 ## Performance / reliability
 
@@ -158,27 +148,6 @@ python scripts/soak_sim.py
 ```
 
 v1.4 additionally requires 7-day / 30-session / 100-session synthetic continuity and 3-hour-equivalent soak evidence.
-
-Conversation v2 deterministic engineering evidence:
-
-```bash
-python scripts/v2_conversation_evidence.py --out-dir artifacts/v2-conversation-validation
-```
-
-Human-label workflow after real dogfood:
-
-```bash
-python scripts/v2_conversation_label_seed.py \
-  --db <CHENGZHU_HOME>/data/product.db \
-  --out labels.seed.jsonl
-
-# Human reviewer fills reviewer + label fields, then:
-python scripts/v2_conversation_human_eval.py labels.jsonl \
-  --out report.json \
-  --markdown-out report.md
-```
-
-The seed file is not evidence; missing human labels remain N/A.
 
 ## Windows package
 
@@ -217,10 +186,10 @@ Tests enforce, among other things:
 - Reflection actions write through the real product loop;
 - synthetic evidence never becomes a PMF claim.
 
-## Conversation Beta
+## Future Conversation Profile
 
-Conversation is no longer a future-only contract. v2.0 has a real additive runtime and v2.1 productizes its packaged evidence/dogfood loop.
+Meeting / Presentation / 1:1 are not current top-level products.
 
-Launch wedges remain Project Sync / Design Review. Presentation / Q&A, 1:1, Client Call and Negotiation use shared runtime but are not separate top-level products and are not automatically profile-specific validated.
+v1.x should retain future-compatible contracts without building a parallel Meeting app.
 
-Do not claim stable v2 release or real-user value from source CI alone.
+See the Personal Conversation Intelligence sections in v1.3-R2 Canonical.

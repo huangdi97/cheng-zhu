@@ -4,7 +4,7 @@
 
 成竹（Chengzhu）是一个从简历启动、但不受简历限制的开放世界实时面试智能体：通过 Candidate Representation 理解候选人的真实经历，通过 Evidence Graph 与 Truth Boundary 保证个人事实不被模型随意改写，通过 Interview State 理解当前面试正在发生什么，通过 Context Compiler 为每一问选择最小充分上下文，通过 Answer Planner 决定以何种结构和深度回答，并利用通用知识与开放世界推理处理个人材料之外的新问题。
 
-> **当前稳定发布产品**：[v1.3-R2 Goal-centered Interview OS](docs/canonical/Chengzhu_v1.3-R2_CANONICAL.md) + [v1.4-R1 Product Validation Hardening](docs/canonical/Chengzhu_v1.4-R1_VALIDATION_HARDENING.md)；Frozen Verified Core = [v1.2-R2](docs/canonical/Chengzhu_v1.2-R2_CANONICAL.md)；Current Stable Release = [GitHub Latest](https://github.com/huangdi97/cheng-zhu/releases/latest) **v1.4.2**。**v2.0-R1 Personal Conversation Intelligence** 已完成 design/runtime closure，并已有 Windows packaged Conversation Beta engineering evidence；Conversation Beta 当前公开版是 **v2.0.0-beta.3** GitHub Prerelease，已于 2026-10-11 从 exact source SHA `b0cbfb628a5fc224c571288b92576992fa25dc77` 发布。该次 Windows release 在完成 build、clean-install、draft download-back、downloaded-install smoke、prerelease channel 与 tag/source invariant 后，因 post-publish verification JSON 新增字段的 PowerShell PSCustomObject 写入缺陷被 Actions 标记为 failure；公开 Release、tag/source、Stable Latest 与下载资产本身均已独立复核，workflow 缺陷另行修复并加入 PR-stage regression。Beta 必须保持 GitHub **Prerelease** 且不得替换 Stable Latest。**尚未声明 stable v2，也没有真实用户/PMF 证据**。完整设计见 [v2.0-R1 Canonical](docs/canonical/Chengzhu_v2.0-R1_PERSONAL_CONVERSATION_INTELLIGENCE.md)，实现闭环见 [Design → Runtime Closure Matrix](docs/canonical/Chengzhu_v2.0-R1_DESIGN_RUNTIME_CLOSURE_MATRIX.md)，发布边界见 [Implementation Master Goal](docs/canonical/Chengzhu_v2.0-R1_IMPLEMENTATION_MASTER_GOAL.md)。
+> 当前产品 Canonical：[v1.3-R2 Goal-centered Interview OS](docs/canonical/Chengzhu_v1.3-R2_CANONICAL.md)；当前验证/硬化增量：[v1.4-R1 Product Validation Hardening](docs/canonical/Chengzhu_v1.4-R1_VALIDATION_HARDENING.md)；Frozen Verified Core = [v1.2-R2](docs/canonical/Chengzhu_v1.2-R2_CANONICAL.md)；Current Stable Release = [GitHub Latest](https://github.com/huangdi97/cheng-zhu/releases/latest)。v1.4.0 已完成完整 CI、Windows packaged replay、SHA256、download-back 并正式发布；v1.4.x 只接受验证/摩擦/可靠性类收口，不再扩一级产品。历史文档（DESIGN.md / PRODUCT.md / v1.0-R1）仅作来源。
 
 v1.3 将成竹组织成一个 **Goal-centered Interview OS**：用户不是在“简历 / 题库 / 实时辅助 / 复盘”几个模块之间来回切换，而是围绕一个具体的公司 × 岗位持续推进。
 
@@ -17,8 +17,6 @@ Goal → Next Focus → Prepare → Practice → Preflight → Live → Reflecti
 v2 方向已经正式收敛为 **Personal Conversation Intelligence**：一个 Core 下保留 Interview Profile，并新增 Conversation Profile。Project Sync / Design Review 是首发验证楔子，Presentation / Q&A、1:1、Client Call、Negotiation 作为共享 runtime 的 Profile Template；它们不会变成六个一级导航。v2 的核心差异不是“会议纪要”或“有一张实时提示卡”，而是 **Contribution Opportunity + Provenance-aware Continuity + Stakeholder-aware Expression + Silence / Interruption Control**。Conversation Beta 已从源码 runtime 推进到公开 packaged prerelease；`v2.0.0-beta.3` 已于 2026-10-11 发布为 GitHub Prerelease，tag/source SHA 为 `b0cbfb628a5fc224c571288b92576992fa25dc77`，把 beta.2 之后的 concrete connectors、reviewed second-step external execution、Windows packaged launch 修复、discriminative-token grounding 修复与 Local Full Closure 纳入同一公开 Beta。发布 provenance 见 [beta.3 publication provenance](docs/releases/V2_0_0_BETA_3_PUBLICATION_PROVENANCE.md)。Beta 表示可安装、可审计、可回滚的公开测试通道，不等于 stable v2，也不等于真实用户价值已验证。 六个模板也已经不只是 label/default mode 不同：它们具有各自的 frozen Profile Playbook，并贯穿 Template Picker → Prepare → Pack → Live → Continue；但这仍不等于 profile-specific real-user validation。
 
 > v1.4 已完成 **Product Validation Hardening** 的工程闭环：Goal 复用、Reflection→Next Focus、Fast Cue 有效性、Practice transfer、Fact Inbox burden、Quick Notes / Pin Moment 价值都进入 local-first 可验证链路；7-day / 30-session / 100-session synthetic continuity 与 packaged release gate 已落地。自动化和 synthetic dogfood 仍然只是工程证据，`REAL_USER_EVIDENCE_PENDING` 不变。
-
-> **2026-10-11 本地全量收口（源码 + packaged + 真实账号）**：在本机连续执行了完整收口，并把事实写入 [V2 Local Full Closure Report](docs/evidence/V2_LOCAL_FULL_CLOSURE_2026-10-11.md)。已验证：backend `ruff` / `pytest`（1337 passed）/ 严格 intelligence eval / r2 eval gate / release-version 与 third-party-notice gate 全绿；frontend typecheck + unit（428 passed）+ build + Playwright functional（65 passed）/ visual / a11y / 390px 全绿；desktop `node --test` 38 passed；真实 e2e smoke 与真实 packaged sidecar smoke 通过；Windows installer + portable 从当前候选源码重新构建（SHA256SUMS 已记录），clean-install replay 在移除 Python/Node 的 PATH 下通过（安装 → 首次启动 7.1s → Frozen Pack → Fast Cue before Deep → 重启持久化 → 卸载 → portable）；本机真实音频设备 + 本地 whisper 的 capture/ASR 主链零丢段（`max_segment_dropped 0`、`max_loopback_discontinuity_count 0`、3/3 preflight 识别命中）；Product DB 迁移矩阵 fresh/v1/v2/v4/v7/v8/v9 全部 additive、行保留、幂等重开；secret scan 0 blocking。**GitHub provider 已完成真实测试账号 replay（PASS）**：真实只读 snapshot + reviewed `CREATE_ISSUE_DRAFT` → approve → 显式 target → 第二次 execute，在专用私有测试仓库中**恰好创建一个** issue，正文与 reviewed 内容一致并带审计幂等标记，全程无 token 泄露。收口过程中还发现并修复了三个真实缺陷：① **打包版 Windows 应用此前完全无法启动**（`build.files` 漏掉 `overlayLayout.js`，main 进程在加载期抛错并被错误对话框阻塞）— 已修复并加入 packaging 回归测试；② grounded retrieval 中 `3 days` 会被 `30 days` 的错误命中 — 已修复并补 4 组判别 token 回归测试；③ 一个负载相关的单元测试假红 — 已按真实契约修正同步条件。仍然 blocked：**Google Calendar / Drive / Gmail 与 Microsoft To Do 的真实账号 replay**（本机无对应凭据，adapter 与 fail-closed 已由测试覆盖）、**Google OAuth sensitive-scope 审核**、**真实用户/PMF 证据**（`REAL_USER_EVIDENCE_PENDING`，stable promotion evaluator 对空人工标签返回 `false`）。该段记录的是 beta.3 发布前的本地全量收口结论；后续仓库已继续完成 pilot evidence / provenance / retention hardening、依赖安全 hardening 与 Stable evaluator cohort binding，并已继续发布到 `v2.0.0-beta.7` prerelease。**stable v2 仍未声明，真实用户/PMF gate 不变**。
 
 这是 `huangdi97` 维护和发布的独立项目。产品路线、默认配置、界面文案和后续版本均以成竹为准；项目来源与许可边界见 [NOTICE.md](NOTICE.md)。
 
@@ -34,7 +32,7 @@ v2 方向已经正式收敛为 **Personal Conversation Intelligence**：一个 C
 <p align="center">
   <img src="docs/screenshots/action-home.png" alt="成竹 v1.4 Action Home：围绕当前求职目标展示下一场、下一步重点与待处理事项" width="100%" />
   <br />
-  <sub>截图来自 v1.4.2 正式 Windows packaged release 的 runtime evidence。当前产品从 Goal 开始，而不是从“打开实时辅助”开始。</sub>
+  <sub>截图来自 v1.4.0 正式 Windows packaged release 的 runtime evidence。当前产品从 Goal 开始，而不是从“打开实时辅助”开始。</sub>
 </p>
 
 <table>
@@ -55,19 +53,6 @@ v2 方向已经正式收敛为 **Personal Conversation Intelligence**：一个 C
     <td align="center"><sub>Reflection · 下一步 / Pin / 待确认事实 / Story 机会</sub></td>
   </tr>
 </table>
-
-### Conversation External Context · 当前 provider truth
-
-Conversation Beta 已有六个 concrete opt-in provider：
-
-- **GitHub**：`project.read` + reviewed `issue.create`；
-- **Google Calendar**：只读 `calendar.read`，支持 native sync token、immutable event snapshots，以及用户显式把 future event 导入为 Space 的 UPCOMING Session；
-- **Google Drive / Docs**：只读 `docs.read`，显式 folder full refresh → immutable DOCUMENT snapshots；Docs / Slides 文本导出，Sheets 明确标 first-sheet CSV partial，二进制只保存 metadata。
-- **Gmail**：reviewed `email.send` only；不读 inbox，仍受 Google Sensitive-scope OAuth verification/publication gate。
-- **Microsoft To Do**：reviewed `task.create` only；不读 Outlook / Calendar / OneDrive。
-- **Local Markdown / Obsidian**：reviewed `decision_log.write` only；root 仅由 opaque env reference 在本机解析，绝对路径不进入 `product.db`，只允许 root 下 canonical relative `.md` target。
-
-六个 provider 均默认不自动连接或执行。云 provider 的 credential 只保存 opaque env reference；Local Markdown 也只保存环境变量引用，不持久化 root path。Google Calendar / Drive / Gmail / Microsoft To Do 仍缺本机真实账号 replay；GitHub 已于 2026-10-11 在专用私有测试仓库完成真实账号 read snapshot + reviewed issue.create replay。详见各 Connector Architecture 与 [Connector Capability Contract](docs/canonical/Chengzhu_v2.0-R1_CONNECTOR_CAPABILITY_CONTRACT.md)。
 
 ## 为什么值得试
 
@@ -365,7 +350,7 @@ canonical：Interview 当前稳定产品以 [v1.3-R2](docs/canonical/Chengzhu_v1
 | 隐私 | [Privacy 与 Policy](docs/privacy/PRIVACY_AND_POLICY.md) |
 ## README 素材更新
 
-README 主视觉必须和当前 Goal-centered 产品一致。当前公开截图来自 v1.4.2 正式 packaged runtime evidence：
+README 主视觉必须和当前 Goal-centered 产品一致。当前公开截图来自 v1.4.0 正式 packaged runtime evidence：
 
 - `action-home.png`
 - `goal-room.png`

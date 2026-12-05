@@ -45,9 +45,9 @@ def interpreter_version(executable: str | Path) -> str:
     ).strip()
 
 
-def run(cmd: list[str]) -> None:
+def run(cmd: list[str], env: dict[str, str] | None = None) -> None:
     print("+", " ".join(str(c) for c in cmd), flush=True)
-    subprocess.run(cmd, check=True, cwd=ROOT)
+    subprocess.run(cmd, check=True, cwd=ROOT, env=env)
 
 
 def _existing_file_from_env(name: str) -> Path | None:
@@ -67,6 +67,14 @@ def main() -> int:
         "--clean",
         action="store_true",
         help="remove any existing sidecar venv before building (required by CI/release)",
+    )
+    parser.add_argument(
+        "--with-local-asr",
+        action="store_true",
+        help=(
+            "bundle local speech recognition (faster-whisper/ctranslate2/onnxruntime/av, ~190 MB). "
+            "Off by default: the slim package still supports every external streaming ASR provider."
+        ),
     )
     args = parser.parse_args()
 
@@ -187,10 +195,21 @@ def main() -> int:
         flush=True,
     )
 
+    env = dict(os.environ)
+    if args.with_local_asr:
+        env["CHENGZHU_SIDECAR_LOCAL_ASR"] = "1"
+    else:
+        env.pop("CHENGZHU_SIDECAR_LOCAL_ASR", None)
+    print(
+        "sidecar local ASR:",
+        "bundled" if args.with_local_asr else "excluded (slim; external streaming ASR unaffected)",
+        flush=True,
+    )
+
     run([
         str(py), "-m", "PyInstaller", "packaging/chengzhu-backend.spec", "--noconfirm",
         "--distpath", "build/sidecar", "--workpath", "build/pyinstaller",
-    ])
+    ], env=env)
     exe = ROOT / "build" / "sidecar" / "chengzhu-backend" / ("chengzhu-backend.exe" if os.name == "nt" else "chengzhu-backend")
     if not exe.exists():
         print("sidecar executable missing:", exe)

@@ -529,7 +529,13 @@ class STTEngine:
                 return
             self._loading = True
             try:
-                from faster_whisper import WhisperModel
+                try:
+                    from faster_whisper import WhisperModel
+                except ImportError as exc:
+                    raise RuntimeError(
+                        "本地语音识别组件未随本安装包提供（精简版）。请改用外部流式 ASR 提供方，"
+                        "或安装含本地 ASR 的完整版本（scripts/build_sidecar.py --with-local-asr）。"
+                    ) from exc
                 device, compute_type = self._best_device()
                 self._model = WhisperModel(
                     self.model_size,

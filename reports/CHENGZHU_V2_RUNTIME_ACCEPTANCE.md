@@ -357,38 +357,50 @@ chengzhu-runtime-ui-evidence     55,796,176 B   (packaged runtime UI 截图)
 
 未签名 = 未签名（`signAndEditExecutable: false`，无证书）。
 
-### 8.5 包体构成（本机实测，用于回答「为什么这么大」）
+### 8.5 包体瘦身（本机实测，三条都做了）
 
-```
-build/sidecar/chengzhu-backend        297.8 MB  (963 files, PyInstaller onedir)
-  其中 ASR / 编解码 / OCR 运行库        200.4 MB  (17 files)
-    ctranslate2.dll                     62.5 MB
-    onnxruntime (pyd + dll)             44.0 MB   ← 只被 opt-in 的 rapidocr 使用
-    PyAV 编解码 (avcodec/x265/SvtAv1/avif/sw*)  ~50 MB  ← 只用到音频解码，视频编码器是白带的
-    openblas                            19.6 MB
-    hf_xet 9.1 / tokenizers 7.5          16.6 MB
-  pdfium.dll                             7.5 MB   ← 简历 PDF 渲染，必需
-同一 sidecar 打成 zip                    123.3 MB  (deflate；NSIS LZMA 通常再小 10–15%)
-frontend/dist                            14.2 MB
-```
+**先纠正一条我写错过的判断**：上一版说 `onnxruntime`（44 MB）「只被 opt-in 的 OCR 用」是错的。
+`rapidocr-onnxruntime` 在 `requirements.txt` 里是**注释掉的**，根本没有被打包；
+那 44 MB 的 onnxruntime 是 **faster-whisper 的 VAD 依赖**。也就是说本地 ASR 全家（ctranslate2 62.5 +
+onnxruntime 44 + PyAV ~50 + tokenizers/hf_xet 16.6 ≈ 190 MB 未压缩）是一个整体。
 
-据此推断（**未在本机用 electron-builder 复现**，因为它缺 `app-builder.exe`）：
-单个 installer ≈ sidecar(~110 MB, LZMA) + dist(~4 MB) + Electron 运行时(~80–90 MB) ≈ **200 MB 上下**；
-502 MB 的 artifact = **installer + portable + BUILD_PROVENANCE + SHA256SUMS + 证据 JSON** 装在一个 zip 里。
+据此做了三条：
 
-结论：**「502 MB」不是一个安装包的大小**，单包大约 200 MB；比 askcc 的 140 MB 多出来的部分，
-基本就是「本地 ASR（ctranslate2 + faster-whisper + PyAV）约 155 MB + OCR（onnxruntime）44 MB」未压缩的体积。
-
-可减的三条（每条都要先改构建再验证，本轮未做）：
-
-| 做法 | 预计省（压缩后） | 代价 |
+| 改动 | 位置 | 效果 |
 | --- | --- | --- |
-| PyAV 只留音频解码，去掉 x265 / SvtAv1 / avif 等视频编码器 | ~12 MB | 纯裁剪，风险最低；需确认 ASR 仍能解码 |
-| OCR（rapidocr / onnxruntime）改成可选组件 | ~18 MB | OCR 目前是 opt-in（`kb_ocr_enabled`），默认路径不受影响 |
-| 本地 ASR 改成安装后可选下载 | ~60 MB（单包降到 ~140 MB） | 损失「开箱即用的本地语音识别」；外部流式 ASR 仍可用，属产品决定 |
+| 本地 ASR 默认不打包，改成 `--with-local-asr` 可选 | `packaging/chengzhu-backend.spec`、`scripts/build_sidecar.py` | sidecar **297.8 → 99.9 MB**（−197.9） |
+| 打包 ASR 时剔除只用于视频编码的 PyAV 库（x265 / SvtAv1 / aom / vpx） | 同上（`a.binaries` 过滤） | 仅影响 --with-local-asr 构建；麦克风音频解码走 avcodec/swresample，未动 |
+| Electron 只发 zh-CN / en-US 两种语言包 | `desktop/package.json`（`electronLanguages`） | 语言包 **46.4 MB（55 个）→ 2 个**，解压后 −44 MB |
 
+实测结果（同一台机器、同一份源码）：
 
----
+```
+                        before      after       delta
+sidecar (unpacked)      297.8 MB    99.9 MB     −197.9 MB
+Chengzhu-Setup-x64.exe  198.8 MB    138.9 MB    −59.9 MB  (−30%)
+Chengzhu-Portable.zip   264.3 MB    181.6 MB    −82.7 MB
+installed (unpacked)    656.7 MB    413.5 MB    −243.2 MB
+artifact (CI zip)       502.1 MB    （随以上三者一起变小）
+```
+
+瘦身后的安装包 **138.9 MB**，与「askcc 140 多 M」同一个量级，且比之前小 60 MB。
+剩下的主要重量：Electron 运行时（约 90 MB 压缩）+ openblas 19.6 MB（numpy 的 BLAS）+ pdfium 7.5 MB（简历 PDF 渲染）。
+
+**能力影响（必须说清）**：精简包不再包含本地语音识别。选择「本地 whisper」时会得到明确提示
+（`services/stt/engines.py`：`本地语音识别组件未随本安装包提供（精简版）…`），
+外部流式 ASR（通用/豆包等）完全不受影响。需要本地 ASR 的人用 `--with-local-asr` 构建完整版。
+**真实音频没跑过**（本机无麦克风与授权录音材料），所以这条只到「代码路径与提示已就位」的强度。
+
+瘦身后的完整验收（本机，全部真实执行）：
+
+```
+silent install  Setup.exe /S /D=<temp>     exit 0, 36s, 413.5 MB
+installed smoke packaged_smoke.py          passed: true（schema 13, intel 4, notices bundled）
+launch          Chengzhu.exe               窗口标题「成竹」，chengzhu-backend 进程在跑，用户数据目录已建
+uninstall       Uninstall Chengzhu.exe /S  exit 0，安装目录 0 文件，用户数据保留
+installer sha256                           0a2ecba287ddbd43ac0e88724a0183d20ee3d9ce5ecc9e566b0424f86ef63973
+portable  sha256                           9d51e581196980310a9d3d7dcc70c7863209a9f809adb5e4e0dc2469a95df73f
+```
 
 ## 9. 仍未执行项（不得视为通过）
 

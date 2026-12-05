@@ -41,9 +41,26 @@ hiddenimports += [
     "pypdfium2",
     "pypdfium2_raw",
     "qrcode",
+]
+
+# Local speech recognition is a ~190 MB runtime (ctranslate2 62 MB, onnxruntime
+# 44 MB for the VAD, PyAV codecs ~50 MB, tokenizers/HF hub ~17 MB) that only the
+# "local whisper" provider needs. Shipping it inside every installer made the
+# package ~200 MB, of which most users never touched that provider. It is now an
+# opt-in build: `python scripts/build_sidecar.py --with-local-asr`.
+# The app still transcribes through any external streaming ASR provider; when the
+# local component is absent the engine says so instead of failing obscurely.
+WITH_LOCAL_ASR = os.environ.get("CHENGZHU_SIDECAR_LOCAL_ASR", "0").strip() == "1"
+LOCAL_ASR_PACKAGES = [
     "faster_whisper",
     "ctranslate2",
+    "onnxruntime",
+    "tokenizers",
+    "huggingface_hub",
+    "av",
 ]
+if WITH_LOCAL_ASR:
+    hiddenimports += LOCAL_ASR_PACKAGES
 
 datas = [
     (BUILD_PROVENANCE, "."),
@@ -53,7 +70,7 @@ datas = [
     (os.path.join(REPO, "LICENSE"), "."),
     (os.path.join(REPO, "THIRD_PARTY_NOTICES.md"), "."),
 ]
-for pkg in ("faster_whisper", "opencc", "certifi"):
+for pkg in (("faster_whisper",) if WITH_LOCAL_ASR else ()) + ("opencc", "certifi"):
     try:
         datas += collect_data_files(pkg)
     except Exception:  # noqa: BLE001 - optional runtime data
@@ -73,9 +90,19 @@ a = Analysis(
         "tkinter", "pytest", "matplotlib", "IPython", "notebook", "PyInstaller",
         "torch", "torchvision", "torchaudio", "triton", "tensorflow", "keras", "jax",
         "transformers", "sklearn", "scipy", "pandas", "cv2",
-    ],
+    ] + ([] if WITH_LOCAL_ASR else LOCAL_ASR_PACKAGES),
     noarchive=False,
 )
+
+# Video encoders ride along with PyAV but nothing in Chengzhu encodes video: the
+# only media we touch is microphone audio (decoded via avcodec/swresample). Dropping
+# them keeps audio decoding intact.
+_VIDEO_ENCODER_HINTS = ("x265", "svtav1", "libaom", "libvpx")
+a.binaries = [
+    entry
+    for entry in a.binaries
+    if not any(hint in str(entry[0]).lower() for hint in _VIDEO_ENCODER_HINTS)
+]
 pyz = PYZ(a.pure)
 exe = EXE(
     pyz,

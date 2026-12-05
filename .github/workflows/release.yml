@@ -267,7 +267,7 @@ jobs:
           if ([string]$candidate.runtime_fingerprint.sha256 -ne [string]$built.runtime_fingerprint.sha256) { throw "embedded runtime fingerprint SHA drift" }
           if ([string]$built.runtime_fingerprint.sha256 -ne $env:CHENGZHU_RUNTIME_FINGERPRINT_SHA256) { throw "embedded runtime fingerprint differs from release gate runtime SHA" }
           $pythonEnvSha = [string]$built.python_environment.sha256
-          if ($pythonEnvSha -notmatch '^[0-9a-f]{64}) { throw "embedded Python environment SHA256 invalid" }
+          if ($pythonEnvSha -notmatch '^[0-9a-f]{64}$') { throw "embedded Python environment SHA256 invalid" }
           "CHENGZHU_PYTHON_ENVIRONMENT_SHA256=$pythonEnvSha" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           Copy-Item build/provenance/build-provenance.json dist/release/BUILD_PROVENANCE.json -Force
       - name: Stable v2+ human release authorization gate

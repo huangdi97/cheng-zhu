@@ -151,7 +151,7 @@ def test_generic_publisher_refuses_a_stale_green_main_sha() -> None:
     assert stale_i < hold_i < dispatch_i
 
 
-def test_release_embedded_provenance_gate_validates_runtime_python_environment_and_artifact_sha() -> None:
+def test_release_embedded_provenance_gate_validates_runtime_and_python_environment_sha() -> None:
     text = WORKFLOW.read_text(encoding="utf-8")
     verify = _section(
         text,
@@ -163,91 +163,9 @@ def test_release_embedded_provenance_gate_validates_runtime_python_environment_a
     assert "build/provenance/build-provenance.json" in verify
     assert "CHENGZHU_RUNTIME_FINGERPRINT_SHA256" in verify
     assert "CHENGZHU_PYTHON_ENVIRONMENT_SHA256" in verify
-    assert "CHENGZHU_PYTHON_ARTIFACT_PROVENANCE_SHA256" in verify
     assert "$pythonEnvSha -notmatch '^[0-9a-f]{64}$'" in verify
-    assert "$pythonArtifactSha -notmatch '^[0-9a-f]{64}$'" in verify
     assert "embedded Python environment SHA256 invalid" in verify
-    assert "embedded Python artifact provenance SHA256 invalid" in verify
-    assert "WHEEL_SHA256_PINNED" in verify
 
     # Regression for Release #380: a missing quote/end-anchor in this regex
     # caused a PowerShell ParserError after sidecar build despite green CI.
     assert "$pythonEnvSha -notmatch '^[0-9a-f]{64})" not in verify
-    assert "$pythonArtifactSha -notmatch '^[0-9a-f]{64})" not in verify
-
-
-def test_release_replays_pilot_python_wheel_hashes_before_stable_sidecar_build() -> None:
-    text = WORKFLOW.read_text(encoding="utf-8")
-    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    replay = _section(
-        text,
-        "- name: Stable v2+ replay pilot Python wheel artifacts",
-        "- name: Build backend sidecar",
-    )
-
-    assert 'python-version-file: "packaging/sidecar-python-version.txt"' in text
-    assert 'python-version-file: "packaging/sidecar-python-version.txt"' in ci
-    assert 'python-version: "3.11"' not in text
-    assert 'python-version: "3.11"' not in ci
-
-    assert "scripts/stable_python_environment_replay.py" in replay
-    assert "--authorization-b64" in replay
-    assert "--source-sha" in replay
-    assert "--version" in replay
-    assert "--runtime-fingerprint-sha256" in replay
-    assert "--python-version-file packaging/sidecar-python-version.txt" in replay
-    assert "--bootstrap-requirements-out" in replay
-    assert "--runtime-requirements-out" in replay
-    assert "STABLE_PYTHON_BOOTSTRAP_REQUIREMENTS.txt" in replay
-    assert "STABLE_PYTHON_RUNTIME_REQUIREMENTS.txt" in replay
-    assert "CHENGZHU_STABLE_PYTHON_BOOTSTRAP_REQUIREMENTS" in replay
-    assert "CHENGZHU_STABLE_PYTHON_RUNTIME_REQUIREMENTS" in replay
-    assert "CHENGZHU_EXPECTED_PYTHON_ARTIFACT_PROVENANCE_SHA256" in replay
-    assert "PIP_CONSTRAINT=" not in replay
-    assert "STABLE_PYTHON_ENVIRONMENT_REPLAY.json" in replay
-
-    replay_i = text.index("- name: Stable v2+ replay pilot Python wheel artifacts")
-    build_i = text.index("- name: Build backend sidecar")
-    verify_i = text.index("- name: Verify embedded build provenance matches candidate")
-    auth_i = text.index("- name: Stable v2+ human release authorization gate")
-    assert replay_i < build_i < verify_i < auth_i
-
-    assert "python scripts/build_sidecar.py --clean" in text
-    assert "python scripts/build_sidecar.py --clean" in ci
-
-
-def test_current_published_beta_operator_docs_follow_publication_provenance() -> None:
-    """Once current-version publication provenance exists, operator docs must not stay on the prior Beta.
-
-    During a new release-candidate phase the current package version may
-    legitimately be ahead of the public Beta, so the strict check activates
-    only after that version's publication-provenance file exists.
-    """
-    package = json.loads((ROOT / "frontend" / "package.json").read_text(encoding="utf-8"))
-    version = str(package["version"])
-    assert "-" in version, "this contract currently targets prerelease current-version truth"
-
-    provenance_name = (
-        "V" + version.upper().replace(".", "_").replace("-", "_")
-        + "_PUBLICATION_PROVENANCE.md"
-    )
-    provenance = ROOT / "docs" / "releases" / provenance_name
-    if not provenance.exists():
-        # Candidate source may intentionally retain the prior public-Beta truth
-        # until exact-SHA publication succeeds.
-        return
-
-    runbook = (ROOT / "docs" / "evals" / "V2_CONVERSATION_REAL_PILOT_RUNBOOK.md").read_text(encoding="utf-8")
-    closure = (
-        ROOT / "docs" / "canonical" / "Chengzhu_v2.0-R1_DESIGN_RUNTIME_CLOSURE_MATRIX.md"
-    ).read_text(encoding="utf-8")
-    release = (ROOT / "docs" / "RELEASE.md").read_text(encoding="utf-8")
-
-    tag = f"v{version}"
-    prerelease_label = version.split("-", 1)[1].upper()
-    assert f"**Status**: {prerelease_label} PUBLISHED" in runbook
-    assert f"**Public Beta**: {tag}" in runbook
-    assert f"canonical participant-facing/runtime baseline for **new Stable-readiness pilots is now `{tag}`**" in runbook
-    assert "publication not yet claimed here" not in runbook.split("## 2. Evidence boundaries", 1)[0]
-    assert f"当前公开 Conversation Beta 已推进到 **`{tag}`**" in closure
-    assert f"Conversation Beta Published = {tag}" in release

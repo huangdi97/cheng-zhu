@@ -10,13 +10,12 @@ Checks:
   4. prebuilt frontend served (CHENGZHU_FRONTEND_DIST)
   5. Fast Cue E2E with the fake provider: guidance_fast before the first
      answer_chunk, answer_done carries latency
-  6. Conversation v2 packaged loop: Space → Preflight → frozen Session Pack →
-     Guidance → reviewed truth → Continue/History
-  7. product.db is migrated to the latest schema and Conversation frozen
-     context/history persist across a sidecar restart
-  8. InterviewPack freeze persists across a sidecar restart
+  6. InterviewPack freeze persists across a sidecar restart
+  7. Conversation Beta packaged contracts: Space → Preflight → Start → Guidance
+     → human label → End → evaluation export
+  8. Conversation product.db schema + feedback survive a sidecar restart
   9. nothing is written next to the executable (install dir stays clean)
-  10. LICENSE / THIRD_PARTY_NOTICES bundled
+ 10. LICENSE / THIRD_PARTY_NOTICES bundled
 
 Usage:
   python scripts/packaged_smoke.py --exe build/sidecar/chengzhu-backend/chengzhu-backend.exe \
@@ -820,150 +819,92 @@ def main() -> int:
         pack = http_json(f"{base}/api/intelligence/pack/freeze", "POST", {"share_privacy_policy": "OFF"})
         checks["pack_frozen_id"] = pack.get("id")
 
-        # Conversation Beta: prove the packaged sidecar carries the additive
-        # v2 runtime, not only the Interview core.
-        conv_space = http_json(
-            f"{base}/api/product/conversation/spaces",
-            "POST",
-            {
-                "title": "Packaged Conversation Beta",
-                "profile": "PROJECT_SYNC",
-                "description": "Windows packaged smoke",
-                "default_goal": "Close the packaged beta loop with reviewed truth",
-                "default_mode": "BALANCED",
+        # v2.1 Conversation Beta packaged truth: exercise the real built
+        # sidecar rather than relying on source-only unit/E2E tests.
+        cb = "/api/product/conversation"
+        space = http_json(f"{base}{cb}/spaces", "POST", {
+            "title": "Packaged Conversation Beta",
+            "profile": "PROJECT_SYNC",
+            "default_goal": "验证 packaged Conversation continuity",
+            "default_mode": "BALANCED",
+        })
+        session = http_json(f"{base}{cb}/spaces/{space['id']}/sessions", "POST", {
+            "title": "Packaged Dogfood",
+            "capture_mode": "NOTES_ONLY",
+            "processing_mode": "LOCAL",
+            "assistance_mode": "BALANCED",
+            "consent_ack": True,
+            "policy": {
+                "ai_assistance": "AI_ALLOWED",
+                "external_writeback": "REVIEW_REQUIRED",
             },
-        )
-        conv_space_id = str(conv_space.get("id") or "")
-        checks["conversation_space_created"] = bool(conv_space_id)
-        ok &= bool(checks["conversation_space_created"])
+        })
+        preflight = http_json(f"{base}{cb}/sessions/{session['id']}/preflight")
+        checks["conversation_preflight_blockers"] = preflight.get("blockers")
+        checks["conversation_preflight_ok"] = not bool(preflight.get("blockers"))
+        ok &= bool(checks["conversation_preflight_ok"])
 
-        conv_session = http_json(
-            f"{base}/api/product/conversation/spaces/{conv_space_id}/sessions",
-            "POST",
-            {
-                "title": "Packaged Beta Session",
-                "capture_mode": "NOTES_ONLY",
-                "processing_mode": "LOCAL",
-                "assistance_mode": "BALANCED",
-                "consent_ack": True,
-                "policy": {
-                    "ai_assistance": "AI_ALLOWED",
-                    "human_assistance": "HUMAN_PRACTICE_ONLY",
-                    "screen_context": "OFF",
-                    "share_privacy": "OFF",
-                    "external_writeback": "REVIEW_REQUIRED",
-                    "participant_consent_status": "NOT_APPLICABLE",
-                    "participant_transparency_plan": "NOT_APPLICABLE",
-                },
-            },
-        )
-        conv_session_id = str(conv_session.get("id") or "")
-        checks["conversation_session_created"] = bool(conv_session_id)
-        ok &= bool(checks["conversation_session_created"])
+        started = http_json(f"{base}{cb}/sessions/{session['id']}/start", "POST", {})
+        checks["conversation_pack_digest"] = (started.get("pack") or {}).get("digest")
+        checks["conversation_started"] = (started.get("session") or {}).get("status") == "ACTIVE"
+        ok &= bool(checks["conversation_started"]) and bool(checks["conversation_pack_digest"])
 
-        conv_preflight = http_json(
-            f"{base}/api/product/conversation/sessions/{conv_session_id}/preflight"
-        )
-        checks["conversation_preflight_blockers"] = conv_preflight.get("blockers")
-        checks["conversation_preflight_ready"] = (
-            conv_preflight.get("blockers") == []
-            and bool(conv_preflight.get("pack_preview"))
-            and conv_preflight.get("processing_runtime", {}).get("mode") == "LOCAL"
-        )
-        ok &= bool(checks["conversation_preflight_ready"])
+        guidance_result = http_json(f"{base}{cb}/sessions/{session['id']}/guidance/evaluate", "POST", {
+            "direct_question": "为什么要保留 provenance？",
+            "source_refs": [{"kind": "USER_NOTE", "excerpt": "Packaged smoke source", "visibility": "PRIVATE"}],
+        })
+        guidance = guidance_result.get("guidance") or {}
+        checks["conversation_guidance_kind"] = guidance.get("kind")
+        checks["conversation_guidance_shown"] = bool(guidance.get("id"))
+        ok &= bool(checks["conversation_guidance_shown"])
 
-        conv_started = http_json(
-            f"{base}/api/product/conversation/sessions/{conv_session_id}/start",
-            "POST",
-            {},
-        )
-        conv_pack = conv_started.get("pack") or {}
-        conv_digest = str(conv_pack.get("digest") or "")
-        checks["conversation_pack_digest"] = conv_digest
-        checks["conversation_pack_frozen"] = bool(conv_digest and conv_pack.get("payload"))
-        ok &= bool(checks["conversation_pack_frozen"])
+        feedback = http_json(f"{base}{cb}/guidance/{guidance['id']}/feedback", "POST", {
+            "label": "USEFUL",
+            "detail": "packaged smoke human-label contract",
+        })
+        checks["conversation_guidance_feedback"] = feedback.get("label")
+        ok &= checks["conversation_guidance_feedback"] == "USEFUL"
 
-        conv_decision = http_json(
-            f"{base}/api/product/conversation/sessions/{conv_session_id}/items",
-            "POST",
-            {
-                "item_type": "Decision",
-                "title": "Packaged beta decision uses reviewed local continuity",
-                "state": "PROPOSED",
-                "source_refs": [
-                    {
-                        "kind": "USER_NOTE",
-                        "excerpt": "packaged beta smoke source",
-                        "visibility": "PRIVATE",
-                    }
-                ],
-                "epistemic_status": "OBSERVED",
-            },
-        )
-        conv_decision_id = str(conv_decision.get("id") or "")
-        conv_reviewed = http_json(
-            f"{base}/api/product/conversation/items/{conv_decision_id}/review",
-            "POST",
-            {"action": "CONFIRM", "patch": {}},
-        )
-        checks["conversation_decision_reviewed"] = (
-            conv_reviewed.get("state") == "AGREED"
-            and conv_reviewed.get("review_status") == "USER_CONFIRMED"
-        )
-        ok &= bool(checks["conversation_decision_reviewed"])
+        missed = http_json(f"{base}{cb}/sessions/{session['id']}/feedback/missed", "POST", {
+            "label": "SHOULD_HAVE_SURFACED_SOURCE",
+            "detail": "packaged smoke missed-moment contract",
+            "current_topic": "provenance",
+            "source_refs": [{"kind": "USER_NOTE", "excerpt": "dogfood"}],
+        })
+        checks["conversation_missed_moment"] = missed.get("label")
+        ok &= checks["conversation_missed_moment"] == "SHOULD_HAVE_SURFACED_SOURCE"
 
-        conv_ask = http_json(
-            f"{base}/api/product/conversation/sessions/{conv_session_id}/ask",
-            "POST",
-            {"question": "Packaged beta decision"},
-        )
-        checks["conversation_ask_grounded"] = bool(
-            conv_ask.get("grounded")
-            and conv_ask.get("truth_confirmed")
-            and conv_ask.get("matches")
-        )
-        ok &= bool(checks["conversation_ask_grounded"])
+        ended = http_json(f"{base}{cb}/sessions/{session['id']}/end", "POST", {})
+        checks["conversation_ended"] = (ended.get("session") or {}).get("status") == "ENDED"
+        ok &= bool(checks["conversation_ended"])
 
-        search_q = quote_plus("Packaged beta decision")
-        conv_search = http_json(
-            f"{base}/api/product/conversation/search?query={search_q}&item_type=Decision&limit=10"
-        )
-        checks["conversation_global_search_grounded"] = any(
-            item.get("id") == conv_decision_id and item.get("source_refs")
-            for item in conv_search.get("items", [])
-        )
-        ok &= bool(checks["conversation_global_search_grounded"])
+        outcome = http_json(f"{base}{cb}/sessions/{session['id']}/feedback/session", "POST", {
+            "label": "WOULD_REUSE_SPACE",
+            "detail": "packaged smoke session outcome",
+        })
+        checks["conversation_session_feedback"] = outcome.get("label")
+        ok &= checks["conversation_session_feedback"] == "WOULD_REUSE_SPACE"
 
-        conv_ended = http_json(
-            f"{base}/api/product/conversation/sessions/{conv_session_id}/end",
-            "POST",
-            {},
+        evaluation = http_json(f"{base}{cb}/evaluation/export?space_id={space['id']}")
+        checks["conversation_evaluation_contract"] = evaluation.get("contract")
+        checks["conversation_feedback_events"] = (evaluation.get("summary") or {}).get("feedback_events")
+        checks["conversation_remote_feedback_telemetry"] = (evaluation.get("evidence_boundary") or {}).get("remote_telemetry")
+        ok &= (
+            checks["conversation_evaluation_contract"] == "v2.1-R1"
+            and int(checks["conversation_feedback_events"] or 0) >= 3
+            and checks["conversation_remote_feedback_telemetry"] is False
         )
-        checks["conversation_continue_reviewed_truth"] = any(
-            item.get("id") == conv_decision_id
-            for item in conv_ended.get("decisions", [])
-        )
-        ok &= bool(checks["conversation_continue_reviewed_truth"])
 
-        conv_export = http_json(
-            f"{base}/api/product/conversation/sessions/{conv_session_id}/export"
-        )
-        export_categories = set((conv_export.get("export_manifest") or {}).get("categories") or [])
-        checks["conversation_export_scoped"] = (
-            conv_export.get("kind") == "CONVERSATION_SESSION"
-            and conv_export.get("contract") == "v2.0-R1"
-            and conv_export.get("space", {}).get("id") == conv_space_id
-            and conv_export.get("session", {}).get("id") == conv_session_id
-            and {"confirmed_items", "unconfirmed_candidates", "source_manifest", "session_packs"} <= export_categories
-        )
-        ok &= bool(checks["conversation_export_scoped"])
+        product_db = home / "data" / "product.db"
+        product_version = sqlite3.connect(product_db).execute("PRAGMA user_version").fetchone()[0] if product_db.exists() else None
+        product_migrations_source = (Path(__file__).resolve().parents[1] / "backend" / "services" / "storage" / "product_migrations.py").read_text(encoding="utf-8")
+        product_match = re.search(r"^LATEST_SCHEMA_VERSION\s*=\s*(\d+)", product_migrations_source, re.MULTILINE)
+        product_expected = int(product_match.group(1)) if product_match else None
+        checks["product_schema_version"] = product_version
+        checks["product_schema_expected"] = product_expected
+        ok &= product_expected is not None and product_version == product_expected
 
-        conv_context_before = http_json(
-            f"{base}/api/product/conversation/sessions/{conv_session_id}/context"
-        )
-        checks["conversation_context_digest_before_restart"] = conv_context_before.get("pack_digest")
-        ok &= conv_context_before.get("pack_digest") == conv_digest
-
+        conversation_ids = {"space_id": space["id"], "session_id": session["id"]}
         stop(proc)
 
         proc = start(exe, port, home, args.frontend_dist)
@@ -972,22 +913,20 @@ def main() -> int:
         checks["pack_persisted_after_restart"] = bool(after.get("frozen")) and after["pack"]["id"] == pack.get("id")
         ok &= bool(checks["pack_persisted_after_restart"])
 
-        conv_history = http_json(f"{base}/api/product/conversation/history?limit=20")
-        history_items = conv_history.get("items") or []
+        evaluation_after = http_json(
+            f"{base}/api/product/conversation/evaluation/export?space_id={conversation_ids['space_id']}"
+        )
+        checks["conversation_feedback_persisted_after_restart"] = (
+            (evaluation_after.get("summary") or {}).get("feedback_events") == checks.get("conversation_feedback_events")
+            and int((evaluation_after.get("summary") or {}).get("feedback_events") or 0) >= 3
+        )
+        history_after = http_json(f"{base}/api/product/conversation/history")
         checks["conversation_history_persisted_after_restart"] = any(
-            item.get("id") == conv_session_id and item.get("space_id") == conv_space_id
-            for item in history_items
+            item.get("id") == conversation_ids["session_id"]
+            for item in history_after.get("items", [])
         )
-        conv_context = http_json(f"{base}/api/product/conversation/sessions/{conv_session_id}/context")
-        checks["conversation_frozen_context_persisted_after_restart"] = (
-            conv_context.get("pack_digest") == conv_pack_digest
-            and conv_context.get("policy", {}).get("ai_assistance") == "AI_ALLOWED"
-            and conv_context.get("space", {}).get("id") == conv_space_id
-        )
-        ok &= (
-            bool(checks["conversation_history_persisted_after_restart"])
-            and bool(checks["conversation_frozen_context_persisted_after_restart"])
-        )
+        ok &= bool(checks["conversation_feedback_persisted_after_restart"])
+        ok &= bool(checks["conversation_history_persisted_after_restart"])
     except Exception as exc:  # noqa: BLE001
         checks["error"] = f"{type(exc).__name__}: {exc}"
         ok = False

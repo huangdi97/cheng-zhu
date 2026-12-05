@@ -1,7 +1,8 @@
 # Chengzhu v2 Real Pilot Operator Runbook
 
-**Status**: SOURCE-SIDE OPERATOR WORKFLOW  
-**Public Beta**: v2.0.0-beta.5  
+**Status**: BETA.10 PUBLISHED · CANONICAL STABLE-PILOT BASELINE · STABLE POLICY v8 · WORKSPACE v7  
+**Public Beta**: v2.0.0-beta.10  
+**Published source/tag SHA**: `a6a673326f64e1b6b78e06992e1e2a196bab9076`  
 **Stable v2**: NOT CLAIMED  
 **REAL_USER_VALIDATED**: FALSE  
 **PMF_PROVEN**: FALSE
@@ -12,9 +13,26 @@ It does not change any release or evidence claim by itself.
 
 ## 1. Preconditions
 
-Use the current source tree with product schema >= v12.
+The canonical participant-facing/runtime baseline for **new Stable-readiness pilots is now `v2.0.0-beta.10`**, published from exact source/tag SHA `a6a673326f64e1b6b78e06992e1e2a196bab9076`.
 
-The participant-facing/runtime product may still be public beta.5, but the operator tooling in this runbook is post-beta.5 source-side tooling and is not claimed to exist inside the beta.5 installer.
+Do not initialize a new Stable-readiness workspace from beta.9 or earlier if you expect it to enter the current Stable handoff. Those releases predate the complete packaged runtime / wheel-artifact provenance baseline and remain immutable historical evidence.
+
+beta.10 packages all of the following together:
+
+```text
+Stable Policy = v2.0-R1-stable-promotion-8
+Product schema >= v13
+Pilot Workspace = v2.0-R1-pilot-workspace-7
+Pilot Toolchain = v2.0-R1-pilot-toolchain-3
+Pilot Runtime Baseline = v2.0-R1-pilot-runtime-baseline-2
+Python Artifact Provenance = v2.0-R1-python-artifact-provenance-1
+Stable Handoff = v2.0-R1-stable-review-handoff-4
+Stable Authorization = v2.0-R1-stable-release-authorization-3
+```
+
+Workspace v7 freezes evaluator implementation, exact packaged runtime/source provenance, resolved Python package versions **and the SHA256 of every installed wheel artifact**. A pre-v7 workspace or pre-artifact packaged Session remains valid historical evidence but cannot be upgraded after the fact into this baseline. **beta.10 is the first public prerelease that packages this canonical baseline and should be used for fresh Stable-readiness evidence unless a later prerelease explicitly preserves or strengthens the same contracts.**
+
+This runbook represents an operator workflow, not ordinary participant-facing Conversation UI, and its availability does not turn structurally selectable Sessions into authorized real use.
 
 Required launch profiles:
 

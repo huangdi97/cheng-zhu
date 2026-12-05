@@ -17,12 +17,16 @@ import {
   Mic,
   Volume2,
   MessageSquarePlus,
+  SlidersHorizontal,
 } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import { useInterviewStore } from '@/stores/configStore'
 import { useUiPrefsStore } from '@/stores/uiPrefsStore'
 import { api, getErrorMessage } from '@/lib/api'
+import { productApi } from '@/lib/productApi'
+import { navigate, paths, useRouter } from '@/lib/router'
 import { updateConfigAndRefresh } from '@/lib/configSync'
+import { useOsStore } from '@/stores/osStore'
 import { showExamOverlayPrompt } from '@/lib/examOverlay'
 import { ResumeMountInline } from '@/components/resume/ResumeMount'
 import { AudioDevicePicker } from './control-bar/AudioDevicePicker'
@@ -49,6 +53,10 @@ function getEnabledVisionModels(config: { models?: Array<{ name?: string; suppor
 }
 
 export default function ControlBar() {
+  const live = useOsStore((s) => s.live)
+  const setLive = useOsStore((s) => s.setLive)
+  const route = useRouter((s) => s.route)
+  const liveSessionId = live?.sessionId || (route.name === 'live' ? (route.params.sessionId ?? '') : '')
   // 精确订阅字段, 避免 store 任意字段(LLM token / audioLevel 等)变化触发 ControlBar 重渲染
   const {
     isRecording,
@@ -122,6 +130,7 @@ export default function ControlBar() {
   const [inputLevel, setInputLevel] = useState<{ level_pct: number; rms: number; peak: number; has_signal: boolean; error?: string | null } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [moreOpen, setMoreOpen] = useState(false)
+  const [liveToolsOpen, setLiveToolsOpen] = useState(false)
   const moreRef = useRef<HTMLDivElement>(null)
 
   const enabledModelEntries = useMemo(
@@ -142,6 +151,15 @@ export default function ControlBar() {
     qaPairs.length === 0 &&
     (devices.length === 0 || selectedDevice === null)
   const showExamStartHint = isExamMode && !isRecording && qaPairs.length === 0
+  const showAdvancedLiveTools = isExamMode || !isRecording || isPaused || liveToolsOpen
+
+  // Entering active Live collapses secondary setup/manual tools so the current
+  // Question → Fast Cue hierarchy owns the first screen. Pausing deliberately
+  // reveals recovery controls again.
+  useEffect(() => {
+    if (isRecording && !isPaused) setLiveToolsOpen(false)
+  }, [isRecording, isPaused])
+
   const autoAnswerMode = config?.assist_auto_answer_mode ?? (config?.auto_detect ? 'smart' : 'off')
   const handleSetAutoAnswerMode = async (mode: 'off' | 'smart' | 'always') => {
     try {
@@ -370,19 +388,47 @@ export default function ControlBar() {
   }, [selectedDevice, effectiveCandidateMic, isExamMode])
   const handleStop = useCallback(async () => {
     if (lifecycleActionRef.current) return
-    if (isRecording && !window.confirm(isExamMode ? '结束本次笔试？当前答案会保留在页面上。' : '结束本次面试？将停止录音，当前转录与答案会保留在页面上。')) return
+    if (isRecording && !window.confirm(isExamMode ? '结束本次笔试？当前答案会保留在页面上。' : '结束本次面试？将停止录音并进入复盘。')) return
     lifecycleActionRef.current = true
     setLoading(true)
     try {
       await api.stop()
       window.electronAPI?.syncOverlayWindow?.({ visible: false }).catch(() => {})
+
+      // v1.3+ Go Live is a product session, not only an audio lifecycle.
+      // /api/stop closes the verified realtime core and its review row;
+      // product.liveEnd then links that review back to the frozen Goal session,
+      // clears session-level overrides, records live_completed, and gives the
+      // one-step Reflection destination required by the v1.4 friction budget.
+      if (!isExamMode && liveSessionId) {
+        try {
+          const ended = await productApi.liveEnd(liveSessionId)
+          setLive(null)
+          if (ended.reflection_ref?.session_ref) {
+            navigate(paths.reflection(ended.reflection_ref.session_kind, ended.reflection_ref.session_ref))
+          } else if (ended.goal_id) {
+            navigate(paths.goal(ended.goal_id, 'interviews'))
+            setToastMessage('面试已结束；复盘正在生成，可稍后从「面试」或「历史」打开。')
+          } else {
+            navigate(paths.history())
+            setToastMessage('面试已结束；复盘正在生成。')
+          }
+        } catch (productError) {
+          // Recording has already stopped successfully. Do not turn a product
+          // linkage failure into a false "stop failed" state; clear stale live
+          // UI and send the user to History with an actionable warning.
+          setLive(null)
+          navigate(paths.history())
+          setError(`面试已结束，但复盘关联失败：${getErrorMessage(productError, '请从历史中重试')}`)
+        }
+      }
     } catch (e: unknown) {
       setError(`结束${isExamMode ? '笔试' : '面试'}失败：${getErrorMessage(e)}`)
     } finally {
       lifecycleActionRef.current = false
       setLoading(false)
     }
-  }, [isExamMode, isRecording])
+  }, [isExamMode, isRecording, liveSessionId, setLive, setToastMessage])
   const handlePause = useCallback(async () => {
     if (lifecycleActionRef.current) return
     lifecycleActionRef.current = true
@@ -780,8 +826,8 @@ export default function ControlBar() {
 
       {/* 主控制行 */}
       <div className="grid gap-2 rounded-xl bg-bg-secondary p-2.5 lg:grid-cols-[minmax(0,38rem)_auto] lg:items-stretch">
-        {!isExamMode && (
-          <div className="grid w-full min-w-0 grid-cols-1 gap-2 sm:grid-cols-2 lg:max-w-[38rem]">
+        {!isExamMode && showAdvancedLiveTools ? (
+          <div className="grid w-full min-w-0 grid-cols-1 gap-2 sm:grid-cols-2 lg:max-w-[38rem]" data-testid="live-advanced-tools">
             <div className="flex min-w-0 flex-col gap-1 lg:max-w-[19rem]">
               <span className="text-[10px] font-medium text-text-muted leading-none">会议音频 · 听面试官</span>
               <p className="text-[10px] text-text-muted leading-snug truncate">电脑会议选 ★系统音频；电话会议选麦克风（手机开免提放电脑旁）</p>
@@ -859,7 +905,28 @@ export default function ControlBar() {
               </div>
             )}
           </div>
-        )}
+        ) : !isExamMode && isRecording ? (
+          <div className="flex min-h-[56px] min-w-0 items-center justify-between gap-3 rounded-lg border border-bg-hover/40 bg-bg-primary/35 px-3" data-testid="live-tools-summary">
+            <div className="min-w-0">
+              <p className="text-[10px] font-medium text-text-muted">现场工具已收起</p>
+              <p className="truncate text-xs text-text-secondary">
+                {selectedDevice !== null ? '会议音频已选择' : '会议音频未选择'}
+                {' · '}
+                {candidateCaptureEnabled && selectedCandidateMic !== null ? '正在记录我的回答' : '我的回答记录未开启'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setLiveToolsOpen(true)}
+              aria-expanded={false}
+              aria-controls="live-secondary-tools"
+              className="inline-flex flex-shrink-0 items-center gap-1.5 rounded-lg border border-bg-hover/60 px-2.5 py-1.5 text-xs text-text-secondary hover:bg-bg-hover/50 hover:text-text-primary"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden />
+              现场工具
+            </button>
+          </div>
+        ) : null}
 
         <div className="flex h-full min-h-[56px] w-full min-w-0 flex-wrap items-center gap-1.5 lg:w-auto lg:max-w-[34rem] lg:border-l lg:border-bg-hover/40 lg:pl-2.5">
         {isRecording ? (
@@ -905,7 +972,7 @@ export default function ControlBar() {
           </button>
         )}
 
-        {!isExamMode && <ResumeMountInline className="bg-bg-primary/45" />}
+        {!isExamMode && !isRecording && <ResumeMountInline className="bg-bg-primary/45" />}
 
         {streamingIds.length > 0 && (
           <button onClick={handleCancelAsk} disabled={cancellingAsk}
@@ -921,7 +988,8 @@ export default function ControlBar() {
         </div>
       </div>
 
-      {/* 快捷提示词 */}
+      <div id="live-secondary-tools" className={showAdvancedLiveTools ? 'space-y-1.5' : 'hidden'} data-testid="live-secondary-tools">
+      {/* 快捷提示词：录制中默认收起，避免和当前 Cue 抢第一视野。 */}
       {quickPrompts.length > 0 && (
         <QuickPromptsRow
           prompts={orderedQuickPrompts}
@@ -930,7 +998,7 @@ export default function ControlBar() {
         />
       )}
 
-      {/* 手动提问输入行 */}
+      {/* 手动提问 / 截图 / 更多操作：始终可恢复，但不永久占据 Live 首屏。 */}
       <div className="flex items-center gap-1.5">
         <div className="relative flex-1">
           <input ref={inputRef} type="text" value={manualQuestion}
@@ -1106,6 +1174,8 @@ export default function ControlBar() {
             </div>
           )}
         </div>
+      </div>
+
       </div>
 
       {inputMeterOpen && (

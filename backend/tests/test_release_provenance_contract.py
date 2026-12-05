@@ -1,0 +1,99 @@
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[2]
+WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
+PUBLISHER = ROOT / ".github" / "workflows" / "publish-current-version-on-green-main.yml"
+
+
+def _section(text: str, start: str, end: str | None = None) -> str:
+    i = text.index(start)
+    if end is None:
+        return text[i:]
+    j = text.index(end, i + len(start))
+    return text[i:j]
+
+
+def test_draft_release_does_not_require_a_git_tag_before_publish() -> None:
+    text = WORKFLOW.read_text(encoding="utf-8")
+    create = _section(
+        text,
+        "- name: Create draft GitHub Release for verification",
+        "- name: Download-back verification",
+    )
+    download = _section(
+        text,
+        "- name: Download-back verification",
+        "- name: Publish verified GitHub Release",
+    )
+
+    assert "gh release create $tag" in create
+    assert "--target $sourceSha" in create
+    assert "--draft" in create
+    assert "--json targetCommitish" in create
+    assert "git/ref/tags/$tag" not in create
+
+    # A draft release has no refs/tags/<tag> yet. Download-back must therefore
+    # validate the draft's targetCommitish rather than a non-existent git ref.
+    assert "--json targetCommitish,isDraft" in download
+    assert "git/ref/tags/$tag" not in download
+
+
+def test_publication_materializes_and_verifies_the_exact_tag_sha() -> None:
+    text = WORKFLOW.read_text(encoding="utf-8")
+    publish = _section(
+        text,
+        "- name: Publish verified GitHub Release",
+        "- name: Upload download-back verification",
+    )
+
+    assert "gh release edit $tag --draft=false --latest --target $sourceSha" in publish
+    edit_i = publish.index("gh release edit $tag --draft=false --latest --target $sourceSha")
+    tag_i = publish.index('git/ref/tags/$tag')
+    assert edit_i < tag_i
+    assert "if ($tagSha -ne $sourceSha)" in publish
+    assert "scripts/enrich_release_verification.ps1" in publish
+    assert "-TagSha $tagSha" in publish
+    assert "-ReleaseChannel $releaseChannel" in publish
+    assert "-IsPrerelease $isPrerelease" in publish
+
+
+def test_release_verification_enrichment_supports_missing_publication_fields() -> None:
+    text = WORKFLOW.read_text(encoding="utf-8")
+    helper = (ROOT / "scripts" / "enrich_release_verification.ps1").read_text(encoding="utf-8")
+    regression = _section(
+        text,
+        "- name: Release verification metadata regression",
+        "- name: Upload download-back verification",
+    )
+
+    # The pre-publish JSON intentionally does not contain all publication-only
+    # fields. Direct assignment to a missing PSCustomObject property is exactly
+    # what broke beta.3 after publication, so the helper must use Add-Member.
+    assert 'Add-Member -NotePropertyName "tag_sha"' in helper
+    assert 'Add-Member -NotePropertyName "release_channel"' in helper
+    assert 'Add-Member -NotePropertyName "is_prerelease"' in helper
+    assert "-Force" in helper
+    assert "scripts/enrich_release_verification.ps1" in regression
+    assert "release_channel enrichment regression" in regression
+
+
+def test_download_back_evidence_is_uploaded_only_after_public_tag_verification() -> None:
+    text = WORKFLOW.read_text(encoding="utf-8")
+    publish_i = text.index("- name: Publish verified GitHub Release")
+    upload_i = text.index("- name: Upload download-back verification")
+    assert publish_i < upload_i
+
+
+def test_generic_publisher_refuses_a_stale_green_main_sha() -> None:
+    text = PUBLISHER.read_text(encoding="utf-8")
+
+    assert "current_main=\"$(gh api \"repos/$GITHUB_REPOSITORY/git/ref/heads/main\" --jq '.object.sha')\"" in text
+    assert 'if [ "$current_main" != "$SOURCE_SHA" ]; then' in text
+    assert "stale green main" in text
+    assert 'if [ -f ".github/RELEASE_HOLD" ]; then' in text
+    assert "release hold is active" in text
+    stale_i = text.index('if [ "$current_main" != "$SOURCE_SHA" ]; then')
+    hold_i = text.index('if [ -f ".github/RELEASE_HOLD" ]; then')
+    dispatch_i = text.index("gh workflow run release.yml")
+    assert stale_i < hold_i < dispatch_i

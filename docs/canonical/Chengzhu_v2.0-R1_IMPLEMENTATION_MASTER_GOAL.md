@@ -767,7 +767,7 @@ PR 合并后至少要有：
 
 ## Public Conversation Beta Prerelease Gate
 
-`v2.0.0-beta.2`、`v2.0.0-beta.3` 与 `v2.0.0-beta.4` 均按同一 exact-SHA / clean-install / download-back / provenance 门禁公开为 prerelease；后续 Beta 不能因为版本递增而降低门禁：
+`v2.0.0-beta.2`、`v2.0.0-beta.3`、`v2.0.0-beta.4` 与 `v2.0.0-beta.5` 均按同一 exact-SHA / clean-install / download-back / provenance 门禁公开为 prerelease；后续 Beta 不能因为版本递增而降低门禁：
 
 - exact green main SHA；
 - Windows installer + portable；
@@ -787,12 +787,12 @@ PR 合并后至少要有：
 
 ```text
 V2_BETA_PRERELEASE_PUBLISHED = TRUE
-PUBLISHED_BETA_TAG = v2.0.0-beta.4
-PUBLISHED_BETA_SOURCE_SHA = 0e1d89ad381a93c1dcd9725418d9cbd5b3c71fcc
+PUBLISHED_BETA_TAG = v2.0.0-beta.5
+PUBLISHED_BETA_SOURCE_SHA = 3c29112b6256d78f26c7d70670b558c6c24d6a3b
 STABLE_LATEST = v1.4.2
 ```
 
-beta.4 已于 2026-10-11 从 exact green main SHA `0e1d89ad381a93c1dcd9725418d9cbd5b3c71fcc` 公开为 GitHub Prerelease。Release run #304 完成 Windows build/test、clean-install、draft download-back、downloaded asset SHA256、downloaded installer replay、packaged smoke、prerelease channel、Stable Latest 保持、tag/source invariant 与 post-publish verification regression；公开 tag/source 精确一致。beta.4 已把 schema v10–v12 Pilot Evidence Bridge、Direct Question provenance、feedback retention integrity 与 auto-runtime Guidance/SILENT provenance 带入可安装包。详见 `docs/releases/V2_0_0_BETA_4_PUBLICATION_PROVENANCE.md`。beta.3 原始 post-publish PowerShell 缺陷保留在其历史 provenance 中。
+beta.5 已于 2026-10-12 从 exact green main SHA `3c29112b6256d78f26c7d70670b558c6c24d6a3b` 公开为 GitHub Prerelease。Main CI #923 与 Release run #316 均 SUCCESS；Release 完成 Windows build/test、clean-install、draft download-back、downloaded asset SHA256、downloaded installer replay、packaged smoke、prerelease channel、Stable Latest 保持、tag/source invariant、post-publish verification regression 与 verification artifact upload。beta.5 继承 beta.4 已发布的 schema v10–v12 Pilot Evidence Bridge / retention / auto-runtime provenance，并进一步打包 scope-aware dependency-security hardening、electron-builder 26.17.0、Vite 6.4.4 与 Stable Promotion Policy v4 authorized-cohort binding。详见 `docs/releases/V2_0_0_BETA_5_PUBLICATION_PROVENANCE.md`。beta.4 / beta.3 继续作为不可变历史发布 provenance 保留。
 
 仍不允许：
 
@@ -897,8 +897,8 @@ PR #19 后，以下已经进入 main，不再列为未来项：
 
 当前下一阶段按顺序是：
 
-1. 当前公开下载已是 `v2.0.0-beta.10 @ a6a673326f64e1b6b78e06992e1e2a196bab9076`；它已把 Stable release handoff / human GO / current-main gate、schema v13 packaged runtime provenance、exact Python 3.13.16 environment 与 exact wheel SHA256 replay打进公开 prerelease。**新的 Stable-readiness pilot 现在应以 beta.10（Workspace v7 / Runtime Baseline v2 / Python Artifact Provenance v1）作为 canonical runtime baseline**；pre-beta.10 evidence 不得事后升级为该 provenance contract；
-2. 立即进行真实授权的 Project Sync / Design Review 小规模使用，不再用“再做一个 Beta 功能周期”替代真实验证；
+1. 使用当前公开发布的 `v2.0.0-beta.5` 进行授权 local dogfood / real pilot，优先 Project Sync / Design Review；
+2. 进行真实 Project Sync / Design Review 小规模使用；
 3. 用现有 human-label tooling 标注 Recall Precision、Opportunity Precision、Interruption Regret、Useful Silence、continuity value 与 cognitive load；
 4. 只有真实证据满足门槛后，才决定是否进入 stable v2 发布门禁；
 5. 根据真实使用再决定六类 Profile 的专属行为优化优先级；

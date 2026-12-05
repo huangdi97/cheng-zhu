@@ -8,7 +8,7 @@ name: update-visual-snapshots
 on:
   push:
     branches:
-      - refine/ui-v2-onboarding-preflight-r7
+      - refine/ui-v2-conversation-entry-r6
     paths:
       - .github/workflows/update-visual-snapshots.yml
   workflow_dispatch:

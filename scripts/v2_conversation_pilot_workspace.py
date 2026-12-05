@@ -29,7 +29,7 @@ from typing import Any, Iterable
 
 
 ROOT = Path(__file__).resolve().parents[1]
-WORKSPACE_CONTRACT = "v2.0-R1-pilot-workspace-1"
+WORKSPACE_CONTRACT = "v2.0-R1-pilot-workspace-2"
 MIN_PRODUCT_SCHEMA = 12
 DEFAULT_POLICY = ROOT / "docs" / "evals" / "V2_CONVERSATION_STABLE_PROMOTION_POLICY.json"
 
@@ -71,6 +71,277 @@ def _schema_version(db: Path) -> int:
         return int(conn.execute("PRAGMA user_version").fetchone()[0])
     finally:
         conn.close()
+
+
+def _finite_optional_timestamp(value: Any) -> float | None:
+    if type(value) not in (int, float):
+        return None
+    number = float(value)
+    return number if math.isfinite(number) and number > 0 else None
+
+
+def _iso_optional(value: float | None) -> str | None:
+    if value is None:
+        return None
+    return datetime.fromtimestamp(value, tz=timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+SELECTED_COHORT_SNAPSHOT_CONTRACT = "v2.0-R1-selected-cohort-snapshot-1"
+
+
+def _canonical_json_sha256(value: Any) -> str:
+    raw = json.dumps(
+        value,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _selected_cohort_snapshot(
+    db: Path,
+    assignments: Iterable[tuple[str, str]],
+) -> dict[str, Any]:
+    """Freeze privacy-minimized logical facts for selected pilot Sessions.
+
+    product.db uses SQLite WAL, so hashing only the main database file is not a
+    complete logical-state fingerprint.  The shared manifest validator proves
+    Session/Pack structural consistency and pack content digest without
+    exporting private Pack payload.
+    """
+    pairs = [(str(session_id), str(user_ref)) for session_id, user_ref in assignments]
+    if not pairs:
+        raise ValueError("selected cohort snapshot requires at least one Session")
+    ids = [session_id for session_id, _ in pairs]
+    if len(ids) != len(set(ids)):
+        raise ValueError("selected cohort snapshot contains duplicate session_id")
+
+    facts = pilot_manifest.validated_session_facts(db, ids)
+    sessions: list[dict[str, Any]] = []
+    for session_id, user_ref in pairs:
+        sessions.append({
+            **facts[session_id],
+            "user_ref": user_ref,
+        })
+    sessions.sort(key=lambda row: row["session_id"])
+    return {
+        "contract_version": SELECTED_COHORT_SNAPSHOT_CONTRACT,
+        "sessions": sessions,
+    }
+
+def inspect_pilot_sessions(db: Path) -> dict[str, Any]:
+    """Return privacy-minimized structural inventory for pilot cohort selection.
+
+    This intentionally exports no Session title, Space title, participant,
+    transcript, Guidance text, source excerpt or user_ref. It answers only:
+    "which local Session IDs are structurally selectable by the cohort builder?"
+    Authorization and identity remain explicit operator responsibilities.
+    """
+    db = Path(db)
+    schema = _schema_version(db)
+    if schema < MIN_PRODUCT_SCHEMA:
+        raise ValueError(
+            f"product.db schema v{schema} is too old for Stable pilot evidence; "
+            f"require >= v{MIN_PRODUCT_SCHEMA}"
+        )
+
+    conn = sqlite3.connect(str(db))
+    conn.row_factory = sqlite3.Row
+    try:
+        tables = {
+            str(row[0])
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            ).fetchall()
+        }
+        required = {
+            "conversation_session",
+            "conversation_session_pack",
+            "conversation_human_feedback",
+        }
+        if not required <= tables:
+            missing = sorted(required - tables)
+            raise ValueError("product.db 缺少 pilot inspection schema: " + ", ".join(missing))
+
+        session_rows = conn.execute(
+            "SELECT s.id, s.space_id, s.template, s.status, s.started_at, s.ended_at, "
+            "s.capture_mode, s.processing_mode, s.assistance_mode, "
+            "s.consent_ack, s.pack_id, p.id AS frozen_pack_id, "
+            "p.digest AS frozen_pack_digest, p.payload_json AS frozen_pack_payload_json "
+            "FROM conversation_session s "
+            "LEFT JOIN conversation_session_pack p "
+            "ON p.id = s.pack_id AND p.session_id = s.id AND p.space_id = s.space_id "
+            "ORDER BY COALESCE(s.ended_at, s.started_at, s.created_at) DESC, s.id"
+        ).fetchall()
+        feedback_rows = conn.execute(
+            "SELECT session_id, kind, labels_json "
+            "FROM conversation_human_feedback "
+            "WHERE reviewer_kind = 'SELF_USER'"
+        ).fetchall()
+    finally:
+        conn.close()
+
+    feedback: dict[str, dict[str, Any]] = {}
+    for row in feedback_rows:
+        session_id = str(row["session_id"])
+        bucket = feedback.setdefault(session_id, {
+            "rows": 0,
+            "guidance_rows": 0,
+            "silence_rows": 0,
+            "continue_labels": {},
+            "outcome_labels": {},
+        })
+        bucket["rows"] += 1
+        kind = str(row["kind"] or "").upper()
+        try:
+            labels = json.loads(str(row["labels_json"] or "{}"))
+        except (TypeError, ValueError, json.JSONDecodeError):
+            labels = {}
+        if not isinstance(labels, dict):
+            labels = {}
+        if kind == "GUIDANCE":
+            bucket["guidance_rows"] += 1
+        elif kind == "SILENCE":
+            bucket["silence_rows"] += 1
+        elif kind == "CONTINUE":
+            bucket["continue_labels"] = labels
+        elif kind == "SESSION_OUTCOME":
+            bucket["outcome_labels"] = labels
+
+    sessions: list[dict[str, Any]] = []
+    profile_summary: dict[str, dict[str, int]] = {
+        profile: {
+            "sessions": 0,
+            "structurally_selectable": 0,
+            "quick_debrief_complete": 0,
+        }
+        for profile in pilot_manifest.REQUIRED_PROFILES
+    }
+
+    for row in session_rows:
+        session_id = str(row["id"])
+        profile = str(row["template"] or "").upper()
+        status = str(row["status"] or "").upper()
+        started_at = _finite_optional_timestamp(row["started_at"])
+        ended_at = _finite_optional_timestamp(row["ended_at"])
+        consent_ack_recorded = bool(row["consent_ack"])
+        pack_id = str(row["pack_id"] or "").strip()
+        frozen_pack_verified = False
+        try:
+            frozen_fact = pilot_manifest.validated_session_fact(dict(row), session_id)
+            frozen_pack_verified = True
+            profile = str(frozen_fact.get("profile") or profile).upper()
+        except ValueError:
+            frozen_fact = {}
+        blockers: list[str] = []
+        if profile not in pilot_manifest.REQUIRED_PROFILES:
+            blockers.append("PROFILE_NOT_LAUNCH_COHORT")
+        if status != "ENDED":
+            blockers.append("SESSION_NOT_ENDED")
+        if not consent_ack_recorded:
+            blockers.append("CONSENT_ACK_NOT_RECORDED")
+        if not frozen_pack_verified:
+            blockers.append("FROZEN_SESSION_PACK_INTEGRITY_FAILED")
+        if started_at is None:
+            blockers.append("STARTED_AT_INVALID")
+        if ended_at is None:
+            blockers.append("ENDED_AT_INVALID")
+        if started_at is not None and ended_at is not None and ended_at < started_at:
+            blockers.append("ENDED_BEFORE_STARTED")
+
+        local_feedback = feedback.get(session_id) or {
+            "rows": 0,
+            "guidance_rows": 0,
+            "silence_rows": 0,
+            "continue_labels": {},
+            "outcome_labels": {},
+        }
+        continue_labels = local_feedback["continue_labels"]
+        outcome_labels = local_feedback["outcome_labels"]
+        quick_fields = {
+            "continue_accuracy": isinstance(continue_labels.get("writeback_accurate"), bool),
+            "space_reuse_intent": isinstance(outcome_labels.get("would_reuse_space"), bool),
+            "cognitive_load_delta": (
+                type(outcome_labels.get("cognitive_load_delta")) in (int, float)
+                and math.isfinite(float(outcome_labels["cognitive_load_delta"]))
+                and -2 <= float(outcome_labels["cognitive_load_delta"]) <= 2
+            ),
+        }
+        quick_completed = sum(1 for value in quick_fields.values() if value)
+
+        item = {
+            "session_id": session_id,
+            "space_id": str(row["space_id"] or ""),
+            "profile": profile,
+            "status": status,
+            "started_at": _iso_optional(started_at),
+            "ended_at": _iso_optional(ended_at),
+            "consent_ack_recorded": consent_ack_recorded,
+            "frozen_pack_verified": frozen_pack_verified,
+            "structurally_selectable": not blockers,
+            "structural_blockers": blockers,
+            "local_self_report": {
+                "explicit_rows": int(local_feedback["rows"]),
+                "quick_debrief": {
+                    **quick_fields,
+                    "completed": quick_completed,
+                    "total": 3,
+                    "complete": quick_completed == 3,
+                },
+                "guidance_feedback_rows": int(local_feedback["guidance_rows"]),
+                "silence_feedback_rows": int(local_feedback["silence_rows"]),
+            },
+        }
+        sessions.append(item)
+
+        if profile in profile_summary:
+            profile_summary[profile]["sessions"] += 1
+            if item["structurally_selectable"]:
+                profile_summary[profile]["structurally_selectable"] += 1
+            if item["local_self_report"]["quick_debrief"]["complete"]:
+                profile_summary[profile]["quick_debrief_complete"] += 1
+
+    return {
+        "contract_version": WORKSPACE_CONTRACT,
+        "inspection_type": "LOCAL_PRIVACY_MINIMIZED_PILOT_SESSION_INVENTORY",
+        "product_schema_version": schema,
+        "sessions": sessions,
+        "summary": {
+            "sessions": len(sessions),
+            "structurally_selectable": sum(1 for row in sessions if row["structurally_selectable"]),
+            "quick_debrief_complete": sum(
+                1 for row in sessions
+                if row["local_self_report"]["quick_debrief"]["complete"]
+            ),
+            "profiles": profile_summary,
+        },
+        "privacy": {
+            "session_titles_exported": False,
+            "space_titles_exported": False,
+            "participants_exported": False,
+            "transcript_text_exported": False,
+            "guidance_text_exported": False,
+            "source_excerpts_exported": False,
+            "user_refs_assigned": False,
+            "remote_upload": False,
+        },
+        "claims": {
+            "STRUCTURALLY_SELECTABLE_IS_AUTHORIZED_REAL_USE": False,
+            "REAL_USER_IDENTITY_SYSTEM_VERIFIED": False,
+            "REAL_WORLD_AUTHORIZATION_SYSTEM_VERIFIED": False,
+            "PARTICIPANT_CONSENT_SYSTEM_VERIFIED": False,
+            "REAL_USER_VALIDATED": False,
+            "V2_STABLE_RELEASE": False,
+            "PMF_PROVEN": False,
+        },
+        "interpretation": (
+            "This inventory exposes machine-verifiable local Session structure only. "
+            "structurally_selectable means the manifest builder can accept the Session "
+            "after the operator explicitly supplies a local pseudonymous user_ref; it "
+            "does not prove identity, authorization, participant consent, real-world use or PMF."
+        ),
+    }
 
 
 def _require_hash(path: Path, expected: str, label: str) -> None:
@@ -140,6 +411,7 @@ This directory is **local evidence workspace**, not a release artifact and not p
 ## Files
 
 - `workspace.json`: provenance for this workspace; contains hashes, counts and claim boundaries.
+- `selected-cohort.snapshot.json`: privacy-minimized logical snapshot of selected Session structure + Frozen Session Pack identity/digest.
 - `stable-promotion-policy.json`: the exact policy snapshot frozen when the workspace was initialized.
 - `pilot-manifest.draft.json`: DB-derived cohort structure. It is intentionally not Stable-eligible.
 - `independent-review.seed.jsonl`: privacy-sensitive review queue. It may contain transcript/source excerpts.
@@ -188,6 +460,7 @@ def init_workspace(
         pairs,
         finalize=False,
     )
+    selected_snapshot = _selected_cohort_snapshot(db, pairs)
     selected_ids = {session_id for session_id, _ in pairs}
 
     seed_rows = [
@@ -211,6 +484,8 @@ def init_workspace(
         shutil.copyfile(policy_path, policy_out)
         draft_out = temp_dir / "pilot-manifest.draft.json"
         _write_json(draft_out, draft_manifest)
+        cohort_snapshot_out = temp_dir / "selected-cohort.snapshot.json"
+        _write_json(cohort_snapshot_out, selected_snapshot)
         seed_out = temp_dir / "independent-review.seed.jsonl"
         seed_count = _write_jsonl(
             seed_out,
@@ -237,7 +512,9 @@ def init_workspace(
             "evidence_type": "LOCAL_OPERATOR_WORKSPACE_NOT_EVIDENCE",
             "source": {
                 "database_filename": db.name,
-                "database_sha256": _sha256(db),
+                "database_file_sha256_advisory": _sha256(db),
+                "database_file_sha256_includes_wal": False,
+                "logical_state_anchor": "selected-cohort.snapshot.json",
                 "product_schema_version": schema,
             },
             "policy": {
@@ -248,6 +525,12 @@ def init_workspace(
             "cohort": cohort_summary,
             "selected_session_ids": sorted(selected_ids),
             "outputs": {
+                "selected_cohort_snapshot": {
+                    "path": cohort_snapshot_out.name,
+                    "sha256": _sha256(cohort_snapshot_out),
+                    "logical_sha256": _canonical_json_sha256(selected_snapshot),
+                    "sessions": len(selected_snapshot["sessions"]),
+                },
                 "pilot_manifest_draft": {
                     "path": draft_out.name,
                     "sha256": _sha256(draft_out),
@@ -318,6 +601,26 @@ def finalize_workspace(
         raise ValueError("workspace draft manifest is not fail-closed")
     assignments = _assignments_from_manifest(draft)
 
+    cohort_snapshot_path = workspace / "selected-cohort.snapshot.json"
+    cohort_snapshot_meta = (metadata.get("outputs") or {}).get("selected_cohort_snapshot") or {}
+    _require_hash(
+        cohort_snapshot_path,
+        str(cohort_snapshot_meta.get("sha256") or ""),
+        "selected-cohort.snapshot.json",
+    )
+    frozen_cohort_snapshot = _json_load(cohort_snapshot_path)
+    if (
+        frozen_cohort_snapshot.get("contract_version")
+        != SELECTED_COHORT_SNAPSHOT_CONTRACT
+    ):
+        raise ValueError("unsupported selected cohort snapshot contract")
+    live_cohort_snapshot = _selected_cohort_snapshot(db, assignments)
+    if live_cohort_snapshot != frozen_cohort_snapshot:
+        raise ValueError(
+            "selected cohort structural drift detected; preserve the old workspace "
+            "and create a new one instead of finalizing changed Session/Pack facts"
+        )
+
     final_path = workspace / "pilot-manifest.final.json"
     finalization_path = workspace / "finalization.json"
     if final_path.exists() or finalization_path.exists():
@@ -335,7 +638,9 @@ def finalize_workspace(
         "contract_version": WORKSPACE_CONTRACT,
         "finalized_at": _utc_now(),
         "source_database_filename": db.name,
-        "source_database_sha256": _sha256(db),
+        "source_database_file_sha256_advisory": _sha256(db),
+        "selected_cohort_snapshot_sha256": _sha256(cohort_snapshot_path),
+        "selected_cohort_logical_sha256": _canonical_json_sha256(frozen_cohort_snapshot),
         "draft_manifest_sha256": _sha256(draft_path),
         "final_manifest_sha256": _sha256(final_path),
         "policy_sha256": _sha256(workspace / "stable-promotion-policy.json"),
@@ -371,7 +676,19 @@ def evaluate_workspace(
     policy_path = workspace / "stable-promotion-policy.json"
     self_report_path = workspace / "self-report.jsonl"
     seed_path = workspace / "independent-review.seed.jsonl"
+    cohort_snapshot_path = workspace / "selected-cohort.snapshot.json"
 
+    cohort_snapshot_meta = (metadata.get("outputs") or {}).get("selected_cohort_snapshot") or {}
+    _require_hash(
+        cohort_snapshot_path,
+        str(cohort_snapshot_meta.get("sha256") or ""),
+        "selected-cohort.snapshot.json",
+    )
+    _require_hash(
+        cohort_snapshot_path,
+        str(finalization.get("selected_cohort_snapshot_sha256") or ""),
+        "selected-cohort.snapshot.json finalization provenance",
+    )
     _require_hash(
         policy_path,
         str((metadata.get("policy") or {}).get("sha256") or ""),
@@ -438,6 +755,10 @@ def evaluate_workspace(
             "contract_version": WORKSPACE_CONTRACT,
             "evaluated_at": _utc_now(),
             "inputs": {
+                "selected_cohort_snapshot_sha256": _sha256(cohort_snapshot_path),
+                "selected_cohort_logical_sha256": _canonical_json_sha256(
+                    _json_load(cohort_snapshot_path)
+                ),
                 "pilot_manifest_final_sha256": _sha256(final_manifest_path),
                 "policy_sha256": _sha256(policy_path),
                 "self_report_sha256": _sha256(self_report_path) if self_report_path.is_file() else None,

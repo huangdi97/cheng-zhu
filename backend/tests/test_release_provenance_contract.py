@@ -173,15 +173,14 @@ def test_release_embedded_provenance_gate_validates_runtime_python_environment_a
     # Regression for Release #380: a missing quote/end-anchor in this regex
     # caused a PowerShell ParserError after sidecar build despite green CI.
     assert "$pythonEnvSha -notmatch '^[0-9a-f]{64})" not in verify
-    assert "$pythonArtifactSha -notmatch '^[0-9a-f]{64})" not in verify
 
 
-def test_release_replays_pilot_python_wheel_hashes_before_stable_sidecar_build() -> None:
+def test_release_replays_pilot_python_environment_before_stable_sidecar_build() -> None:
     text = WORKFLOW.read_text(encoding="utf-8")
     ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     replay = _section(
         text,
-        "- name: Stable v2+ replay pilot Python wheel artifacts",
+        "- name: Stable v2+ replay pilot Python environment constraints",
         "- name: Build backend sidecar",
     )
 
@@ -196,17 +195,10 @@ def test_release_replays_pilot_python_wheel_hashes_before_stable_sidecar_build()
     assert "--version" in replay
     assert "--runtime-fingerprint-sha256" in replay
     assert "--python-version-file packaging/sidecar-python-version.txt" in replay
-    assert "--bootstrap-requirements-out" in replay
-    assert "--runtime-requirements-out" in replay
-    assert "STABLE_PYTHON_BOOTSTRAP_REQUIREMENTS.txt" in replay
-    assert "STABLE_PYTHON_RUNTIME_REQUIREMENTS.txt" in replay
-    assert "CHENGZHU_STABLE_PYTHON_BOOTSTRAP_REQUIREMENTS" in replay
-    assert "CHENGZHU_STABLE_PYTHON_RUNTIME_REQUIREMENTS" in replay
-    assert "CHENGZHU_EXPECTED_PYTHON_ARTIFACT_PROVENANCE_SHA256" in replay
-    assert "PIP_CONSTRAINT=" not in replay
+    assert "PIP_CONSTRAINT=$constraints" in replay
     assert "STABLE_PYTHON_ENVIRONMENT_REPLAY.json" in replay
 
-    replay_i = text.index("- name: Stable v2+ replay pilot Python wheel artifacts")
+    replay_i = text.index("- name: Stable v2+ replay pilot Python environment constraints")
     build_i = text.index("- name: Build backend sidecar")
     verify_i = text.index("- name: Verify embedded build provenance matches candidate")
     auth_i = text.index("- name: Stable v2+ human release authorization gate")

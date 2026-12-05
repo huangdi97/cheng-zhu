@@ -1,8 +1,8 @@
 # Chengzhu v2 Real Pilot Operator Runbook
 
-**Status**: BETA.7 PUBLISHED · REAL-PILOT OPERATOR WORKFLOW · CURRENT SOURCE STABLE POLICY v8  
-**Public Beta**: v2.0.0-beta.7  
-**Published source/tag SHA**: `dc2188cd6b796b5dca9baf0eac2372da7be5bbf2`  
+**Status**: POST-BETA.6 REAL-PILOT OPERATOR WORKFLOW · STABLE POLICY v8  
+**Public Beta**: v2.0.0-beta.6  
+**Published source/tag SHA**: `38a70b719b2d5b0c9e8273e6a908fed9229ab706`  
 **Stable v2**: NOT CLAIMED  
 **REAL_USER_VALIDATED**: FALSE  
 **PMF_PROVEN**: FALSE
@@ -15,7 +15,11 @@ It does not change any release or evidence claim by itself.
 
 The canonical participant-facing/runtime baseline for **new Stable-readiness pilots is now `v2.0.0-beta.10`**, published from exact source/tag SHA `a6a673326f64e1b6b78e06992e1e2a196bab9076`.
 
-The currently published participant-facing/runtime product is `v2.0.0-beta.7`, which packages Stable Policy v7. **Post-publication audit found a material independent-review selection-bias gap in Policy v7. Therefore beta.7 remains valid for engineering/product dogfood, but it must not be the baseline for a new Stable-readiness evidence workspace.** Current source freezes Stable Policy v8, which requires complete frozen Stable metric population coverage across self-report, independent-review, and metrics that allow either source. Historical v7 workspaces remain historical evidence and must not be rewritten; create a fresh v8 workspace for Stable review. This runbook represents an operator workflow, not ordinary participant-facing Conversation UI, and its availability does not turn structurally selectable Sessions into authorized real use.
+The published `v2.0.0-beta.6` Windows prerelease remains immutable and packages Stable Policy v6. The **current operator source** applies post-beta.6 Stable Policy v8. v7 added single-user longitudinal Space binding; v8 additionally requires explicit user-perceived utility from capture-time-proven prior-session auto RECALL.
+
+Important compatibility boundary: beta.6 predates the new `CONVERSATION_ITEM / source_session_id` Recall provenance. beta.6 Sessions may still contribute to Stable metrics whose required evidence they actually captured, but their historical RECALL rows must not be retroactively upgraded into `longitudinal_recall_utility_rate` samples. To collect Policy-v8 longitudinal samples, use a source/runtime build that contains the v8 Recall provenance change or the next prerelease that packages it.
+
+This runbook represents an operator workflow, not ordinary participant-facing Conversation UI, and its availability does not turn structurally selectable Sessions into authorized real use.
 
 Required launch profiles:
 
@@ -28,7 +32,9 @@ Stable policy currently requires each profile to satisfy:
 - >= 20 authorized real Sessions;
 - >= 3 cross-session Spaces;
 - each qualifying cross-session Space contains >= 3 authorized Sessions **for the same pseudonymous user_ref**;
-- one Space mapped to multiple pilot user_ref values is a cohort-integrity failure, not longitudinal evidence.
+- one Space mapped to multiple pilot user_ref values is a cohort-integrity failure, not longitudinal evidence;
+- across the target profiles, >= 20 unique capture-time-proven prior-session auto RECALL events must receive explicit local user usefulness labels, with longitudinal utility rate >= 0.80;
+- Recall correctness, reuse intent, repeated-session counts or independent reviewer opinion cannot substitute for this user-value gate.
 
 These are acceptance floors, not scientific sample-size claims.
 
@@ -102,7 +108,7 @@ python scripts/v2_conversation_pilot_workspace.py init \
 
 The command creates a new directory and refuses to overwrite an existing one.
 
-Policy is frozen into each workspace. Historical v6/v7 workspaces remain historical evidence; do **not** edit their frozen policy in place. For a new Stable-readiness pilot, create a fresh workspace using current Policy v8 source (or a later prerelease that explicitly packages v8) so both same-user Space binding and complete Stable metric population coverage are frozen from initialization onward.
+Policy is frozen into each workspace. A workspace initialized under policy v6 or v7 remains historical evidence; do **not** edit its frozen policy to v8. Create a fresh workspace under current source so `stable-promotion-policy.json` freezes policy v8, the same-user Space binding remains auditable, and human-report contract v6 can carry the longitudinal Recall utility population.
 
 Expected files:
 
@@ -158,7 +164,7 @@ Policy v8 additionally computes the complete Stable-eligible event×metric popul
 
 The seed is not evidence until reviewed, and a reviewer file is not accepted merely because its Session belongs to the authorized cohort.
 
-Stable Policy v8 preserves the v7 cohort/sample-unit rules and adds complete frozen Stable metric coverage:
+Stable Policy v8 preserves the v6 sample-unit rule:
 
 ```text
 min_n = unique product event × metric observations
@@ -168,6 +174,8 @@ not reviewer annotation rows
 Different reviewers may annotate the same event for inter-rater analysis, but the same event cannot contribute the same Stable metric twice. Duplicate event/metric labels across reviewers or label sources fail closed and must be resolved/selected before Stable aggregation. Different metric dimensions on the same event may still be reviewed separately.
 
 Stable live-guidance metrics use only v12 TRANSCRIPT_AUTO provenance.
+
+Longitudinal Recall Utility additionally requires the RECALL event's **primary** source ref to be a `CONVERSATION_ITEM` from the same Space and a different Session. The user-facing `useful` label must come from `LOCAL_IN_PRODUCT_EXPLICIT_SELF_REPORT`. Missing provenance remains missing; do not reconstruct it from old beta.6 rows.
 
 Direct Question metrics use only v11 capture-time frozen predictions.
 

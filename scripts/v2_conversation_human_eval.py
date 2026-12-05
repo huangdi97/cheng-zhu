@@ -26,6 +26,9 @@ from pathlib import Path
 from typing import Any
 
 
+REPORT_CONTRACT_VERSION = "v2.0-R1-human-eval-6"
+
+
 ALLOWED_KINDS = {
     "guidance",
     "silence",
@@ -123,6 +126,197 @@ def _is_auto_runtime(row: dict[str, Any]) -> bool:
     )
 
 
+def _longitudinal_recall_source(row: dict[str, Any]) -> dict[str, Any] | None:
+    """Return the primary prior-session truth ref for a Stable longitudinal Recall.
+
+    New runtime writes the recalled Conversation Item as the first source ref.
+    Historical RECALL rows without that provenance remain valid Recall history
+    but cannot be retroactively classified as longitudinal evidence.
+    """
+    if (
+        str(row.get("kind") or "") != "guidance"
+        or str(row.get("guidance_class") or "") != "RECALL"
+        or not _is_auto_runtime(row)
+    ):
+        return None
+    system = row.get("system")
+    refs = system.get("source_refs") if isinstance(system, dict) else None
+    if not isinstance(refs, list) or not refs:
+        return None
+    primary = refs[0]
+    if not isinstance(primary, dict) or str(primary.get("kind") or "") != "CONVERSATION_ITEM":
+        return None
+    current_session = str(row.get("session_id") or "").strip()
+    current_space = str(row.get("space_id") or "").strip()
+    source_session = str(primary.get("session_id") or "").strip()
+    source_space = str(primary.get("space_id") or "").strip()
+    if (
+        not current_session
+        or not current_space
+        or not source_session
+        or not source_space
+        or source_session == current_session
+        or source_space != current_space
+    ):
+        return None
+    return primary
+
+
+def _is_longitudinal_recall(row: dict[str, Any]) -> bool:
+    return _longitudinal_recall_source(row) is not None
+
+
+def _metric_event_identity(row: dict[str, Any]) -> str:
+    """Return the product-event identity used for Stable sample counting."""
+    event_id = str(row.get("event_id") or "").strip()
+    if event_id:
+        return event_id
+    if str(row.get("kind") or "") in {"continue", "session_outcome"}:
+        return "<session>"
+    origin = _runtime_origin(row)
+    segment_id = str(origin.get("transcript_segment_id") or "").strip()
+    return segment_id or "<unidentified-event>"
+
+
+def _metric_observation_names(row: dict[str, Any]) -> list[str]:
+    """List Stable metric dimensions this row would actually contribute to."""
+    kind = str(row.get("kind") or "")
+    names: list[str] = []
+
+    if kind == "guidance" and _is_auto_runtime(row):
+        guidance_class = str(row.get("guidance_class") or "")
+        if guidance_class == "PROACTIVE":
+            if _boolean(row, "useful") is not None:
+                names.append("opportunity_precision")
+            if _boolean(row, "interruption_regret") is not None:
+                names.append("interruption_regret")
+        if _boolean(row, "source_correct") is not None:
+            names.append("source_attribution_accuracy")
+        if guidance_class == "RECALL" and _boolean(row, "recall_correct") is not None:
+            names.append("recall_precision")
+        if (
+            guidance_class == "RECALL"
+            and _is_longitudinal_recall(row)
+            and _boolean(row, "useful") is not None
+        ):
+            names.append("longitudinal_recall_utility_rate")
+
+    elif (
+        kind == "silence"
+        and _is_auto_runtime(row)
+        and str(_runtime_origin(row).get("decision_class") or "") == "ARBITER"
+        and _boolean(row, "silence_correct") is not None
+    ):
+        names.append("useful_silence_rate")
+
+    elif kind == "direct_question":
+        if isinstance(row.get("predicted"), bool) and isinstance(row.get("actual"), bool):
+            names.extend(("direct_question_precision", "direct_question_recall"))
+
+    elif kind == "truth_item":
+        if (
+            str(row.get("predicted_type") or "") in DECISION_COMMITMENT_PREDICTED_TYPES
+            and str(row.get("predicted_state") or "")
+            and str(row.get("actual_type") or "")
+            and str(row.get("actual_state") or "")
+        ):
+            names.append("decision_commitment_state_precision")
+
+    elif kind == "continue" and _boolean(row, "writeback_accurate") is not None:
+        names.append("continue_writeback_accuracy")
+
+    elif kind == "session_outcome":
+        if _cognitive_delta(row) is not None:
+            names.append("mean_cognitive_load_delta")
+        if _boolean(row, "would_reuse_space") is not None:
+            names.append("space_reuse_intent_rate")
+
+    return names
+
+
+def _assert_unique_metric_observations(rows: list[dict[str, Any]]) -> dict[str, int]:
+    """Fail closed if reviewer/source multiplicity inflates Stable sample n.
+
+    Multiple annotations can be useful for inter-rater analysis, but Stable
+    min_n is a product-event floor. A single event may contribute at most one
+    resolved observation to each metric.
+    """
+    seen: dict[tuple[str, str, str], tuple[str, str]] = {}
+    counts: Counter[str] = Counter()
+    for row in rows:
+        session_id = str(row.get("session_id") or "").strip()
+        identity = _metric_event_identity(row)
+        reviewer = str(row.get("reviewer") or "").strip()
+        source = _label_source(row)
+        for metric in _metric_observation_names(row):
+            key = (session_id, identity, metric)
+            previous = seen.get(key)
+            if previous is not None:
+                prev_reviewer, prev_source = previous
+                raise ValueError(
+                    "duplicate Stable metric observation for one product event: "
+                    f"session={session_id} event={identity} metric={metric}; "
+                    f"first={prev_reviewer or '<unknown>'}/{prev_source}, "
+                    f"second={reviewer or '<unknown>'}/{source}. "
+                    "Resolve reviewer/source duplication before aggregation; "
+                    "min_n counts unique events, not annotations."
+                )
+            seen[key] = (reviewer, source)
+            counts[metric] += 1
+    return dict(sorted(counts.items()))
+
+
+def _cohort_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Describe which local Session/Profile/Space each label row belongs to.
+
+    This is consistency provenance, not identity proof. Stable-readiness binds
+    these session tuples to an authorized pilot manifest rather than accepting
+    an unrelated human-report beside unrelated pilot counts.
+    """
+    sessions: dict[str, dict[str, str]] = {}
+    errors: list[str] = []
+    for index, row in enumerate(rows, start=1):
+        session_id = str(row.get("session_id") or "").strip()
+        profile = str(row.get("profile") or "").strip().upper()
+        space_id = str(row.get("space_id") or "").strip()
+        if not session_id:
+            errors.append(f"row {index}: missing session_id")
+            continue
+        if not profile:
+            errors.append(f"session {session_id}: missing profile")
+        if not space_id:
+            errors.append(f"session {session_id}: missing space_id")
+        if not profile or not space_id:
+            continue
+        current = {"session_id": session_id, "profile": profile, "space_id": space_id}
+        previous = sessions.get(session_id)
+        if previous and previous != current:
+            errors.append(
+                f"session {session_id}: inconsistent profile/space "
+                f"({previous['profile']}/{previous['space_id']} vs {profile}/{space_id})"
+            )
+            continue
+        sessions[session_id] = current
+
+    ordered = [sessions[key] for key in sorted(sessions)]
+    profiles: dict[str, dict[str, list[str]]] = {}
+    for entry in ordered:
+        profile = entry["profile"]
+        bucket = profiles.setdefault(profile, {"session_ids": [], "space_ids": []})
+        bucket["session_ids"].append(entry["session_id"])
+        if entry["space_id"] not in bucket["space_ids"]:
+            bucket["space_ids"].append(entry["space_id"])
+    for bucket in profiles.values():
+        bucket["space_ids"].sort()
+
+    return {
+        "status": "COMPLETE" if not errors and len(ordered) > 0 else "INCOMPLETE",
+        "sessions": ordered,
+        "profiles": dict(sorted(profiles.items())),
+        "errors": errors,
+    }
+
+
 def aggregate(
     rows: list[dict[str, Any]],
     *,
@@ -139,6 +333,11 @@ def aggregate(
     interruption_labeled = [r for r in proactive if _boolean(r, "interruption_regret") is not None]
     source_labeled = [r for r in guidance_rows if _boolean(r, "source_correct") is not None]
     recall_labeled = [r for r in recall if _boolean(r, "recall_correct") is not None]
+    longitudinal_recall = [r for r in recall if _is_longitudinal_recall(r)]
+    longitudinal_recall_useful = [
+        r for r in longitudinal_recall
+        if _boolean(r, "useful") is not None
+    ]
 
     all_silence_rows = [r for r in rows if r["kind"] == "silence"]
     silence_rows = [
@@ -202,6 +401,13 @@ def aggregate(
             "value": _rate(sum(1 for r in recall_labeled if r["recall_correct"]), len(recall_labeled)),
             "n": len(recall_labeled),
         },
+        "longitudinal_recall_utility_rate": {
+            "value": _rate(
+                sum(1 for r in longitudinal_recall_useful if r["useful"]),
+                len(longitudinal_recall_useful),
+            ),
+            "n": len(longitudinal_recall_useful),
+        },
         "useful_silence_rate": {
             "value": _rate(sum(1 for r in silence_rows if r["silence_correct"]), len(silence_rows)),
             "n": len(silence_rows),
@@ -240,6 +446,9 @@ def aggregate(
         "metric_population": {
             "auto_guidance_rows": len(guidance_rows),
             "excluded_non_auto_guidance_rows": len(all_guidance_rows) - len(guidance_rows),
+            "auto_recall_rows": len(recall),
+            "longitudinal_recall_rows": len(longitudinal_recall),
+            "excluded_recall_without_prior_session_item_provenance": len(recall) - len(longitudinal_recall),
             "arbiter_silence_rows": len(silence_rows),
             "excluded_non_arbiter_or_non_auto_silence_rows": len(all_silence_rows) - len(silence_rows),
             "decision_commitment_task_predicted_rows": len(decision_commitment_rows),
@@ -253,7 +462,7 @@ def aggregate(
             "PMF_PROVEN": False,
         },
         "interpretation": (
-            "Stable live-guidance metrics use only v12 capture-time TRANSCRIPT_AUTO provenance; manual Guidance Lab and pre-v12 Guidance rows are excluded. Useful Silence counts only ARBITER decisions, not policy/profile/provenance-forced silence. Decision/Commitment State Precision is scoped to predictions of Decision/Commitment/Task. Human labels still do not verify external-user identity, and no threshold here upgrades PMF or release status."
+            "Stable min_n counts unique product event × metric observations, never reviewer annotation rows; duplicate event/metric labels fail closed before aggregation. Stable live-guidance metrics use only v12 capture-time TRANSCRIPT_AUTO provenance; manual Guidance Lab and pre-v12 Guidance rows are excluded. Longitudinal Recall Utility uses only auto RECALL whose primary immutable source ref is a Conversation Item from a different Session in the same Space; historical Recall without that provenance is excluded rather than reclassified. Useful Silence counts only ARBITER decisions, not policy/profile/provenance-forced silence. Decision/Commitment State Precision is scoped to predictions of Decision/Commitment/Task. Human labels still do not verify external-user identity, and no threshold here upgrades PMF or release status."
         ),
     }
     if include_source_breakdown:

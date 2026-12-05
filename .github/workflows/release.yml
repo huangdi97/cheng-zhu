@@ -26,7 +26,7 @@ on:
       - "scripts/verify_stable_release_source.ps1"
       - "frontend/scripts/capture-v13-packaged-window-evidence.mjs"
       - "frontend/scripts/capture-v13-packaged-web-evidence.mjs"
-      - "frontend/scripts/capture-v2-conversation-packaged-web-evidence.mjs"
+      - "frontend/scripts/capture-v20-conversation-packaged-evidence.mjs"
       - "backend/requirements.txt"
   workflow_dispatch:
     inputs:
@@ -290,6 +290,10 @@ jobs:
         working-directory: frontend
         shell: pwsh
         run: node scripts/capture-v2-conversation-packaged-web-evidence.mjs
+
+      - name: Capture independent Conversation packaged evidence
+        working-directory: frontend
+        run: node scripts/capture-v20-conversation-packaged-evidence.mjs
 
       - name: Upload packaged runtime UI evidence
         uses: actions/upload-artifact@v4

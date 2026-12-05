@@ -1,5 +1,12 @@
-import { useCallback, useEffect, useState, useRef, lazy, Suspense } from 'react'
-import { Settings, SlidersHorizontal, MonitorSmartphone, PanelLeftClose, PanelLeftOpen, Minus, X, ChevronDown, Mic, Camera, Home, History, FileText, Target, BookOpenCheck, Library } from 'lucide-react'
+/**
+ * App shell (v1.3 Goal-centered IA, canonical §3).
+ * Navigation: 首页 · 求职目标 · 我的成竹 · 练习 · 资料库 · 历史 · 设置.
+ * [上场] is a global action (Go Live → Preflight → Live Cockpit), not a nav item.
+ * Routes are object-centric hash routes; the v1.2 `appMode` is kept in sync
+ * through the route adapter in lib/router.
+ */
+import { useCallback, useEffect, useRef, useState, lazy, Suspense } from 'react'
+import { Settings, PanelLeftClose, PanelLeftOpen, Minus, X, ChevronDown, Home, Radio, ClipboardList, FileText, Flag, BookOpenCheck, Library, Command as CommandIcon, SlidersHorizontal, MonitorSmartphone, MessageSquareText } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import { useInterviewStore } from '@/stores/configStore'
 import { useUiPrefsStore } from '@/stores/uiPrefsStore'
@@ -9,7 +16,6 @@ import { useInterviewWS } from '@/hooks/useInterviewWS'
 import { useAppBootstrap } from '@/hooks/useAppBootstrap'
 import { useOverlayWindowSync } from '@/hooks/useOverlayWindowSync'
 import { updateConfigAndRefresh } from '@/lib/configSync'
-import { conversationApi } from '@/lib/conversationApi'
 import { hasExplicitRoute, legacyModeForRoute, navigate, paths, routeForLegacyMode, startRouterListener, useRouter, type RouteName, type ConversationTab } from '@/lib/router'
 import { useT, useUiLanguage, type StringKey } from '@/lib/i18n'
 import WorkbenchPopover from '@/components/WorkbenchPopover'
@@ -33,16 +39,20 @@ const CommandPalette = lazy(() => import('@/components/v13/CommandPalette'))
 const LivePinShortcut = lazy(() => import('@/components/v13/LivePinShortcut'))
 const LiveConversationAssist = lazy(() => import('@/components/v13/LiveConversationAssist'))
 
-// R2 Stage O: 首页 / 我的成竹 / 求职 / 演练 / 上场 / 复盘 / 设置.
-// 设置 opens the settings drawer; 准备 lives inside each Job Goal.
-const APP_MODE_TABS = [
-  ['home', '首页'],
-  ['goals', '求职目标'],
-  ['resume-opt', '我的成竹'],
-  ['prep', '练习'],
-  ['library', '资料库'],
-  ['history', '历史'],
-] as const
+const HomePage = lazy(() => import('@/components/os/HomePage'))
+const GoalsPage = lazy(() => import('@/components/os/GoalsPage'))
+const GoalRoom = lazy(() => import('@/components/os/GoalRoom'))
+const MePage = lazy(() => import('@/components/os/MePage'))
+const PracticePage = lazy(() => import('@/components/os/PracticePage'))
+const LibraryPage = lazy(() => import('@/components/os/LibraryPage'))
+const HistoryPage = lazy(() => import('@/components/os/HistoryPage'))
+const ReflectionPage = lazy(() => import('@/components/os/ReflectionPage'))
+const SettingsPage = lazy(() => import('@/components/os/SettingsPage'))
+const ConversationHome = lazy(() => import('@/components/conversation/ConversationHome'))
+const ConversationOnboardingPage = lazy(() => import('@/components/conversation/ConversationOnboardingPage'))
+const ConversationSpacesPage = lazy(() => import('@/components/conversation/ConversationSpacesPage'))
+const ConversationSpacePage = lazy(() => import('@/components/conversation/ConversationSpacePage'))
+const ConversationLivePage = lazy(() => import('@/components/conversation/ConversationLivePage'))
 
 const HEADER_ICON_BTN =
   'inline-flex items-center justify-center min-h-[32px] min-w-[32px] p-1.5 rounded-xl text-text-muted hover:text-text-primary hover:bg-bg-tertiary/60 transition-all duration-200 border border-transparent hover:border-bg-hover/40 flex-shrink-0'
@@ -62,14 +72,15 @@ function WorkbenchMark({ className }: { className?: string }) {
   )
 }
 
-/* MD3 导航栏（Navigation Rail）：桌面端左侧功能切换 */
-const NAV_ITEMS: Array<[AppMode, string, typeof Home]> = [
-  ['home', '首页', Home],
-  ['goals', '求职目标', Target],
-  ['resume-opt', '我的成竹', FileText],
-  ['prep', '练习', BookOpenCheck],
-  ['library', '资料库', Library],
-  ['history', '历史', History],
+type NavItem = { key: string; label: StringKey; Icon: typeof Home; path: string; match: RouteName[] }
+
+const INTERVIEW_NAV_ITEMS: NavItem[] = [
+  { key: 'home', label: 'nav.home', Icon: Home, path: paths.home(), match: ['home'] },
+  { key: 'goals', label: 'nav.goals', Icon: Flag, path: paths.goals(), match: ['goals', 'goal'] },
+  { key: 'me', label: 'nav.me', Icon: FileText, path: paths.me(), match: ['me'] },
+  { key: 'practice', label: 'nav.practice', Icon: BookOpenCheck, path: paths.practice(), match: ['practice'] },
+  { key: 'library', label: 'nav.library', Icon: Library, path: paths.library(), match: ['library'] },
+  { key: 'history', label: 'nav.history', Icon: ClipboardList, path: paths.history(), match: ['history', 'reflection'] },
 ]
 
 const CONVERSATION_NAV_ITEMS: NavItem[] = [
@@ -77,7 +88,6 @@ const CONVERSATION_NAV_ITEMS: NavItem[] = [
   { key: 'spaces', label: 'nav.spaces', Icon: MessageSquareText, path: paths.conversationSpaces(), match: ['conversations', 'conversation', 'conversation-live'] },
   { key: 'me', label: 'nav.me', Icon: FileText, path: paths.me(), match: ['me'] },
   { key: 'library', label: 'nav.library', Icon: Library, path: paths.library(), match: ['library'] },
-  { key: 'history', label: 'nav.history', Icon: ClipboardList, path: paths.history(), match: ['history'] },
 ]
 
 type ProductProfile = 'interview' | 'conversation'
@@ -86,8 +96,8 @@ function AppNavRail({ current, profile }: { current: RouteName; profile: Product
   const t = useT()
   const items = profile === 'conversation' ? CONVERSATION_NAV_ITEMS : INTERVIEW_NAV_ITEMS
   return (
-    <nav aria-label={t('nav.label')} className="hidden md:flex flex-col gap-1 w-[168px] flex-shrink-0 border-r border-bg-tertiary/70 bg-bg-secondary/28 py-4 px-3 overflow-y-auto scrollbar-none">
-      <ul className="flex flex-col gap-0.5 w-full">
+    <nav aria-label={t('nav.label')} className="hidden md:flex flex-col items-center gap-1 w-[76px] flex-shrink-0 border-r border-bg-tertiary/70 bg-bg-secondary/40 py-3 px-1.5 overflow-y-auto scrollbar-none">
+      <ul className="flex flex-col items-center gap-1 w-full">
         {items.map(({ key, label, Icon, path, match }) => {
           const active = match.includes(current)
           return (
@@ -169,7 +179,7 @@ export default function App() {
   // preserve the user's last choice; profile-specific routes are authoritative.
   useEffect(() => {
     const conversationRoute = ['conversation-home', 'conversation-onboarding', 'conversations', 'conversation', 'conversation-live'].includes(route.name)
-    const interviewRoute = ['home', 'goals', 'goal', 'practice', 'reflection', 'live'].includes(route.name)
+    const interviewRoute = ['home', 'goals', 'goal', 'practice', 'history', 'reflection', 'live'].includes(route.name)
     const next: ProductProfile | null = conversationRoute ? 'conversation' : interviewRoute ? 'interview' : null
     if (next && next !== productProfile) {
       setProductProfile(next)
@@ -188,14 +198,6 @@ export default function App() {
     }
     navigate(paths.home())
   }, [])
-
-  const startConversation = useCallback(() => {
-    if (route.name === 'conversation' && route.params.spaceId) {
-      navigate(paths.conversationSpace(route.params.spaceId, 'prepare'))
-      return
-    }
-    navigate(paths.conversationSpaces(undefined, { new: '1' }))
-  }, [route.name, route.params])
 
   useEffect(() => {
     document.documentElement.lang = uiLanguage
@@ -527,147 +529,25 @@ export default function App() {
       <div className="flex flex-1 min-h-0">
         <AppNavRail current={route.name} profile={productProfile} />
         <div className="flex flex-col flex-1 min-w-0 min-h-0">
-
-      {/* ── Assist Mode ── */}
-      {/* v1.3 Action Home */}
-      {appMode === 'home' && (
-        <Suspense fallback={<div className="flex-1 flex items-center justify-center text-sm text-text-muted">正在恢复求职上下文…</div>}>
-          <ActionHome />
-        </Suspense>
-      )}
-
-      {appMode === 'assist' && (
-        <>
-          {/* Assist sub-mode: voice / screenshot */}
-          <div className="flex items-center gap-1.5 px-3 md:px-5 py-2.5 border-b border-bg-tertiary/70 bg-bg-secondary/40 flex-shrink-0">
-            <button
-              type="button"
-              onClick={() => setAssistMode('voice')}
-              aria-pressed={assistMode === 'voice'}
-              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors ${assistMode === 'voice' ? 'bg-container-primary text-container-on-primary font-semibold' : 'text-text-muted hover:text-text-primary'}`}
-            >
-              <Mic className="w-3.5 h-3.5" aria-hidden />
-              语音模式
-            </button>
-            <button
-              type="button"
-              onClick={() => setAssistMode('screenshot')}
-              aria-pressed={assistMode === 'screenshot'}
-              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors ${assistMode === 'screenshot' ? 'bg-container-primary text-container-on-primary font-semibold' : 'text-text-muted hover:text-text-primary'}`}
-            >
-              <Camera className="w-3.5 h-3.5" aria-hidden />
-              截图模式
-            </button>
-          </div>
-          <LivePackBar />
-          {assistMode === 'voice' ? (
-            <>
-          <SessionClaimWarnings />
-          <CoachCues />
-          <Suspense fallback={null}><LiveConversationAssist /></Suspense>
-          {/* Mobile tab switcher */}
-          <div className="flex md:hidden border-b border-bg-tertiary flex-shrink-0" role="tablist" aria-label="实时辅助面板">
-            <button role="tab" aria-selected={mobileTab === 'transcript'} onClick={() => setMobileTab('transcript')}
-              className={`flex-1 py-2 text-xs font-medium text-center transition-colors ${mobileTab === 'transcript' ? 'text-accent-blue border-b-2 border-accent-blue' : 'text-text-muted'}`}>
-              {isExamMode ? '答题记录' : '实时转录'}
-            </button>
-            <button role="tab" aria-selected={mobileTab === 'answer'} onClick={() => setMobileTab('answer')}
-              className={`flex-1 py-2 text-xs font-medium text-center transition-colors ${mobileTab === 'answer' ? 'text-accent-blue border-b-2 border-accent-blue' : 'text-text-muted'}`}>
-              AI 答案
-            </button>
-          </div>
-
-          <div
-            ref={assistSplitContainerRef}
-            className="flex-1 hidden md:flex overflow-hidden min-h-0"
-          >
-            {!assistTranscriptCollapsed && (
-              <>
-            <div
-              className="flex flex-col min-w-0 flex-shrink-0 border-r border-bg-tertiary animate-slide-left"
-              style={{
-                width: `${assistSplitPct}%`,
-                minWidth: '220px',
-                maxWidth: '62%',
-              }}
-            >
-              <TranscriptionPanel />
-            </div>
-            <div
-              role="separator"
-              aria-orientation="vertical"
-              aria-label="拖动调节转录区与答案区宽度"
-              aria-valuemin={24}
-              aria-valuemax={62}
-              aria-valuenow={Math.round(assistSplitPct)}
-              tabIndex={0}
-              className="w-1 flex-shrink-0 cursor-col-resize group relative z-10 outline-none focus-visible:ring-2 focus-visible:ring-accent-blue/50 focus-visible:ring-inset bg-bg-hover/30 hover:bg-accent-blue/20 active:bg-accent-blue/40 transition-all duration-150"
-              title="拖动调节左右宽度；双击恢复默认比例"
-              onMouseDown={(e) => {
-                e.preventDefault()
-                assistSplitDragging.current = true
-                document.body.style.cursor = 'col-resize'
-                document.body.style.userSelect = 'none'
-              }}
-              onDoubleClick={(e) => {
-                e.preventDefault()
-                const c = 32
-                assistSplitPctRef.current = c
-                persistAssistSplitPct(c)
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-                  e.preventDefault()
-                  const delta = e.key === 'ArrowLeft' ? -2 : 2
-                  const c = Math.min(62, Math.max(24, assistSplitPctRef.current + delta))
-                  assistSplitPctRef.current = c
-                  persistAssistSplitPct(c)
-                }
-                if (e.key === 'Home' || e.key === 'End') {
-                  e.preventDefault()
-                  const c = e.key === 'Home' ? 24 : 62
-                  assistSplitPctRef.current = c
-                  persistAssistSplitPct(c)
-                }
-              }}
-            >
-              <span
-                className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-bg-hover group-hover:bg-accent-blue/50 pointer-events-none"
-                aria-hidden
-              />
-            </div>
-              </>
-            )}
-            <div className="flex-1 flex flex-col min-w-0 min-h-0">
-              <AnswerPanel />
-            </div>
-            {memoVisible && (
-              <div className="flex flex-col w-72 flex-shrink-0 border-l border-bg-tertiary min-w-0 min-h-0 animate-slide-left">
-                <MemoPanel />
-              </div>
-            )}
-          </div>
-
-          <div className="flex-1 flex md:hidden overflow-hidden min-h-0">
-            {mobileTab === 'transcript' ? <TranscriptionPanel /> : <AnswerPanel />}
-          </div>
-
-          {/* 仅手机端：由服务端截本机主屏左半幅送 VL，手机不调用系统截图 */}
-          {mobileTab === 'answer' && (
-            <div className="md:hidden flex-shrink-0 px-3 py-3 border-t border-bg-tertiary bg-bg-secondary/95 backdrop-blur-sm">
-              <button
-                type="button"
-                disabled={serverScreenLoading}
-                onClick={handleServerScreenAsk}
-                className="w-full flex items-center justify-center gap-3 min-h-[52px] py-3.5 rounded-xl bg-accent-blue text-white text-base font-semibold shadow-sm disabled:opacity-60 active:scale-[0.99] transition-transform"
-              >
-                <MonitorSmartphone className="w-5 h-5 flex-shrink-0" />
-                {serverScreenLoading ? '截图审题提交中…' : '服务端截图审题'}
-              </button>
-              <p className="text-[10px] text-text-muted text-center mt-1.5 leading-snug px-0.5">
-                在后台子进程截主屏左半幅，该请求不写访问日志以减少终端抢焦点。若仍被终端打断，可用 <code className="text-[10px] bg-bg-tertiary px-0.5 rounded">IA_ACCESS_LOG=0</code> 启动后端关闭全部 HTTP 访问日志。须配置识图模型与屏幕录制权限。
-              </p>
-            </div>
+          {inLive ? <LiveCockpit /> : (
+            <PageErrorBoundary resetKey={route.path}>
+              <Suspense fallback={<PageFallback />}>
+                {route.name === 'home' ? <HomePage /> : null}
+                {route.name === 'goals' ? <GoalsPage /> : null}
+                {route.name === 'goal' ? <GoalRoom goalId={route.params.goalId} tab={route.params.tab as 'overview'} /> : null}
+                {route.name === 'me' ? <MePage tab={route.params.tab} /> : null}
+                {route.name === 'practice' ? <PracticePage practiceId={route.params.practiceId} query={route.query} /> : null}
+                {route.name === 'library' ? <LibraryPage tab={route.params.tab} /> : null}
+                {route.name === 'history' ? <HistoryPage initialGoalId={route.query.goal ?? ''} /> : null}
+                {route.name === 'reflection' ? <ReflectionPage kind={route.params.kind} sessionRef={route.params.ref} /> : null}
+                {route.name === 'settings' ? <SettingsPage group={route.params.group} query={route.query} /> : null}
+                {route.name === 'conversation-home' ? <ConversationHome /> : null}
+                {route.name === 'conversation-onboarding' ? <ConversationOnboardingPage /> : null}
+                {route.name === 'conversations' ? <ConversationSpacesPage query={route.query} /> : null}
+                {route.name === 'conversation' ? <ConversationSpacePage spaceId={route.params.spaceId} tab={route.params.tab as ConversationTab} /> : null}
+                {route.name === 'conversation-live' ? <ConversationLivePage sessionId={route.params.sessionId} /> : null}
+              </Suspense>
+            </PageErrorBoundary>
           )}
 
             <QuestionBoundaryPanel />

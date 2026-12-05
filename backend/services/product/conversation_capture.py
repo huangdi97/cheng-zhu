@@ -68,12 +68,6 @@ def start(session_id: str, device_id: int, candidate_mic_device_id: Optional[int
         raise ValueError("本场记录方式不是 TRANSCRIPT")
     if not session["consent_ack"]:
         raise ValueError("启动转写前需要完成 Preflight 记录确认")
-    processing = conversations.processing_runtime_status(
-        session,
-        include_self_mic=candidate_mic_device_id is not None,
-    )
-    if processing["blockers"]:
-        raise ValueError(processing["blockers"][0])
 
     with _lock:
         if _active_session_id and _active_session_id != session_id:
@@ -226,34 +220,20 @@ def record_transcription(
     session = conversations.require_session(session_id)
     if session["status"] != "ACTIVE":
         return None
-    normalized_channel = str(channel or "PRIMARY_AUDIO")[:80]
     row = {
         "id": store.new_id("cts_"),
         "space_id": session["space_id"],
         "session_id": session_id,
-        "channel": normalized_channel,
+        "channel": str(channel or "PRIMARY_AUDIO")[:80],
         "text": cleaned[:20_000],
         "provider": str(provider or "")[:80],
         "source": str(source or "")[:120],
         "is_final": True,
-        "analysis": {
-            "direct_question": conversations.direct_question_prediction(
-                cleaned,
-                channel=normalized_channel,
-                ai_assistance=str((session.get("policy") or {}).get("ai_assistance") or ""),
-            ),
-        },
         "created_at": store.now(),
     }
     store.insert("conversation_transcript_segment", row)
 
-    guidance = conversations.guidance_from_transcript(
-        session_id,
-        cleaned,
-        channel=normalized_channel,
-        frozen_direct_question=row["analysis"]["direct_question"],
-        transcript_segment_id=row["id"],
-    )
+    guidance = conversations.guidance_from_transcript(session_id, cleaned)
     try:
         from api.realtime.ws import broadcast
         broadcast({"type": "conversation_transcription", "session_id": session_id, "segment": row})

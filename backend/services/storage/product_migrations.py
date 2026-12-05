@@ -21,7 +21,7 @@ from core.logger import get_logger
 
 _log = get_logger("storage.product_migrations")
 
-LATEST_SCHEMA_VERSION = 8
+LATEST_SCHEMA_VERSION = 4
 
 _V1_TABLES: tuple[str, ...] = (
     # --- Goal (long-lived job target) ---
@@ -583,96 +583,6 @@ _V4_INDEXES: tuple[str, ...] = (
     "CREATE INDEX IF NOT EXISTS idx_conversation_tombstone_original ON conversation_provenance_tombstone(original_item_id)",
 )
 
-# --- v2.0 design closure: explicit session policy + safe counterparty state ---
-# These remain JSON envelopes because the policy/state vocabularies evolve
-# faster than the stable Conversation entities. Migration is additive and
-# keeps existing v2 databases readable.
-def _apply_v5(conn: sqlite3.Connection) -> None:
-    session_cols = {str(row[1]) for row in conn.execute("PRAGMA table_info(conversation_session)").fetchall()}
-    if "policy_json" not in session_cols:
-        conn.execute("ALTER TABLE conversation_session ADD COLUMN policy_json TEXT NOT NULL DEFAULT '{}'")
-
-    participant_cols = {str(row[1]) for row in conn.execute("PRAGMA table_info(conversation_participant)").fetchall()}
-    if "counterparty_state_json" not in participant_cols:
-        conn.execute("ALTER TABLE conversation_participant ADD COLUMN counterparty_state_json TEXT NOT NULL DEFAULT '{}'")
-
-
-# --- v2.0 final design audit: explicit temporal provenance ---
-def _apply_v6(conn: sqlite3.Connection) -> None:
-    item_cols = {str(row[1]) for row in conn.execute("PRAGMA table_info(conversation_item)").fetchall()}
-    if "time_semantics_json" not in item_cols:
-        conn.execute("ALTER TABLE conversation_item ADD COLUMN time_semantics_json TEXT NOT NULL DEFAULT '{}'")
-
-# --- v2.0 beta productization: Conversation-owned manual screen observations ---
-# Raw screenshots are never persisted.  Only extracted text plus one-way
-# image/model-route provenance is retained as session-scoped observation state.
-_V7_TABLES: tuple[str, ...] = (
-    """
-    CREATE TABLE IF NOT EXISTS conversation_screen_context (
-        id TEXT PRIMARY KEY,
-        space_id TEXT NOT NULL REFERENCES conversation_space(id) ON DELETE CASCADE,
-        session_id TEXT NOT NULL REFERENCES conversation_session(id) ON DELETE CASCADE,
-        capture_mode TEXT NOT NULL DEFAULT 'MANUAL',
-        region TEXT NOT NULL DEFAULT '',
-        text TEXT NOT NULL DEFAULT '',
-        image_hash TEXT NOT NULL DEFAULT '',
-        vision_model TEXT NOT NULL DEFAULT '',
-        vision_route TEXT NOT NULL DEFAULT '',
-        vision_fingerprint TEXT NOT NULL DEFAULT '',
-        source TEXT NOT NULL DEFAULT 'LOCAL_SCREEN_CAPTURE',
-        created_at REAL NOT NULL
-    )
-    """,
-)
-
-_V7_INDEXES: tuple[str, ...] = (
-    "CREATE INDEX IF NOT EXISTS idx_conversation_screen_session ON conversation_screen_context(session_id, created_at)",
-    "CREATE INDEX IF NOT EXISTS idx_conversation_screen_space ON conversation_screen_context(space_id, created_at)",
-)
-
-# --- v2.0 integration runtime: connector metadata + audited execution ---
-# Secrets/tokens deliberately do NOT live in product.db. Provider adapters own
-# credentials through their native secure stores/configuration.
-_V8_TABLES: tuple[str, ...] = (
-    """
-    CREATE TABLE IF NOT EXISTS conversation_connector (
-        id TEXT PRIMARY KEY,
-        provider TEXT NOT NULL,
-        label TEXT NOT NULL DEFAULT '',
-        status TEXT NOT NULL DEFAULT 'DISCONNECTED',
-        capabilities_json TEXT NOT NULL DEFAULT '[]',
-        scopes_json TEXT NOT NULL DEFAULT '[]',
-        metadata_json TEXT NOT NULL DEFAULT '{}',
-        last_error TEXT NOT NULL DEFAULT '',
-        created_at REAL NOT NULL,
-        updated_at REAL NOT NULL
-    )
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS conversation_external_execution (
-        id TEXT PRIMARY KEY,
-        connector_id TEXT NOT NULL REFERENCES conversation_connector(id) ON DELETE RESTRICT,
-        draft_action_id TEXT NOT NULL REFERENCES conversation_draft_action(id) ON DELETE CASCADE,
-        operation TEXT NOT NULL,
-        target TEXT NOT NULL DEFAULT '',
-        request_json TEXT NOT NULL DEFAULT '{}',
-        result_json TEXT NOT NULL DEFAULT '{}',
-        status TEXT NOT NULL DEFAULT 'PENDING',
-        external_ref TEXT NOT NULL DEFAULT '',
-        error TEXT NOT NULL DEFAULT '',
-        created_at REAL NOT NULL,
-        completed_at REAL
-    )
-    """,
-)
-
-_V8_INDEXES: tuple[str, ...] = (
-    "CREATE INDEX IF NOT EXISTS idx_conversation_connector_provider ON conversation_connector(provider, status, updated_at)",
-    "CREATE INDEX IF NOT EXISTS idx_conversation_execution_draft ON conversation_external_execution(draft_action_id, created_at)",
-    "CREATE INDEX IF NOT EXISTS idx_conversation_execution_connector ON conversation_external_execution(connector_id, status, created_at)",
-)
-
-
 def _apply_statements(conn: sqlite3.Connection, statements: tuple[str, ...]) -> None:
     for statement in statements:
         conn.execute(statement)
@@ -683,10 +593,6 @@ _MIGRATIONS: dict[int, tuple[Callable[[sqlite3.Connection], None], str]] = {
     2: (lambda conn: _apply_statements(conn, _V2_TABLES + _V2_INDEXES), "v2.0 personal conversation intelligence"),
     3: (lambda conn: _apply_statements(conn, _V3_TABLES + _V3_INDEXES), "v2.0 conversation runtime closure"),
     4: (lambda conn: _apply_statements(conn, _V4_TABLES + _V4_INDEXES), "v2.0 deletion provenance tombstones"),
-    5: (_apply_v5, "v2.0 explicit session policy and counterparty state"),
-    6: (_apply_v6, "v2.0 temporal provenance for conversation items"),
-    7: (lambda conn: _apply_statements(conn, _V7_TABLES + _V7_INDEXES), "v2.0 manual Conversation screen context observations"),
-    8: (lambda conn: _apply_statements(conn, _V8_TABLES + _V8_INDEXES), "v2.0 connector metadata and audited external execution"),
 }
 
 

@@ -748,33 +748,17 @@ export interface ConversationSessionExport {
     categories: string[]
     privacy: string
     contains_external_secrets: boolean
-    credential_refs_exported?: boolean
   }
   space: { id: string; title: string; profile: ConversationProfile }
   session: ConversationSession
   transcript: ConversationTranscriptSegment[]
-  screen_context_observations: ConversationScreenContext[]
   quick_notes: Array<{ id: string; title: string; content: string; kind: 'USER_NOTE' }>
   confirmed_items: ConversationItem[]
   unconfirmed_candidates: ConversationItem[]
   guidance: ConversationGuidance[]
-  human_feedback: ConversationHumanFeedback[]
   draft_actions: ConversationDraftAction[]
   source_manifest: Array<Record<string, unknown>>
-  connector_snapshots: Array<Record<string, unknown>>
-  connector_connections: ConversationConnectorConnection[]
-  external_execution_audit: ConversationExternalExecution[]
   session_packs: Array<Record<string, unknown>>
-}
-
-export interface ConversationReminder {
-  session_id: string
-  space_id: string
-  title: string
-  space_title: string
-  space_profile: ConversationProfile
-  scheduled_at: number
-  assistance_mode: AssistanceMode
 }
 
 export interface ConversationHistoryItem extends ConversationSession {

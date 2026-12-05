@@ -80,18 +80,18 @@ export default function ConversationSpacesPage({ query = {} }: { query?: Record<
       <PageHeader title="对话空间" subtitle="把会反复发生的对话放在同一个空间里，让承诺、决策和未解决问题跨场延续。"
         actions={<PrimaryButton onClick={() => setShowCreate(true)} icon={<Plus className="h-3.5 w-3.5" />}>新建空间</PrimaryButton>} />
 
-      <section className="mb-5 border-y border-bg-tertiary/70 py-3" aria-label="Conversation 全局查找" data-testid="conversation-search">
+      <section className="mb-5 rounded-2xl border border-bg-tertiary/70 bg-bg-secondary/20 p-4" aria-label="Conversation 全局查找" data-testid="conversation-search">
         <div className="flex flex-wrap items-center gap-2">
           <Search className="h-4 w-4 text-accent-blue" aria-hidden />
-          <h2 className="text-sm font-semibold text-text-primary">查找承诺、决策和开放问题</h2>
-          <span className="text-[11px] text-text-muted">每条结果都会保留它来自哪个空间、哪场会话和什么时间。</span>
+          <h2 className="text-sm font-semibold text-text-primary">查找长期对话事实</h2>
+          <span className="text-[11px] text-text-muted">只返回结构化 Item；每条结果带 Space / Session / 时间 / provenance。</span>
         </div>
         <div className="mt-3 grid gap-2 md:grid-cols-[180px_minmax(0,1fr)_auto]">
           <select className={inputCls} value={searchType} onChange={(e) => setSearchType(e.target.value)}>
-            <option value="">全部类型</option>
-            <option value="Decision">决策</option>
-            <option value="Commitment">承诺 / 任务</option>
-            <option value="OpenQuestion">开放问题</option>
+            <option value="">全部 Item</option>
+            <option value="Decision">Decision</option>
+            <option value="Commitment">Commitment / Task</option>
+            <option value="OpenQuestion">Open Question</option>
           </select>
           <input className={inputCls} value={searchText} onChange={(e) => setSearchText(e.target.value)} placeholder="关键词可为空；为空时按最近更新返回" onKeyDown={(e) => { if (e.key === 'Enter') void searchItems() }} />
           <SecondaryButton onClick={() => void searchItems()} disabled={searchBusy}>{searchBusy ? '查找中…' : '查找'}</SecondaryButton>

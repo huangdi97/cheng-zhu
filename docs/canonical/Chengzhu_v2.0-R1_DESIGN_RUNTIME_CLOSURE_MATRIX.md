@@ -1,11 +1,9 @@
 # Chengzhu v2.0-R1 Design → Runtime Closure Matrix
 
-> 初始矩阵：2026-10-08  
-> Truth Sync：2026-10-10  
-> 历史 v2 closure：PR #19（已合并）  
-> 当前 pure-repo closure baseline：`main@383978fa480aac35d214dce3fa4e9fa5ebb17118`  
-> 当前 baseline CI：run `37901753321` = PASS  
-> 公开 beta：`v2.0.0-beta.2 @ cac605edf413ec248babf02ea9f73da708d156f8`  
+> 日期：2026-10-08  
+> v2 closure：PR #19（已合并）  
+> post-merge semantics：已进入 main  
+> final pure-repo audit：`feat/chengzhu-v2-final-design-audit`  
 > Canonical：`Chengzhu_v2.0-R1_PERSONAL_CONVERSATION_INTELLIGENCE.md`  
 > 目标：证明“设计完成”对应真实 runtime / UI / tests / evidence，而不是只有文档、字段、数据库表或 mock。
 
@@ -747,6 +745,30 @@ PMF_PROVEN = FALSE
 ---
 
 # 17.5 Final Pure-repo Audit
+
+PR #19 合并后的最终仓库审计只关闭**不依赖外部系统、Windows 新打包证据或真实用户**的剩余 canonical gap：
+
+- grounded global Item search；
+- Ctrl+K find Decision / Commitment / Open Question；
+- current Session categorized local export；
+- ad-hoc 统一为 Space-backed continuity truth，不再设计第二套 standalone truth；
+- schema v6 temporal provenance + Deadline ambiguity review gate；
+- subsystem-level Conversation Diagnostics；
+- stale Reality Report / historical Goal truth sync。
+
+以下仍保持 external/productization gate，不得为了“全做完”伪实现：
+
+- Calendar / Mail / Docs / project tracker connector；
+- OS notification/discovery；
+- Conversation Screen Context；
+- Human Coach；
+- Private Overlay；
+- actual external write-back execution；
+- participant auto chat notice / watermark；
+- Windows v2 stable packaged release；
+- real-user validation。
+
+# 18. 本 PR 的闭环定义
 
 PR #19 合并后的最终仓库审计只关闭**不依赖外部系统、Windows 新打包证据或真实用户**的剩余 canonical gap：
 

@@ -3655,69 +3655,11 @@ def search_items(
     return rows
 
 
-def _public_connections_for_ids(connection_ids: set[str]) -> list[dict[str, Any]]:
-    return [
-        row for row in conversation_integrations.list_connections()
-        if row["id"] in connection_ids
-    ]
-
-
-def _space_integration_export(space_id: str) -> dict[str, Any]:
-    snapshots = conversation_integrations.list_snapshots(space_id, limit=1000)
-    drafts = list_draft_actions(space_id)
-    draft_ids = {row["id"] for row in drafts}
-    executions = [
-        row for row in conversation_integrations.list_executions(limit=1000)
-        if row.get("draft_action_id") in draft_ids
-    ]
-    connection_ids = {
-        str(row.get("connection_id") or "")
-        for row in [*snapshots, *executions]
-        if row.get("connection_id")
-    }
-    return {
-        "connections": _public_connections_for_ids(connection_ids),
-        "connector_snapshots": snapshots,
-        "external_execution_audit": executions,
-    }
-
-
-def _session_integration_export(
-    packs: list[dict[str, Any]],
-    drafts: list[dict[str, Any]],
-) -> dict[str, Any]:
-    frozen_snapshots: list[dict[str, Any]] = []
-    for pack in packs:
-        payload = dict(pack.get("payload") or {})
-        frozen_snapshots.extend(list(payload.get("connector_snapshots") or []))
-    draft_ids = {row["id"] for row in drafts}
-    executions = [
-        row for row in conversation_integrations.list_executions(limit=1000)
-        if row.get("draft_action_id") in draft_ids
-    ]
-    connection_ids = {
-        str(row.get("connection_id") or "")
-        for row in [*frozen_snapshots, *executions]
-        if row.get("connection_id")
-    }
-    return {
-        "connections": _public_connections_for_ids(connection_ids),
-        "connector_snapshots": frozen_snapshots,
-        "external_execution_audit": executions,
-    }
-
-
 def export_session(session_id: str) -> dict[str, Any]:
     session = require_session(session_id)
     space = require_space(session["space_id"])
     transcript = store.select(
         "conversation_transcript_segment",
-        where="session_id = ?",
-        params=(session_id,),
-        order="created_at ASC",
-    )
-    screen_context = store.select(
-        "conversation_screen_context",
         where="session_id = ?",
         params=(session_id,),
         order="created_at ASC",
@@ -3742,12 +3684,6 @@ def export_session(session_id: str) -> dict[str, Any]:
     )
     packs = store.select(
         "conversation_session_pack",
-        where="session_id = ?",
-        params=(session_id,),
-        order="created_at ASC",
-    )
-    human_feedback = store.select(
-        "conversation_human_feedback",
         where="session_id = ?",
         params=(session_id,),
         order="created_at ASC",
@@ -3778,20 +3714,18 @@ def export_session(session_id: str) -> dict[str, Any]:
                 "content": note.get("content") or "",
                 "kind": "USER_NOTE",
             })
-    integration = _session_integration_export(packs, drafts)
+
     return {
         "kind": "CONVERSATION_SESSION",
         "contract": "v2.0-R1",
         "export_manifest": {
             "categories": [
-                "session", "transcript", "screen_context_observations", "quick_notes", "confirmed_items",
-                "unconfirmed_candidates", "guidance", "draft_actions", "source_manifest",
-                "connector_snapshots", "connector_connections", "external_execution_audit", "session_packs",
-                "human_feedback",
+                "session", "transcript", "quick_notes", "confirmed_items",
+                "unconfirmed_candidates", "guidance", "draft_actions",
+                "source_manifest", "session_packs",
             ],
             "privacy": "LOCAL_EXPORT",
             "contains_external_secrets": False,
-            "credential_refs_exported": False,
         },
         "space": {
             "id": space["id"],
@@ -3800,19 +3734,15 @@ def export_session(session_id: str) -> dict[str, Any]:
         },
         "session": session,
         "transcript": transcript,
-        "screen_context_observations": screen_context,
         "quick_notes": quick_notes,
         "confirmed_items": confirmed,
         "unconfirmed_candidates": candidates,
         "guidance": guidance,
         "draft_actions": drafts,
         "source_manifest": source_manifest,
-        "connector_snapshots": integration["connector_snapshots"],
-        "connector_connections": integration["connections"],
-        "external_execution_audit": integration["external_execution_audit"],
         "session_packs": packs,
-        "human_feedback": human_feedback,
     }
+
 
 def conversation_history(limit: int = 100) -> list[dict[str, Any]]:
     rows = store.rows(
@@ -4526,7 +4456,6 @@ def diagnostics() -> dict[str, Any]:
             "capture": "AVAILABLE" if not capture["active"] else "IN_USE",
             "continuity": "AVAILABLE" if spaces > 0 else "LIMITED",
             "review_queue": "NEEDS_ACTION" if pending_items > 0 else "AVAILABLE",
-            "human_feedback_integrity": "NEEDS_RETENTION_CLEANUP" if orphan_guidance_feedback > 0 else "AVAILABLE",
             "session_pack_context": "AVAILABLE",
             "retrieval": "AVAILABLE",
             "state_engine": "AVAILABLE",

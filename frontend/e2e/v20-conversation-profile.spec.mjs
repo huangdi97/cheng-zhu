@@ -1663,6 +1663,23 @@ test.describe('v2.0 Conversation Profile', () => {
   })
 
 
+  test('Conversation global search stays grounded in Space Session time and source', async ({ context, page }) => {
+    await installMocks(context, {
+      messages: COMMON_WS_BOOTSTRAP,
+      localStorage: { 'ia-color-scheme': 'vscode-light-plus', 'chengzhu-product-profile': 'conversation' },
+      apiOverrides: mocks(),
+    })
+    await page.goto('/#/conversation/spaces?find=Decision')
+    await expect(page.getByTestId('conversation-search')).toBeVisible()
+    await expect(page.getByText('查找长期对话事实')).toBeVisible()
+    await expect(page.getByText('offline migration 采用 v2')).toBeVisible()
+    await expect(page.getByText(/PDIG · Android Architecture · Architecture Review/)).toBeVisible()
+    await expect(page.getByText(/来源：TRANSCRIPT_SEGMENT/)).toBeVisible()
+    await page.getByRole('button', { name: /offline migration 采用 v2/ }).click()
+    await expect(page).toHaveURL(new RegExp(`#/conversation/spaces/${SPACE.id}/decisions`))
+  })
+
+
   test('Conversation History stays inside Conversation Profile and returns to the same Space', async ({ context, page }) => {
     await installMocks(context, {
       messages: COMMON_WS_BOOTSTRAP,

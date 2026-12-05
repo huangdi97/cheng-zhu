@@ -18,41 +18,22 @@ Prerelease / Beta
 Rules:
 
 - a stable SemVer such as `1.4.2` publishes as a normal GitHub Release and may become `Latest`;
-- a SemVer prerelease such as `2.0.0-beta.2` publishes with `prerelease=true` and `latest=false`;
+- a SemVer prerelease such as `2.0.0-beta.1` publishes with `prerelease=true` and `latest=false`;
 - publishing a Beta must never replace the current stable `/releases/latest`;
 - a Beta uses the same exact-SHA, clean-install, SHA256, download-back and provenance gates as stable;
 - a public Beta proves productization engineering, not real-user value or PMF.
 
-Current channel truth:
+Current channel truth for this candidate:
 
 ```text
 Stable Latest = v1.4.2
-Conversation Beta Published = v2.0.0-beta.9
-Published Beta tag/source SHA = 146db913a4467e179d547b37fc006753f64655bb
-Published Beta packaged Stable Policy = v2.0-R1-stable-promotion-8
-Published Pilot Workspace Contract = v2.0-R1-pilot-workspace-5
-Published Toolchain Fingerprint Contract = v2.0-R1-pilot-toolchain-1
-V2_BETA_PRERELEASE_PUBLISHED = TRUE
+Conversation Beta Candidate = v2.0.0-beta.1
 Stable v2 = NOT CLAIMED
-PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW = FALSE
 REAL_USER_VALIDATED = FALSE
 PMF_PROVEN = FALSE
 ```
 
-Published beta.9 provenance is recorded in `docs/releases/V2_0_0_BETA_9_PUBLICATION_PROVENANCE.md`. beta.9 is the current **public** Stable-evidence reproducibility prerelease. It packages Stable Policy v8 plus Pilot Workspace contract v5 / toolchain fingerprint contract v1, so new Stable-readiness workspaces freeze the evaluator implementation SHA256 set as well as cohort/policy/seed evidence. beta.9 was published from exact green main SHA `146db913a4467e179d547b37fc006753f64655bb` after CI #1021 and Release #328 completed successfully; Stable Latest remains `v1.4.2`.
-
-beta.8 / beta.7 / beta.6 / beta.5 / beta.4 / beta.3 remain immutable historical prereleases. Do not rewrite older workspaces/releases as if they had workspace-v5 evaluator-toolchain provenance.
-
-beta.8 was published from exact green main/tag SHA `9442e9891453aff3b1e482933056593b893f6288` through main CI #1015 and Release run #326 after dependency-security, Backend/Frontend/Desktop gates, Windows build, packaged UI evidence, clean-install replay, installed-layout smoke, draft download-back, SHA256 verification, final publish, Release-page truth regression, Stable-Latest preservation, tag/source equality and post-publish verification-artifact upload all completed successfully. It retains beta.7's single-user cross-session Space binding and further packages **Stable Policy v8** complete frozen eligible-population coverage. Numerical quality thresholds, min_n values and profile floors remain unchanged. beta.7 / beta.6 / beta.5 / beta.4 / beta.3 remain immutable historical releases and must not be rewritten as containing beta.8 changes.
-
 The generic publisher is `.github/workflows/publish-current-version-on-green-main.yml`. It reads the version from the exact green main SHA and dispatches `release.yml` against that immutable SHA. Historical version-specific publishers may remain for release provenance; they must no-op when the current version does not match their pinned version.
-
-Two additional fail-closed controls apply before dispatch:
-
-- **current-main guard**: the green CI `head_sha` must still equal the current `main` tip. A stale green main SHA is reproducible, but it is not eligible to publish an unpublished version after main has advanced.
-- **explicit release hold**: while `.github/RELEASE_HOLD` exists in the green source SHA, the generic publisher must no-op. Removing the hold creates a new main SHA which must pass CI again before release dispatch.
-
-Use the hold for a confirmed release-blocking issue discovered after a release candidate version has already landed on main. Do not bypass it by manually dispatching an older SHA.
 
 
 ## Windows artifacts
@@ -149,6 +130,15 @@ Required path:
 21. enrich and upload the post-publish verification JSON without changing the release itself.
 
 A failing clean-install, download-back or source/tag provenance gate is a release failure. A failure **after** publication must be classified by step: do not automatically treat an already-published artifact as corrupt when the failed step only writes evidence metadata. The public tag, release channel, target SHA and downloadable assets must be independently re-verified before deciding whether to withdraw or republish.
+
+### Conversation packaged UI evidence visibility
+
+Conversation Beta captures from `frontend/scripts/capture-v20-conversation-packaged-evidence.mjs` use the built Windows backend sidecar and built `frontend-dist`. They are **packaged web-runtime screenshots**, not proof of native Electron window ergonomics or human visual acceptance.
+
+Before every Home / Space / Prepare / Live / Sessions / History screenshot, the harness must assert that no `aria-modal` dialog or full-screen dimming backdrop obstructs the surface. If the Interview model drawer or any other blocking dialog appears, save a clearly marked `-BLOCKED.png` diagnostic and **fail** the evidence gate. A screenshot+SHA256 of an obscured page is not acceptable UI evidence.
+
+The Conversation Beta local deterministic runtime must be accessible with no Interview model API key; Interview's first-run model-setup nudge cannot automatically hijack Conversation routes. The manifest explicitly records `surface_visibility = UNOBSTRUCTED_BY_MODAL` and `human_visual_acceptance = false`. Native Windows interactive visual acceptance remains a separate real-desktop evidence gate.
+
 
 ### Conversation packaged UI evidence visibility
 

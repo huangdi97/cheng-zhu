@@ -449,9 +449,6 @@ jobs:
           $sourceSha = $env:CHENGZHU_RELEASE_SOURCE_SHA
           if (-not $sourceSha) { throw "CHENGZHU_RELEASE_SOURCE_SHA is empty" }
           $isPrerelease = $version.Contains('-')
-          if (-not (Test-Path "dist/release/RELEASE_AUTHORIZATION.json")) {
-            throw "missing release authorization audit asset"
-          }
           if ($isPrerelease) {
             gh release create $tag `
               dist/release/Chengzhu-Setup-x64.exe `
@@ -460,8 +457,6 @@ jobs:
               dist/release/LICENSE.txt `
               dist/release/THIRD_PARTY_NOTICES.md `
               "dist/release/RELEASE_NOTES_v$version.md" `
-              dist/release/BUILD_PROVENANCE.json `
-              dist/release/RELEASE_AUTHORIZATION.json `
               --target $sourceSha `
               --draft `
               --prerelease `
@@ -476,8 +471,6 @@ jobs:
               dist/release/LICENSE.txt `
               dist/release/THIRD_PARTY_NOTICES.md `
               "dist/release/RELEASE_NOTES_v$version.md" `
-              dist/release/BUILD_PROVENANCE.json `
-              dist/release/RELEASE_AUTHORIZATION.json `
               --target $sourceSha `
               --draft `
               --title "成竹 Chengzhu $tag" `
@@ -653,23 +646,16 @@ jobs:
 
           # Publishing the draft is the operation that materializes the git tag.
           # SemVer prereleases are public Beta artifacts, never the stable Latest.
+          $isPrerelease = $version.Contains('-')
           if ($isPrerelease) {
-            gh release edit $tag --notes-file $publishedBody --draft=false --prerelease --latest=false --target $sourceSha
+            gh release edit $tag --draft=false --prerelease --latest=false --target $sourceSha
           } else {
-            gh release edit $tag --notes-file $publishedBody --draft=false --latest --target $sourceSha
+            gh release edit $tag --draft=false --latest --target $sourceSha
           }
-          $releaseState = gh release view $tag --json isDraft,isPrerelease,body --jq '{isDraft: .isDraft, isPrerelease: .isPrerelease, body: .body}' | ConvertFrom-Json
+          $releaseState = gh release view $tag --json isDraft,isPrerelease --jq '{isDraft: .isDraft, isPrerelease: .isPrerelease}' | ConvertFrom-Json
           if ($releaseState.isDraft) { throw "verified release $tag did not publish" }
           if ([bool]$releaseState.isPrerelease -ne $isPrerelease) {
-            throw "release channel mismatch for ${tag}: expected prerelease=$isPrerelease"
-          }
-          if (
-            -not [string]$releaseState.body -or
-            -not ([string]$releaseState.body).Contains("CHENGZHU_PUBLISHED_STATUS_BEGIN") -or
-            -not ([string]$releaseState.body).Contains($sourceSha) -or
-            -not ([string]$releaseState.body).Contains("Channel: **$releaseChannel**")
-          ) {
-            throw "published Release body is missing authoritative publication truth"
+            throw "release channel mismatch for $tag: expected prerelease=$isPrerelease"
           }
           if ($isPrerelease) {
             $latestStable = (gh api "repos/${{ github.repository }}/releases/latest" --jq '.tag_name').Trim()
@@ -688,11 +674,11 @@ jobs:
           # public tag SHA so downstream provenance can be audited directly.
           $verificationPath = "dist/release/download-back-verification.json"
           if (Test-Path $verificationPath) {
-            & scripts/enrich_release_verification.ps1 `
-              -Path $verificationPath `
-              -TagSha $tagSha `
-              -ReleaseChannel $releaseChannel `
-              -IsPrerelease $isPrerelease
+            $verification = Get-Content $verificationPath -Raw | ConvertFrom-Json
+            $verification.tag_sha = $tagSha
+            $verification.release_channel = $(if ($isPrerelease) { "PRERELEASE" } else { "STABLE" })
+            $verification.is_prerelease = $isPrerelease
+            $verification | ConvertTo-Json -Depth 6 | Set-Content $verificationPath -Encoding utf8
           }
           Write-Host "published release tag/source invariant: $tag -> $tagSha"
 

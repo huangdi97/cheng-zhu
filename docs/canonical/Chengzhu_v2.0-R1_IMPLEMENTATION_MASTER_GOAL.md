@@ -117,7 +117,7 @@ V2_DESIGN_COMPLETE = TRUE
 V2_CONTRACT_COMPLETE = TRUE
 V2_RUNTIME_AVAILABLE = TRUE
 V2_BETA_PACKAGED_ENGINEERING_EVIDENCE = TRUE
-V2_BETA_PRERELEASE_PUBLISHED = TRUE
+V2_BETA_PRERELEASE_CANDIDATE = TRUE
 V2_PRODUCTIZED_RELEASE = FALSE
 REAL_CONVERSATION_USER_EVIDENCE_PENDING = TRUE
 PMF_PROVEN = FALSE
@@ -772,7 +772,7 @@ PR 合并后至少要有：
 
 ## Public Conversation Beta Prerelease Gate
 
-`v2.0.0-beta.2` 本次公开发布沿用以下门禁：
+`v2.0.0-beta.1` 只允许在以下条件同时成立时发布：
 
 - exact green main SHA；
 - Windows installer + portable；
@@ -788,16 +788,11 @@ PR 合并后至少要有：
 - `latest=false`；
 - GitHub Stable Latest 仍不是该 Beta tag。
 
-公开 prerelease 已于 2026-10-09 完成，允许：
+只有公开 prerelease 实际完成后，才允许：
 
 ```text
 V2_BETA_PRERELEASE_PUBLISHED = TRUE
-BETA_TAG = v2.0.0-beta.2
-BETA_SOURCE_SHA = cac605edf413ec248babf02ea9f73da708d156f8
-STABLE_LATEST = v1.4.2
 ```
-
-beta.6 已于 2026-10-12 从 exact green main/tag SHA `38a70b719b2d5b0c9e8273e6a908fed9229ab706` 公开为 GitHub Prerelease。Main CI #980 与 Release run #318 均 SUCCESS；Release 完成 Backend/Frontend/Desktop、Windows build、packaged UI evidence、clean-install、draft download-back、downloaded asset SHA256、downloaded installer replay、packaged smoke、prerelease channel、Stable Latest 保持、tag/source invariant、post-publish verification regression 与 verification artifact upload。beta.6 继承 beta.5 已发布的 schema v10–v12 Pilot Evidence Bridge、retention/auto-runtime provenance、dependency-security hardening，并进一步将 Quick Debrief、Stable Promotion Policy v6、authorized pilot workspace、privacy-minimized Session inventory、WAL/TOCTOU selected-cohort provenance、frozen independent-review seed binding 与 unique-event-per-metric sample unit enforcement纳入当前公开 prerelease。详见 `docs/releases/V2_0_0_BETA_6_PUBLICATION_PROVENANCE.md`。这些能力使真实 pilot 更可执行/可审计，但仍不证明真实用户价值、reviewer 身份/独立性或 PMF。beta.5 / beta.4 / beta.3 继续作为不可变历史发布 provenance 保留。
 
 仍不允许：
 
@@ -891,21 +886,14 @@ PMF_PROVEN = TRUE
 
 # 20. 当前下一阶段
 
-截至 2026-10-10，以下已经进入 main，不再列为未来项：
+PR #19 后，以下已经进入 main，不再列为未来项：
 
 - Windows packaged Conversation Beta evidence；
 - independent Conversation screenshot evidence；
 - local human-evaluation tooling；
-- Manual + explicit-start AUTO Screen Context；
-- desktop Conversation Share Privacy；
-- session-scoped Conversation Human Coach；
-- frozen Profile Playbooks；
-- auditable Expression Plan；
+- Manual Screen Context；
 - Conversation search/export；
-- long-lived Open Thread correctness；
-- fail-closed connector capability registry；
-- stable promotion evidence evaluator；
-- opt-in privacy-safe local Conversation reminders（只读成竹内已排期 Session，不等于 Calendar discovery）。
+- long-lived Open Thread correctness。
 
 当前下一阶段按顺序是：
 
@@ -914,12 +902,11 @@ PMF_PROVEN = TRUE
 3. 真实 Project Sync / Design Review 小规模使用；
 4. 收集 human-labeled Guidance / missed-moment / continuity evidence；
 5. 根据真实证据再决定是否继续投入：
+   - AUTO Screen Context；
    - Human Coach；
    - Private Overlay；
    - Calendar / Docs / Mail / project-tracker connectors；
    - actual external write-back；
    - Presentation / 1:1 / Client Call / Negotiation 专属行为优化。
 
-已经进入 beta.2 的 Human Coach、Share Privacy、Manual/AUTO Screen Context 不再列为“待实现”；它们下一步需要的是 dogfood / real-session evidence 与成熟度验证，而不是重复补一套 runtime。
-
-以上剩余项不是“再补几个字段就能合法完成”的纯仓库 gap：要么依赖真实用户证据，要么依赖外部系统权限/执行结果，要么属于 stable release / platform governance。
+后四类不是“源码里再补几个字段就能完成”的缺口，而是需要真实 runtime、外部权限或真实用户证据才能合法升级状态。

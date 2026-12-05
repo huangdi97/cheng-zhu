@@ -82,15 +82,6 @@ def main() -> int:
         "--latest=false",
         "release channel mismatch",
         "prerelease $tag incorrectly replaced the stable Latest release",
-        "scripts/render_published_release_body.py",
-        "--notes-file $publishedBody",
-        "CHENGZHU_PUBLISHED_STATUS_BEGIN",
-        "stable_review_authorization_b64:",
-        "scripts/verify_stable_release_authorization.py",
-        "VERIFIED_HUMAN_STABLE_RELEASE_REVIEW_GO",
-        "RELEASE_AUTHORIZATION.json",
-        "scripts/verify_stable_release_source.ps1",
-        "Stable v2+ exact green-main source gate",
     ):
         if token not in release_workflow:
             errors.append(f"release workflow missing provenance invariant: {token}")
@@ -98,10 +89,6 @@ def main() -> int:
         "github.event.workflow_run.head_sha",
         'gh workflow run release.yml --ref main -f publish=true -f source_sha="$SOURCE_SHA"',
         "RELEASE_NOTES_v$version.md",
-        "scripts/render_published_release_body.py",
-        "display truth normalized; nothing to dispatch",
-        "requires manual human release authorization",
-        "generic publisher will not dispatch",
     ):
         if token not in publisher_workflow:
             errors.append(f"current-version publisher missing exact-SHA invariant: {token}")

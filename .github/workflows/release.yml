@@ -254,6 +254,46 @@ jobs:
             }
           }
 
+      - name: Verify embedded build provenance matches candidate
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $candidate = Get-Content dist/release/CANDIDATE_BUILD_PROVENANCE.json -Raw | ConvertFrom-Json
+          $built = Get-Content build/provenance/build-provenance.json -Raw | ConvertFrom-Json
+          foreach ($field in @('contract_version','app_version','source_sha','release_channel')) {
+            if ([string]$candidate.$field -ne [string]$built.$field) { throw "embedded build provenance drift: $field" }
+          }
+          if ([string]$candidate.runtime_fingerprint.contract_version -ne [string]$built.runtime_fingerprint.contract_version) { throw "embedded runtime fingerprint contract drift" }
+          if ([string]$candidate.runtime_fingerprint.sha256 -ne [string]$built.runtime_fingerprint.sha256) { throw "embedded runtime fingerprint SHA drift" }
+          if ([string]$built.runtime_fingerprint.sha256 -ne $env:CHENGZHU_RUNTIME_FINGERPRINT_SHA256) { throw "embedded runtime fingerprint differs from release gate runtime SHA" }
+          $pythonEnvSha = [string]$built.python_environment.sha256
+          if ($pythonEnvSha -notmatch '^[0-9a-f]{64}) { throw "embedded Python environment SHA256 invalid" }
+          "CHENGZHU_PYTHON_ENVIRONMENT_SHA256=$pythonEnvSha" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Copy-Item build/provenance/build-provenance.json dist/release/BUILD_PROVENANCE.json -Force
+      - name: Stable v2+ human release authorization gate
+        if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.publish == 'true'
+        env:
+          STABLE_REVIEW_AUTHORIZATION_B64: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.stable_review_authorization_b64 || '' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content desktop/package.json -Raw | ConvertFrom-Json).version
+          New-Item -ItemType Directory -Force dist/release | Out-Null
+          python scripts/verify_stable_release_authorization.py `
+            --version $version `
+            --source-sha $env:CHENGZHU_RELEASE_SOURCE_SHA `
+            --runtime-fingerprint-sha256 $env:CHENGZHU_RUNTIME_FINGERPRINT_SHA256 `
+            --python-environment-sha256 $env:CHENGZHU_PYTHON_ENVIRONMENT_SHA256 `
+            --authorization-b64 "$env:STABLE_REVIEW_AUTHORIZATION_B64" `
+            --out dist/release/RELEASE_AUTHORIZATION.json
+          if ($LASTEXITCODE -ne 0) { throw "Stable release authorization gate failed" }
+          $authorization = Get-Content dist/release/RELEASE_AUTHORIZATION.json -Raw | ConvertFrom-Json
+          if (-not $version.Contains('-') -and [int]($version.Split('.')[0]) -ge 2) {
+            if ($authorization.status -ne 'VERIFIED_HUMAN_STABLE_RELEASE_REVIEW_GO') {
+              throw "Stable v2+ requires VERIFIED_HUMAN_STABLE_RELEASE_REVIEW_GO"
+            }
+          }
+
       - name: Packaged smoke (sidecar, fake provider, restart, persistence)
         run: |
           pip install websocket-client
@@ -416,20 +456,40 @@ jobs:
           }
           $sourceSha = $env:CHENGZHU_RELEASE_SOURCE_SHA
           if (-not $sourceSha) { throw "CHENGZHU_RELEASE_SOURCE_SHA is empty" }
-          gh release create $tag `
-            dist/release/Chengzhu-Setup-x64.exe `
-            dist/release/Chengzhu-Portable-x64.zip `
-            dist/release/SHA256SUMS.txt `
-            dist/release/LICENSE.txt `
-            dist/release/THIRD_PARTY_NOTICES.md `
-            "dist/release/RELEASE_NOTES_v$version.md" `
-            --target $sourceSha `
-            --draft `
-            --title "成竹 Chengzhu $tag" `
-            --notes-file "dist/release/RELEASE_NOTES_v$version.md"
-          $tagSha = (gh api "repos/${{ github.repository }}/git/ref/tags/$tag" --jq '.object.sha').Trim()
-          if ($tagSha -ne $sourceSha) {
-            throw "release tag $tag points to $tagSha but binaries were built from $sourceSha"
+          $isPrerelease = $version.Contains('-')
+          if (-not (Test-Path "dist/release/RELEASE_AUTHORIZATION.json")) {
+            throw "missing release authorization audit asset"
+          }
+          if ($isPrerelease) {
+            gh release create $tag `
+              dist/release/Chengzhu-Setup-x64.exe `
+              dist/release/Chengzhu-Portable-x64.zip `
+              dist/release/SHA256SUMS.txt `
+              dist/release/LICENSE.txt `
+              dist/release/THIRD_PARTY_NOTICES.md `
+              "dist/release/RELEASE_NOTES_v$version.md" `
+              dist/release/BUILD_PROVENANCE.json `
+              dist/release/RELEASE_AUTHORIZATION.json `
+              --target $sourceSha `
+              --draft `
+              --prerelease `
+              --latest=false `
+              --title "成竹 Chengzhu $tag" `
+              --notes-file "dist/release/RELEASE_NOTES_v$version.md"
+          } else {
+            gh release create $tag `
+              dist/release/Chengzhu-Setup-x64.exe `
+              dist/release/Chengzhu-Portable-x64.zip `
+              dist/release/SHA256SUMS.txt `
+              dist/release/LICENSE.txt `
+              dist/release/THIRD_PARTY_NOTICES.md `
+              "dist/release/RELEASE_NOTES_v$version.md" `
+              dist/release/BUILD_PROVENANCE.json `
+              dist/release/RELEASE_AUTHORIZATION.json `
+              --target $sourceSha `
+              --draft `
+              --title "成竹 Chengzhu $tag" `
+              --notes-file "dist/release/RELEASE_NOTES_v$version.md"
           }
           Write-Host "release tag/source invariant: $tag -> $tagSha"
 
@@ -532,6 +592,66 @@ jobs:
           if ($draftTarget -ne $sourceSha) {
             throw "refusing to publish: draft $tag targets $draftTarget but binaries were built from $sourceSha"
           }
+
+          # Re-check immediately before publication. A Stable candidate that
+          # was current/green when the job started becomes stale if main moves
+          # during the long Windows build and download-back verification.
+          & scripts/verify_stable_release_source.ps1 `
+            -Version $version `
+            -SourceSha $sourceSha
+
+          $isPrerelease = $version.Contains('-')
+          if (-not $isPrerelease -and [int]($version.Split('.')[0]) -ge 2) {
+            $authorizationPath = "dist/release/RELEASE_AUTHORIZATION.json"
+            if (-not (Test-Path $authorizationPath)) {
+              throw "Stable v2+ publish refused: RELEASE_AUTHORIZATION.json is missing"
+            }
+            $authorization = Get-Content $authorizationPath -Raw | ConvertFrom-Json
+            if ($authorization.status -ne "VERIFIED_HUMAN_STABLE_RELEASE_REVIEW_GO") {
+              throw "Stable v2+ publish refused: human Stable release review is not GO"
+            }
+            if ($authorization.version -ne $version -or $authorization.source_sha -ne $sourceSha) {
+              throw "Stable v2+ publish refused: authorization candidate drift"
+            }
+            if ([string]$authorization.runtime_fingerprint_sha256 -ne $env:CHENGZHU_RUNTIME_FINGERPRINT_SHA256) {
+              throw "Stable v2+ publish refused: authorization runtime fingerprint drift"
+            }
+            $publicBuild = Get-Content dist/release/BUILD_PROVENANCE.json -Raw | ConvertFrom-Json
+            if ([string]$publicBuild.runtime_fingerprint.sha256 -ne $env:CHENGZHU_RUNTIME_FINGERPRINT_SHA256) {
+              throw "Stable v2+ publish refused: public build provenance runtime fingerprint drift"
+            }
+            if ([string]$authorization.python_environment_sha256 -ne $env:CHENGZHU_PYTHON_ENVIRONMENT_SHA256) {
+              throw "Stable v2+ publish refused: authorization Python environment drift"
+            }
+            if ([string]$publicBuild.python_environment.sha256 -ne $env:CHENGZHU_PYTHON_ENVIRONMENT_SHA256) {
+              throw "Stable v2+ publish refused: public build Python environment drift"
+            }
+          }
+
+          # Render authoritative publication metadata before the draft becomes
+          # public. The uploaded RELEASE_NOTES asset stays byte-for-byte
+          # unchanged; only the GitHub Release display body gets a generated
+          # status block. Doing this pre-publication also works with repositories
+          # that enable immutable Releases after publish.
+          $releaseChannel = $(if ($isPrerelease) { "PRERELEASE" } else { "STABLE" })
+          $publishedBody = "dist/release/published-release-body.md"
+          $renderArgs = @(
+            "scripts/render_published_release_body.py",
+            "--input", "dist/release/RELEASE_NOTES_v$version.md",
+            "--output", $publishedBody,
+            "--tag", $tag,
+            "--source-sha", $sourceSha,
+            "--channel", $releaseChannel
+          )
+          if ($isPrerelease) {
+            $latestStableBeforePublish = (gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" --jq '.tag_name').Trim()
+            if ($latestStableBeforePublish -eq $tag) {
+              throw "prerelease draft $tag unexpectedly equals Stable Latest before publish"
+            }
+            $renderArgs += @("--stable-latest", $latestStableBeforePublish)
+          }
+          python @renderArgs
+          if ($LASTEXITCODE -ne 0) { throw "failed to render published Release body" }
 
           # Publishing the draft is the operation that materializes the git tag.
           # SemVer prereleases are public Beta artifacts, never the stable Latest.

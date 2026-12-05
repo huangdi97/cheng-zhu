@@ -117,6 +117,29 @@ export interface ConversationParticipant {
   observations: Array<Record<string, unknown>>
 }
 
+export interface ConversationBuildProvenance {
+  contract_version: 'v2.0-R1-build-provenance-1' | string
+  app_version: string
+  source_sha: string
+  release_channel: 'PRERELEASE' | 'STABLE' | string
+  runtime_fingerprint: {
+    contract_version: 'v2.0-R1-runtime-fingerprint-1' | string
+    sha256: string
+    files: number
+  }
+  python_environment: {
+    contract_version: 'v2.0-R1-python-build-environment-1' | string
+    python_version: string
+    implementation: string
+    architecture: string
+    distributions: string[]
+    distributions_count: number
+    sha256: string
+  }
+  runtime_origin: 'PACKAGED_EMBEDDED' | 'SOURCE_CHECKOUT' | string
+  claim_boundary: string
+}
+
 export interface ConversationSession {
   id: string
   space_id: string
@@ -131,6 +154,7 @@ export interface ConversationSession {
   assistance_mode: AssistanceMode
   consent_ack: boolean
   pack_id: string
+  runtime_provenance: ConversationBuildProvenance | Record<string, never>
   status: 'UPCOMING' | 'ACTIVE' | 'ENDED'
   state: { current_topic?: string; open_threads?: string[]; last_guidance_id?: string }
   created_at: number
@@ -487,6 +511,9 @@ export interface ConversationSessionContext {
   resolved_ai_behavior: ConversationResolvedAiBehavior
   processing_runtime: Partial<ConversationProcessingRuntime>
   screen_runtime: Partial<ConversationScreenRuntime>
+  connector_runtime: Partial<ConversationConnectorRuntime>
+  share_privacy_runtime: Partial<ConversationSharePrivacyRuntime>
+  runtime_provenance: ConversationBuildProvenance | Record<string, never>
   policy: ConversationSessionPolicy
   pack_digest: string
 }

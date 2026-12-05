@@ -15,7 +15,8 @@ import hashlib
 import json
 from typing import Any, Optional
 
-from services.product import conversation_screen, materials
+from services import build_provenance as runtime_build_provenance
+from services.product import conversation_connectors, conversation_integrations, conversation_screen, materials
 from services.product.future_profile import (
     AssistanceMode,
     ConversationItemState,
@@ -778,6 +779,19 @@ def freeze_pack(
         "resolved_ai_behavior": resolved_ai_behavior(_normalize_session_policy(session.get("policy"))),
         "processing_runtime": processing_runtime_status(session),
         "screen_runtime": conversation_screen.vision_runtime_status(session),
+        "connector_runtime": (
+            dict(connector_runtime)
+            if isinstance(connector_runtime, dict)
+            else conversation_integrations.resolve_session_permissions(
+                list(_normalize_session_policy(session.get("policy")).get("connector_permissions") or [])
+            )
+        ),
+        "share_privacy_runtime": (
+            dict(share_privacy_runtime)
+            if isinstance(share_privacy_runtime, dict)
+            else share_privacy_runtime_status(session)
+        ),
+        "runtime_provenance": dict(session.get("runtime_provenance") or {}),
         "policy": {
             "capture_mode": session["capture_mode"],
             "processing_mode": session["processing_mode"],
@@ -807,7 +821,26 @@ def start_session(session_id: str) -> dict[str, Any]:
     session = check["session"]
     if session["status"] == "ENDED":
         raise ValueError("已结束的会话不能重新开始")
-    pack = freeze_pack(session_id)
+    if session["status"] == "UPCOMING":
+        # Freeze the actual runtime/build identity at Session Start. Do not
+        # backfill provenance onto already-running historical Sessions after an
+        # application update.
+        runtime_provenance = runtime_build_provenance.current_build_provenance()
+        store.update("conversation_session", session_id, {
+            "runtime_provenance": runtime_provenance,
+            "updated_at": store.now(),
+        })
+        session = require_session(session_id)
+    share_runtime = share_privacy_runtime_status(session, share_privacy_runtime_proof)
+    if share_runtime["requested"] == "PRIVATE_OVERLAY" and not share_runtime["verified"]:
+        raise ValueError(
+            "PRIVATE_OVERLAY 需要桌面端在开始前确认 Electron content protection 已启用；当前 runtime proof 缺失或无效。"
+        )
+    pack = freeze_pack(
+        session_id,
+        share_privacy_runtime=share_runtime,
+        connector_runtime=check["connector_runtime"],
+    )
     ts = store.now()
     store.update("conversation_session", session_id, {"status": "ACTIVE", "started_at": session.get("started_at") or ts, "updated_at": ts})
     return {"session": require_session(session_id), "pack": pack}
@@ -945,6 +978,11 @@ def session_context(session_id: str) -> dict[str, Any]:
         "resolved_ai_behavior": payload.get("resolved_ai_behavior") or resolved_ai_behavior(_normalize_session_policy(session.get("policy"))),
         "processing_runtime": payload.get("processing_runtime") or {},
         "screen_runtime": payload.get("screen_runtime") or {},
+        "connector_runtime": payload.get("connector_runtime") or conversation_integrations.resolve_session_permissions(
+            list(_normalize_session_policy(session.get("policy")).get("connector_permissions") or [])
+        ),
+        "share_privacy_runtime": payload.get("share_privacy_runtime") or share_privacy_runtime_status(session),
+        "runtime_provenance": payload.get("runtime_provenance") or session.get("runtime_provenance") or {},
         "policy": payload.get("policy") or _normalize_session_policy(session.get("policy")),
         "pack_digest": str((pack_row or {}).get("digest") or ""),
     }

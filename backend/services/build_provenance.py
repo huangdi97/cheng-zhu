@@ -17,10 +17,10 @@ from pathlib import Path
 from typing import Any
 
 
-BUILD_PROVENANCE_CONTRACT = "v2.0-R1-build-provenance-1"
+BUILD_PROVENANCE_CONTRACT = "v2.0-R1-build-provenance-2"
 RUNTIME_FINGERPRINT_CONTRACT = "v2.0-R1-runtime-fingerprint-1"
 PYTHON_ENVIRONMENT_CONTRACT = "v2.0-R1-python-build-environment-1"
-PYTHON_ARTIFACT_PROVENANCE_CONTRACT = "v2.0-R1-python-artifact-provenance-1"
+NODE_ENVIRONMENT_CONTRACT = "v2.0-R1-node-build-environment-1"
 
 
 def _validate(value: dict[str, Any], *, origin: str) -> dict[str, Any]:
@@ -73,76 +73,39 @@ def _validate(value: dict[str, Any], *, origin: str) -> dict[str, Any]:
     if env_sha != expected_env_sha:
         raise ValueError("Python build environment SHA256 mismatch")
 
-    artifact = python_env.get("artifact_provenance")
-    validated_artifact: dict[str, Any] | None = None
-    if artifact is not None:
-        if not isinstance(artifact, dict):
-            raise ValueError("Python artifact provenance invalid")
-        if str(artifact.get("contract_version") or "") != PYTHON_ARTIFACT_PROVENANCE_CONTRACT:
-            raise ValueError("Python artifact provenance contract mismatch")
-        artifacts = artifact.get("artifacts")
-        if not isinstance(artifacts, list) or not artifacts:
-            raise ValueError("Python artifact provenance artifacts missing")
-        if int(artifact.get("artifacts_count") or -1) != len(artifacts):
-            raise ValueError("Python artifact provenance count mismatch")
-        normalized: list[dict[str, str]] = []
-        seen: set[str] = set()
-        for row in artifacts:
-            if not isinstance(row, dict):
-                raise ValueError("Python artifact provenance row invalid")
-            name = re.sub(r"[-_.]+", "-", str(row.get("name") or "").strip()).lower()
-            version_value = str(row.get("version") or "").strip()
-            filename = str(row.get("filename") or "").strip()
-            sha256 = str(row.get("sha256") or "").strip().lower()
-            if not name or not version_value or not filename.lower().endswith(".whl"):
-                raise ValueError("Python artifact provenance row metadata invalid")
-            if not re.fullmatch(r"[0-9a-f]{64}", sha256):
-                raise ValueError("Python artifact provenance row SHA256 invalid")
-            if name in seen:
-                raise ValueError("Python artifact provenance duplicate distribution")
-            seen.add(name)
-            normalized.append({
-                "name": name,
-                "version": version_value,
-                "filename": filename,
-                "sha256": sha256,
-            })
-        normalized.sort(key=lambda row: row["name"])
-        expected_artifact_sha = hashlib.sha256(
+    node_env = value.get("node_environment")
+    normalized_node_env: dict[str, Any] | None = None
+    if node_env is None:
+        if origin == "PACKAGED_EMBEDDED":
+            raise ValueError("packaged build provenance node_environment missing")
+    else:
+        if not isinstance(node_env, dict):
+            raise ValueError("build provenance node_environment invalid")
+        if str(node_env.get("contract_version") or "") != NODE_ENVIRONMENT_CONTRACT:
+            raise ValueError("Node build environment contract mismatch")
+        node_material = {
+            "node_version": str(node_env.get("node_version") or ""),
+            "npm_version": str(node_env.get("npm_version") or ""),
+            "platform": str(node_env.get("platform") or ""),
+            "architecture": str(node_env.get("architecture") or ""),
+        }
+        if not all(node_material.values()):
+            raise ValueError("Node build environment metadata missing")
+        node_sha = str(node_env.get("sha256") or "").strip().lower()
+        expected_node_sha = hashlib.sha256(
             json.dumps(
-                {"artifacts": normalized},
+                node_material,
                 ensure_ascii=False,
                 sort_keys=True,
                 separators=(",", ":"),
             ).encode("utf-8")
         ).hexdigest()
-        artifact_sha = str(artifact.get("sha256") or "").strip().lower()
-        if artifact_sha != expected_artifact_sha:
-            raise ValueError("Python artifact provenance SHA256 mismatch")
-        distribution_map: dict[str, str] = {}
-        for raw_distribution in distributions:
-            match = re.fullmatch(
-                r"(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)==(?P<version>[^\s;]+)",
-                str(raw_distribution or "").strip(),
-            )
-            if not match:
-                raise ValueError("Python build environment distribution is not exact name==version")
-            name = re.sub(r"[-_.]+", "-", match.group("name")).lower()
-            version_value = match.group("version")
-            if name in distribution_map and distribution_map[name] != version_value:
-                raise ValueError("Python build environment duplicate distribution version conflict")
-            distribution_map[name] = version_value
-        artifact_map = {row["name"]: row["version"] for row in normalized}
-        if artifact_map != distribution_map:
-            raise ValueError(
-                "Python artifact provenance set/version does not match resolved distributions"
-            )
-        validated_artifact = {
-            "contract_version": PYTHON_ARTIFACT_PROVENANCE_CONTRACT,
-            "artifacts": normalized,
-            "artifacts_count": len(normalized),
-            "sha256": artifact_sha,
-            "install_mode": "WHEEL_SHA256_PINNED",
+        if node_sha != expected_node_sha:
+            raise ValueError("Node build environment SHA256 mismatch")
+        normalized_node_env = {
+            "contract_version": NODE_ENVIRONMENT_CONTRACT,
+            **node_material,
+            "sha256": node_sha,
         }
 
     channel = str(value.get("release_channel") or "").upper()
@@ -164,8 +127,8 @@ def _validate(value: dict[str, Any], *, origin: str) -> dict[str, Any]:
             **material,
             "distributions_count": len(distributions),
             "sha256": env_sha,
-            **({"artifact_provenance": validated_artifact} if validated_artifact else {}),
         },
+        "node_environment": normalized_node_env,
         "runtime_origin": origin,
         "claim_boundary": "SOURCE_BUILD_PROVENANCE_NOT_REAL_USER_OR_BEHAVIORAL_EQUIVALENCE_PROOF",
     }
@@ -213,9 +176,18 @@ def _source_checkout_provenance() -> dict[str, Any]:
         raise RuntimeError("cannot load runtime fingerprint tool")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    node_env = None
+    try:
+        node_env = module.node_environment()
+    except Exception:
+        # Source checkout usage must not require Node merely to run the backend.
+        # Missing Node provenance keeps this runtime ineligible for packaged
+        # Stable pilot evidence; packaged builds fail closed above.
+        node_env = None
     return module.build_provenance(
         repo,
         python_environment_value=module.python_environment(Path(sys.executable)),
+        node_environment_value=node_env,
     )
 
 

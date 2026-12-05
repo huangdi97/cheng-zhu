@@ -91,98 +91,17 @@ def main() -> int:
     if not VENV.exists():
         run([args.python, "-m", "venv", str(VENV)])
     py = VENV / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-    venv_version = interpreter_version(py)
-    if venv_version != required:
-        raise RuntimeError(
-            f"existing sidecar venv uses Python {venv_version}, expected {required}; "
-            "re-run with --clean"
-        )
-    provenance_dir = ROOT / "build" / "provenance"
-    provenance_dir.mkdir(parents=True, exist_ok=True)
-    bootstrap_report = provenance_dir / "pip-bootstrap-install-report.json"
-    runtime_report = provenance_dir / "pip-runtime-install-report.json"
-    for report in (bootstrap_report, runtime_report):
-        if report.exists():
-            report.unlink()
+    run([str(py), "-m", "pip", "install", "--upgrade", "pip", "--quiet"])
+    run([str(py), "-m", "pip", "install", "-r", "backend/requirements.txt", "pyinstaller>=6.10,<7", "--quiet"])
 
-    stable_bootstrap = _existing_file_from_env("CHENGZHU_STABLE_PYTHON_BOOTSTRAP_REQUIREMENTS")
-    stable_runtime = _existing_file_from_env("CHENGZHU_STABLE_PYTHON_RUNTIME_REQUIREMENTS")
-    if bool(stable_bootstrap) != bool(stable_runtime):
-        raise RuntimeError("Stable Python hash replay requires both bootstrap and runtime requirement files")
-
-    common_install = [
-        "--no-cache-dir",
-        "--only-binary",
-        ":all:",
-    ]
-    if stable_bootstrap and stable_runtime:
-        run([
-            str(py), "-m", "pip", "install",
-            "--force-reinstall",
-            "--require-hashes",
-            *common_install,
-            "--report", str(bootstrap_report),
-            "-r", str(stable_bootstrap),
-            "--quiet",
-        ])
-        run([
-            str(py), "-m", "pip", "install",
-            "--require-hashes",
-            *common_install,
-            "--report", str(runtime_report),
-            "-r", str(stable_runtime),
-            "--quiet",
-        ])
-    else:
-        # Force a network-resolved pip wheel into the report as well.  The
-        # final artifact provenance must cover every distribution in pip freeze,
-        # including the build installer itself.
-        run([
-            str(py), "-m", "pip", "install",
-            "--upgrade",
-            "--force-reinstall",
-            *common_install,
-            "--report", str(bootstrap_report),
-            "pip",
-            "--quiet",
-        ])
-        run([
-            str(py), "-m", "pip", "install",
-            *common_install,
-            "--report", str(runtime_report),
-            "-r", "backend/requirements.txt",
-            "pyinstaller>=6.10,<7",
-            "--quiet",
-        ])
-
-    provenance_path = provenance_dir / "build-provenance.json"
-    python_env = runtime_fingerprint.python_environment(
-        py,
-        install_report_paths=[bootstrap_report, runtime_report],
-        require_artifact_provenance=True,
-    )
-    expected_env_sha = str(
-        os.environ.get("CHENGZHU_EXPECTED_PYTHON_ENVIRONMENT_SHA256") or ""
-    ).strip().lower()
-    if expected_env_sha and python_env["sha256"] != expected_env_sha:
-        raise RuntimeError(
-            "resolved sidecar Python environment does not match the Stable pilot baseline: "
-            f"{python_env['sha256']} != {expected_env_sha}"
-        )
-    expected_artifact_sha = str(
-        os.environ.get("CHENGZHU_EXPECTED_PYTHON_ARTIFACT_PROVENANCE_SHA256") or ""
-    ).strip().lower()
-    artifact = python_env.get("artifact_provenance") or {}
-    artifact_sha = str(artifact.get("sha256") or "").strip().lower()
-    if expected_artifact_sha and artifact_sha != expected_artifact_sha:
-        raise RuntimeError(
-            "resolved sidecar Python artifacts do not match the Stable pilot baseline: "
-            f"{artifact_sha or 'MISSING'} != {expected_artifact_sha}"
-        )
+    provenance_path = ROOT / "build" / "provenance" / "build-provenance.json"
+    python_env = runtime_fingerprint.python_environment(py)
+    node_env = runtime_fingerprint.node_environment()
     provenance = runtime_fingerprint.build_provenance(
         ROOT,
         exact_source_sha=(os.environ.get("CHENGZHU_RELEASE_SOURCE_SHA") or None),
         python_environment_value=python_env,
+        node_environment_value=node_env,
     )
     runtime_fingerprint.write_json(provenance_path, provenance)
     print(
@@ -191,18 +110,7 @@ def main() -> int:
         provenance["source_sha"],
         provenance["runtime_fingerprint"]["sha256"],
         provenance["python_environment"]["sha256"],
-        provenance["python_environment"]["artifact_provenance"]["sha256"],
-        flush=True,
-    )
-
-    env = dict(os.environ)
-    if args.with_local_asr:
-        env["CHENGZHU_SIDECAR_LOCAL_ASR"] = "1"
-    else:
-        env.pop("CHENGZHU_SIDECAR_LOCAL_ASR", None)
-    print(
-        "sidecar local ASR:",
-        "bundled" if args.with_local_asr else "excluded (slim; external streaming ASR unaffected)",
+        provenance["node_environment"]["sha256"],
         flush=True,
     )
 

@@ -551,11 +551,21 @@ reviewed output evidence
 | 能力 | 当前状态 | 为什么不伪装 |
 | --- | --- | --- |
 | Conversation Manual Screen Context | RUNTIME_AVAILABLE | 独立 Conversation namespace；单次用户触发；raw image 不持久化；提取文本为 OBSERVED_NOT_CONFIRMED；vision route/fingerprint 冻结并受 processing policy 约束 |
-| Conversation AUTO Screen Context | BLOCKED | 连续/自动第三方屏幕采集尚无独立 disclosure / off-the-record / runtime evidence |
-| Conversation Human Coach | BLOCKED | 需要独立 policy / disclosure / runtime evidence |
-| Conversation Private Overlay / Share Privacy | BLOCKED | 需要 presenter-visible control 与 Conversation namespace |
-| Calendar / Mail / Docs / project tracker connector | NOT WIRED | external dependency；不能用 placeholder 伪装 |
-| External task/email/issue write-back execution | NOT WIRED | 当前只有 reviewed local drafts |
+| Conversation AUTO Screen Context | RUNTIME_AVAILABLE | policy 允许 ≠ 自动启动；Live 二次显式 start；ACTIVE/OFF THE RECORD 可见；consent/transparency user-report gate；同帧去重/限频/连续错误 fail-stop；raw image 不持久化；frozen vision route；Session/Space lifecycle 强制 stop |
+| Conversation Human Coach | RUNTIME_AVAILABLE | Conversation-specific session kind/target + frozen HUMAN_ALLOWED policy + transparency gate + per-field permissions + helper-side session scoping + Interview Resume/JD isolation + advice-only audit + lifecycle revoke；beta.2 public prerelease / real-session evidence 仍是独立发布/用户证据门禁 |
+| Conversation Private Overlay / Share Privacy | RUNTIME_AVAILABLE_DESKTOP | 复用 Electron `setContentProtection`，但由 Conversation Session Policy 显式请求；Start 前临时启用并验证 runtime proof，Pack 冻结 verified state，Live 显示 ACTIVE/UNKNOWN，End 后恢复会话前全局默认；Web fallback fail-closed；best-effort only，不声称安全/隐身/不可检测 |
+| Connector capability contract / registry | RUNTIME_AVAILABLE · NO PROVIDER BY DEFAULT | capability registry 默认空且 fail-closed；只回答 capability truth |
+| Local scheduled Conversation reminder | RUNTIME_AVAILABLE_DESKTOP | 只读取 Chengzhu 内手工排期的 UPCOMING Session；用户显式 opt-in；默认提前 10 分钟；通知不泄露 Session/Space 标题；点击进入对应 Space Prepare；不等于 Calendar connector |
+| External Integration Boundary | RUNTIME_AVAILABLE | PR #61 已合入 main：schema v9、opaque credential ref、CONNECTED account、Space-scoped immutable snapshot、canonical hash、per-capability cursor、exact grant、retention/export、Execution Request / audit、UNKNOWN_OUTCOME reconciliation |
+| GitHub project tracker / issue provider | RUNTIME_AVAILABLE_OPT_IN · REAL ACCOUNT EVIDENCE PENDING | 首个真实 REST adapter：project.read + issue.create；默认不注册，需 CHENGZHU_GITHUB_CONNECTOR_ENABLE=1；token 仅经 env credential reference 解析；没有真实账户连接/外部 action evidence 前不得宣称 GITHUB_ACCOUNT_CONNECTED |
+| Google Calendar provider | RUNTIME_AVAILABLE_OPT_IN · REAL ACCOUNT EVIDENCE PENDING | read-only `calendar.read` concrete adapter；native sync token + 410 reset；immutable revision audit；latest-revision import；upstream drift 可见；默认关闭；没有真实 Google account replay 前不得声明 account connected |
+| Google Drive / Docs provider | RUNTIME_AVAILABLE_OPT_IN · REAL ACCOUNT EVIDENCE PENDING | read-only `docs.read` concrete adapter；显式 folder FULL_TARGET_REFRESH；Docs/Slides text export、Sheets first-sheet CSV partial truth、binary metadata-only truth；默认关闭；没有真实 Google account replay 前不得声明 account connected |
+| Gmail send-only provider | RUNTIME_AVAILABLE_OPT_IN · REAL ACCOUNT / OAUTH VERIFICATION EVIDENCE PENDING | 只实现 reviewed `email.send`；OIDC identity = `openid + email`，mailbox scope = `gmail.send`；不实现 mail.read/inbox sync；`gmail.send` 属 Google Sensitive scope，公共/稳定 provider 仍需适用的 OAuth app verification；没有真实 Gmail account replay 前不得声明邮件已发出 |
+| Microsoft To Do provider | RUNTIME_AVAILABLE_OPT_IN · REAL ACCOUNT EVIDENCE PENDING | 只实现 reviewed `task.create`；delegated `Tasks.ReadWrite`；opaque env credential；default/显式 task-list target；无 Outlook/Calendar/Files/read sync；没有真实 Microsoft account replay 前不得宣称真实 Task 已创建 |
+| Local Markdown / Obsidian Decision Log provider | RUNTIME_AVAILABLE_OPT_IN · LOCAL EVIDENCE | reviewed `decision_log.write` concrete adapter；root 只经 env ref 解析；relative .md only；symlink/root-escape fail-closed；atomic replace + execution marker idempotency；不读取 vault |
+| MCP provider | NOT CONFIGURED | capability contract 已定义；没有 concrete adapter/auth/account/runtime evidence 就不能宣称可用 |
+| Reviewed write-back execution boundary | RUNTIME_AVAILABLE | reviewed Draft → exact connection → Execution Request → second Execute → provider result；GitHub `issue.create`、Gmail `email.send`、Microsoft To Do `task.create` 与 Local Markdown `decision_log.write` 均有 concrete adapter；UNKNOWN_OUTCOME 仍只能经 provider-side reconciliation |
+| Real external action evidence | NOT AVAILABLE | 只有 provider 真连接并返回 SUCCEEDED 后才能形成；mock/FakeAdapter 只证明边界逻辑 |
 | 自动 participant chat notice / watermark | NOT WIRED | 当前只记录 user transparency plan |
 | Organization / shared team truth registry | FUTURE | 必须在个人 v2 真实验证后再做 |
 | Native interactive Windows BrowserWindow visual acceptance | EXTERNAL EVIDENCE GATE | hosted runner 可诚实 fallback；真实 `BrowserWindow.capturePage()` / human visual acceptance 仍需本机交互桌面 replay，见 GitHub issue #34 |
@@ -830,3 +840,115 @@ REAL_GOOGLE_ACCOUNT_EVIDENCE_PENDING = TRUE
 
 工程证据允许证明 adapter / fake transport / pagination / cursor / immutable snapshot / product flow；没有真实 Google OAuth/account 时不得声明真实 Calendar 已连接或真实 event 已同步。
 
+## Google Drive read-only provider closure · 2026-10-10
+
+当前 branch 新增第三个 concrete Conversation provider：
+
+```text
+GOOGLE_DRIVE_ADAPTER_CODE = TRUE
+DOCS_READ_ONLY = TRUE
+EXPLICIT_FOLDER_TARGET = TRUE
+FULL_TARGET_REFRESH = TRUE
+COMPLETE_PAGINATION = TRUE
+IMMUTABLE_DOCUMENT_SNAPSHOT = TRUE
+DOCS_SLIDES_TEXT_EXPORT = TRUE
+SHEETS_FIRST_SHEET_PARTIAL_TRUTH = TRUE
+BINARY_METADATA_ONLY_TRUTH = TRUE
+DRIVE_WRITE = FALSE
+REAL_GOOGLE_DRIVE_ACCOUNT_EVIDENCE_PENDING = TRUE
+```
+
+工程证据只证明 adapter / fake transport / folder target / pagination / export semantics / immutable snapshot / product flow；没有真实 Google OAuth/account replay 时不得声明真实 Drive 已连接或真实文档已同步。
+
+## Gmail send-only provider closure · 2026-10-10
+
+当前 branch 新增第四个 concrete Conversation provider，也是第二个真实 write adapter：
+
+```text
+GOOGLE_MAIL_ADAPTER_CODE = TRUE
+EMAIL_SEND_ONLY = TRUE
+OIDC_IDENTITY_SCOPES = openid + email
+GMAIL_SCOPE = gmail.send
+MAIL_READ = FALSE
+INBOX_SYNC = FALSE
+SINGLE_EXPLICIT_RECIPIENT = TRUE
+REVIEWED_TWO_STEP_EXECUTION = TRUE
+PROVIDER_SIDE_IDEMPOTENCY = FALSE
+AMBIGUOUS_OUTCOME = UNKNOWN_OUTCOME
+REAL_GMAIL_ACCOUNT_EVIDENCE_PENDING = TRUE
+```
+
+工程证据只证明 adapter / fake transport / OIDC identity contract / RFC message construction / reviewed execution / failure ambiguity / product flow。没有真实 Google OAuth/account replay 时不得声明真实 Gmail 已连接或真实邮件已发出。
+
+另外，`gmail.send` 的 Google Sensitive-scope OAuth verification 是独立 public-release gate；本 PR 不伪造该审批状态。
+
+## Microsoft To Do task-create provider closure · 2026-10-10
+
+当前 branch 新增第五个 concrete Conversation provider，也是第三个真实 write adapter：
+
+```text
+MICROSOFT_TODO_ADAPTER_CODE = TRUE
+TASK_CREATE_ONLY = TRUE
+DELEGATED_PERMISSION = Tasks.ReadWrite
+OUTLOOK_MAIL = FALSE
+OUTLOOK_CALENDAR = FALSE
+ONEDRIVE = FALSE
+TASK_READ_SYNC = FALSE
+REVIEWED_TWO_STEP_EXECUTION = TRUE
+DEFAULT_OR_EXPLICIT_LIST_TARGET = TRUE
+PROVIDER_SIDE_IDEMPOTENCY = FALSE
+AMBIGUOUS_OUTCOME = UNKNOWN_OUTCOME
+REAL_MICROSOFT_ACCOUNT_EVIDENCE_PENDING = TRUE
+```
+
+工程证据只证明 adapter / fake transport / least-privilege scope / list target resolution / reviewed execution / failure ambiguity / product flow。没有真实 Microsoft delegated token/account replay 时不得声明真实 Microsoft To Do 已连接或真实 Task 已创建。
+
+
+
+## Local Markdown Decision Log provider closure · 2026-10-11
+
+当前新增第六个 concrete Conversation provider，并关闭最后一种 DraftAction 的 provider execution 空洞：
+
+```text
+LOCAL_MARKDOWN_DECISION_LOG_ADAPTER_CODE = TRUE
+DECISION_LOG_WRITE_ONLY = TRUE
+LOCAL_ROOT_FROM_ENV_REFERENCE = TRUE
+ROOT_PATH_NOT_PERSISTED = TRUE
+RELATIVE_MD_TARGET_ONLY = TRUE
+SYMLINK_AND_ROOT_ESCAPE_GUARD = TRUE
+ATOMIC_REPLACE = TRUE
+PROVIDER_LEVEL_MARKER_IDEMPOTENCY = TRUE
+VAULT_READ = FALSE
+GENERIC_FILESYSTEM_ACCESS = FALSE
+```
+
+该 provider 不需要云账号，因此不存在“真实账号 OAuth replay”门槛；但它仍要求用户本机显式 opt-in、真实可写 root、APPROVED Decision Log Draft 与第二次显式 Execute。工程测试只证明 provider/runtime 边界，不提升 v2 stable / real-user / PMF 状态。
+
+---
+
+## 2026-10-11 本地全量收口结论（Local Full Closure）
+
+完整事实见 [`docs/evidence/V2_LOCAL_FULL_CLOSURE_2026-10-11.md`](../evidence/V2_LOCAL_FULL_CLOSURE_2026-10-11.md)。
+基线 = `origin/main c581c0d764cf6dd4f59a254957b90dd7eb409f45`，分支
+`chore/v2-local-full-closure-2026-10-11`，在隔离 worktree 中执行（原 checkout 未被改动）。
+
+```text
+V2_DESIGN_COMPLETE      = TRUE
+V2_CONTRACT_COMPLETE    = TRUE
+V2_RUNTIME_AVAILABLE    = TRUE
+V2_ENGINEERING_EVIDENCE = TRUE   (backend 1337 passed · frontend 428 passed · desktop 38 passed ·
+                                  Playwright 65 + visual + a11y · e2e smoke · packaged smoke ·
+                                  migration matrix additive · secret scan 0 blocking)
+V2_PACKAGED_WINDOWS     = TRUE   (installer + portable 重新构建 + SHA256SUMS +
+                                  clean-install replay，PATH 中无 Python/Node)
+V2_CONNECTOR_RUNTIME    = PARTIAL (GitHub 真实账号 replay PASS；Google Calendar / Drive /
+                                  Gmail / Microsoft To Do = BLOCKED_ACCOUNT，本机无凭据)
+V2_PRODUCTIZED_RELEASE  = FALSE  (只有 prerelease；stable promotion 需要真实用户证据)
+REAL_USER_VALIDATED     = FALSE  (BLOCKED_HUMAN_EVIDENCE · PMF_PROVEN = FALSE)
+```
+
+收口期间发现并修复三个真实缺陷：打包版 Windows 应用因 `build.files` 漏掉 `overlayLayout.js`
+而完全无法启动（已修复 + packaging 回归测试）；grounded retrieval 把 `3 days` 错误命中到
+`30 days`（已修复 + 4 组判别 token 回归测试）；一个负载相关的单元测试假红（按真实契约修正同步条件）。
+
+建议下一版：`v2.0.0-beta.3` prerelease 候选，不声明 stable。

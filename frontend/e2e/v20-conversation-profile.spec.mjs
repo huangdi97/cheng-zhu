@@ -815,6 +815,1356 @@ test.describe('v2.0 Conversation Profile', () => {
   })
 
 
+  test('AUTO Screen Context requires explicit Live start and supports Off the record without raw image persistence', async ({ context, page }) => {
+    const base = mocks()
+    let autoStatus = {
+      active: false,
+      session_id: '',
+      owns_requested_session: false,
+      paused: false,
+      interval_seconds: 30,
+      region: 'configured',
+      last_capture_at: null,
+      last_error: '',
+      consecutive_errors: 0,
+      raw_image_persisted: false,
+      explicit_start_required: true,
+    }
+    let observations = []
+
+    const autoScreen = async (pathname, method, request) => {
+      if (pathname === `/api/product/conversation/sessions/${SESSION.id}` && method === 'GET') {
+        return { ...SESSION, policy: { ...SESSION.policy, screen_context: 'AUTO' } }
+      }
+      if (pathname === `/api/product/conversation/sessions/${SESSION.id}/context` && method === 'GET') {
+        const original = await base(pathname, method, request)
+        return {
+          ...original,
+          policy: { ...SESSION.policy, screen_context: 'AUTO' },
+          screen_runtime: {
+            mode: 'AUTO',
+            available: true,
+            route: 'LOCAL',
+            model_name: 'local-vision',
+            model_id: 'vision-local',
+            fingerprint: 'vision-auto-fp',
+            raw_image_persisted: false,
+            auto_requires_explicit_start: true,
+            auto_default_interval_seconds: 30,
+            blockers: [],
+          },
+        }
+      }
+      if (pathname === `/api/product/conversation/sessions/${SESSION.id}/screen-context` && method === 'GET') {
+        return { items: observations }
+      }
+      if (pathname === `/api/product/conversation/sessions/${SESSION.id}/screen-context/auto` && method === 'GET') {
+        return autoStatus
+      }
+      if (pathname === `/api/product/conversation/sessions/${SESSION.id}/screen-context/auto/start` && method === 'POST') {
+        const body = request.postDataJSON()
+        autoStatus = {
+          ...autoStatus,
+          active: true,
+          session_id: SESSION.id,
+          owns_requested_session: true,
+          paused: false,
+          interval_seconds: body.interval_seconds,
+          region: body.region,
+          last_capture_at: 5,
+          last_error: '',
+        }
+        observations = [{
+          id: 'csc-auto-e2e',
+          space_id: SPACE.id,
+          session_id: SESSION.id,
+          capture_mode: 'AUTO',
+          region: body.region === 'configured' ? 'left_half' : body.region,
+          text: '自动观察：rollback owner = Alex；版本 v2。',
+          image_hash: 'autoabcdef1234567890',
+          vision_model: 'vision-local',
+          vision_route: 'LOCAL',
+          vision_fingerprint: 'vision-auto-fp',
+          source: 'LOCAL_SCREEN_CAPTURE',
+          created_at: 5,
+        }]
+        return autoStatus
+      }
+      if (pathname === `/api/product/conversation/sessions/${SESSION.id}/screen-context/auto/pause` && method === 'POST') {
+        autoStatus = { ...autoStatus, paused: true }
+        return autoStatus
+      }
+      if (pathname === `/api/product/conversation/sessions/${SESSION.id}/screen-context/auto/resume` && method === 'POST') {
+        autoStatus = { ...autoStatus, paused: false }
+        return autoStatus
+      }
+      if (pathname === `/api/product/conversation/sessions/${SESSION.id}/screen-context/auto/stop` && method === 'POST') {
+        autoStatus = { ...autoStatus, active: false, session_id: '', owns_requested_session: false, paused: false }
+        return autoStatus
+      }
+      return base(pathname, method, request)
+    }
+
+    await installMocks(context, {
+      messages: COMMON_WS_BOOTSTRAP,
+      localStorage: { 'ia-color-scheme': 'vscode-light-plus', 'chengzhu-product-profile': 'conversation' },
+      apiOverrides: autoScreen,
+    })
+    await page.goto(`/#/conversation/live/${SESSION.id}`)
+    await expect(page.getByTestId('conversation-screen-context-auto')).toBeVisible()
+    await expect(page.getByText('NOT STARTED', { exact: true })).toBeVisible()
+    await expect(page.getByText(/不会随会话自动启动/)).toBeVisible()
+    await expect(page.locator('body')).not.toContainText('data:image/')
+
+    await page.getByRole('button', { name: '开始自动屏幕上下文' }).click()
+    await expect(page.getByText('ACTIVE', { exact: true })).toBeVisible()
+    await expect(page.getByText('自动观察：rollback owner = Alex；版本 v2。')).toBeVisible()
+    await expect(page.getByText('OBSERVED_NOT_CONFIRMED')).toBeVisible()
+
+    await page.getByRole('button', { name: 'Off the record' }).click()
+    await expect(page.getByText('OFF THE RECORD', { exact: true })).toBeVisible()
+    await page.getByRole('button', { name: '恢复自动观察' }).click()
+    await expect(page.getByText('ACTIVE', { exact: true })).toBeVisible()
+
+    await page.getByRole('button', { name: '停止 AUTO' }).click()
+    await expect(page.getByText('NOT STARTED', { exact: true })).toBeVisible()
+    await expect(page.getByText(/raw image NOT STORED/)).toBeVisible()
+    await expect(page.locator('body')).not.toContainText('data:image/')
+  })
+
+
+  test('External Context stays fail-closed when catalog exists but no real adapter/account exists', async ({ context, page }) => {
+    await installMocks(context, {
+      messages: COMMON_WS_BOOTSTRAP,
+      localStorage: { 'ia-color-scheme': 'vscode-light-plus', 'chengzhu-product-profile': 'conversation' },
+      apiOverrides: mocks(),
+    })
+    await page.goto(`/#/conversation/spaces/${SPACE.id}/prepare`)
+    const external = page.getByTestId('conversation-external-context')
+    await expect(external).toBeVisible()
+    await expect(external.getByText('0 CONNECTED')).toBeVisible()
+    await expect(external.getByText('Google Calendar · not configured')).toBeVisible()
+    await expect(external.getByText('Model Context Protocol · not configured')).toBeVisible()
+    await expect(external.getByText(/当前没有 connector account/)).toBeVisible()
+    await page.getByRole('button', { name: '生成本场并检查' }).click()
+    await expect(page.getByText('External Snapshots 0/0')).toBeVisible()
+    await expect(page.getByText('Connectors 0/0')).toBeVisible()
+  })
+
+
+  test('Google Calendar read-only provider discovers a future event and explicitly imports Next Session', async ({ context, page }) => {
+    const base = mocks()
+    let connection = null
+    let createBody = null
+    let syncBody = null
+    let synced = false
+    let scheduled = false
+    const eventStart = Date.now() / 1000 + 7200
+    const snapshot = {
+      id: 'ccs-gcal-next',
+      connection_id: 'ccn-gcal',
+      space_id: SPACE.id,
+      capability: 'calendar.read',
+      external_kind: 'CALENDAR_EVENT',
+      external_id: 'primary:evt-next',
+      title: 'Calendar Architecture Review',
+      excerpt: 'Review rollout and rollback owner.',
+      content_hash: 'sha256:gcal-next',
+      source_url: 'https://calendar.google.com/calendar/event',
+      occurred_at: eventStart,
+      visibility: 'PRIVATE',
+      metadata: { calendar_id: 'primary', event_id: 'evt-next', status: 'confirmed', cancelled: false },
+      created_at: 2,
+    }
+    const calendarSession = {
+      ...SESSION,
+      id: 'cv-calendar-next',
+      title: snapshot.title,
+      scheduled_at: eventStart,
+      started_at: null,
+      ended_at: null,
+      status: 'UPCOMING',
+      source_calendar_event: {
+        snapshot_id: snapshot.id,
+        provider_id: 'GOOGLE_CALENDAR',
+        connection_id: 'ccn-gcal',
+        external_id: snapshot.external_id,
+        content_hash: snapshot.content_hash,
+        calendar_id: 'primary',
+        event_id: 'evt-next',
+        imported_at: 3,
+      },
+      state: { ...SESSION.state, calendar_imported: true },
+    }
+    await installMocks(context, {
+      messages: COMMON_WS_BOOTSTRAP,
+      localStorage: { 'ia-color-scheme': 'vscode-light-plus', 'chengzhu-product-profile': 'conversation' },
+      apiOverrides: async (pathname, method, request) => {
+        if (pathname === '/api/product/conversation/integrations/catalog') return {
+          items: [{
+            provider_id: 'GOOGLE_CALENDAR',
+            label: 'Google Calendar',
+            capabilities: ['calendar.read'],
+            read_capabilities: ['calendar.read'],
+            write_capabilities: [],
+            external_kinds: ['CALENDAR_EVENT'],
+            provider_scopes: { 'calendar.read': 'https://www.googleapis.com/auth/calendar.events.readonly' },
+            sync: 'NATIVE_SYNC_TOKEN',
+            setup: {
+              runtime_opt_in_env: 'CHENGZHU_GOOGLE_CALENDAR_CONNECTOR_ENABLE=1',
+              credential_ref_format: 'provider:google-calendar:env:<ENV_VAR>',
+              read_target: 'calendar_id (default primary)',
+              secret_storage: 'PROCESS_ENV_ONLY',
+              write_support: 'NONE',
+            },
+            adapter_available: true,
+          }],
+        }
+        if (pathname === '/api/product/conversation/integrations/connections' && method === 'GET') return { items: connection ? [connection] : [] }
+        if (pathname === '/api/product/conversation/integrations/connections' && method === 'POST') {
+          createBody = request.postDataJSON()
+          connection = {
+            id: 'ccn-gcal',
+            provider_id: 'GOOGLE_CALENDAR',
+            display_name: createBody.display_name,
+            status: 'DISCONNECTED',
+            auth_mode: 'OPAQUE_REFERENCE',
+            granted_capabilities: ['calendar.read'],
+            provider_scopes: ['https://www.googleapis.com/auth/calendar.events.readonly'],
+            account_hint: createBody.account_hint,
+            sync_cursor: '',
+            sync_cursors: {},
+            last_sync_at: null,
+            last_error: '',
+            created_at: 1,
+            updated_at: 1,
+            credential_ref_present: true,
+            adapter_available: true,
+          }
+          return connection
+        }
+        if (pathname === '/api/product/conversation/integrations/connections/ccn-gcal/verify' && method === 'POST') {
+          connection = { ...connection, status: 'CONNECTED', updated_at: 2 }
+          return connection
+        }
+        if (pathname === '/api/product/conversation/integrations/connections/ccn-gcal/sync' && method === 'POST') {
+          syncBody = request.postDataJSON()
+          synced = true
+          connection = { ...connection, sync_cursors: { 'calendar.read': 'sync-token-1' }, sync_cursor: 'sync-token-1', last_sync_at: 2 }
+          return { connection, snapshots: [snapshot] }
+        }
+        if (pathname === `/api/product/conversation/spaces/${SPACE.id}/connector-snapshots`) return { items: synced ? [snapshot] : [] }
+        if (pathname === `/api/product/conversation/spaces/${SPACE.id}/calendar-snapshots/${snapshot.id}/schedule` && method === 'POST') {
+          scheduled = true
+          return { session: calendarSession, snapshot_selected: true, created: true }
+        }
+        if (pathname === `/api/product/conversation/spaces/${SPACE.id}` && method === 'GET' && scheduled) {
+          const result = await base(pathname, method, request)
+          return {
+            ...result,
+            sessions: [calendarSession, ...(result.sessions ?? [])],
+            next_session: calendarSession,
+            selected_connector_snapshot_ids: [snapshot.id],
+          }
+        }
+        return base(pathname, method, request)
+      },
+    })
+
+    await page.goto(`/#/conversation/spaces/${SPACE.id}/prepare`)
+    const setup = page.getByTestId('google-calendar-connector-setup')
+    await expect(setup).toBeVisible()
+    await expect(setup.getByText(/read-only discovery/)).toBeVisible()
+    await expect(page.locator('input[type="password"]')).toHaveCount(0)
+    await page.getByLabel('Google Calendar token 环境变量名').fill('MY_GCAL_TOKEN')
+    await page.getByLabel('Google Calendar 默认 calendar id').fill('primary')
+    await page.getByRole('button', { name: '创建 Calendar 连接元数据' }).click()
+
+    expect(createBody.credential_ref).toBe('provider:google-calendar:env:MY_GCAL_TOKEN')
+    expect(createBody.granted_capabilities).toEqual(['calendar.read'])
+    expect(createBody.account_hint).toBe('primary')
+    expect(JSON.stringify(createBody)).not.toContain('ya29.')
+
+    await page.getByRole('button', { name: '验证连接' }).click()
+    await expect(page.getByText('CONNECTED', { exact: true })).toBeVisible()
+    await page.getByLabel('Google Calendar Sync calendar id Google Calendar · primary').fill('primary')
+    await page.getByRole('button', { name: 'Sync read-only snapshot' }).click()
+
+    expect(syncBody.capabilities).toEqual(['calendar.read'])
+    expect(syncBody.query).toEqual({ calendar_id: 'primary' })
+    expect(syncBody.limit).toBe(500)
+    await expect(page.getByText('Calendar Architecture Review')).toBeVisible()
+    await expect(page.getByText(/CALENDAR_EVENT · calendar.read/)).toBeVisible()
+    await page.getByRole('button', { name: '作为下一场' }).click()
+    await expect(page.getByText(/Calendar event 已显式导入/)).toBeVisible()
+
+    // Importing from Prepare is a write to Space/session state, not a tab-control
+    // contract. Re-enter Overview through the product route and verify the
+    // user-visible Next Session truth instead of coupling this provider test
+    // to the Tabs component's internal role.
+    await page.goto(`/#/conversation/spaces/${SPACE.id}/overview`)
+    await expect(page.getByTestId('conversation-space')).toBeVisible()
+    await expect(page.getByText('Next Session')).toBeVisible()
+    await expect(page.getByText('Calendar Architecture Review')).toBeVisible()
+  })
+
+
+  test('Google Drive read-only provider syncs an explicit folder into immutable DOCUMENT context', async ({ context, page }) => {
+    const base = mocks()
+    let connection = null
+    let createBody = null
+    let syncBody = null
+    let synced = false
+    let selectedBody = null
+    let selectedConnectorSnapshotIds = []
+    const snapshot = {
+      id: 'ccs-drive-doc',
+      connection_id: 'ccn-drive',
+      space_id: SPACE.id,
+      capability: 'docs.read',
+      external_kind: 'DOCUMENT',
+      external_id: 'doc-architecture',
+      title: 'Architecture Brief',
+      excerpt: 'Architecture says rollback owner is Alex and migration uses v2.',
+      content_hash: 'sha256:drive-doc',
+      source_url: 'https://drive.google.com/document/d/doc-architecture/edit',
+      occurred_at: 3,
+      visibility: 'PRIVATE',
+      metadata: {
+        folder_id: 'folder-architecture',
+        file_id: 'doc-architecture',
+        mime_type: 'application/vnd.google-apps.document',
+        content_available: true,
+        export_mime: 'text/plain',
+        content_scope: 'FULL_TEXT_EXPORT',
+        partial_content: false,
+      },
+      is_latest_revision: true,
+      latest_snapshot_id: 'ccs-drive-doc',
+      created_at: 3,
+    }
+
+    await installMocks(context, {
+      messages: COMMON_WS_BOOTSTRAP,
+      localStorage: { 'ia-color-scheme': 'vscode-light-plus', 'chengzhu-product-profile': 'conversation' },
+      apiOverrides: async (pathname, method, request) => {
+        if (pathname === '/api/product/conversation/integrations/catalog') return {
+          items: [{
+            provider_id: 'GOOGLE_DRIVE',
+            label: 'Google Drive / Docs',
+            capabilities: ['docs.read'],
+            read_capabilities: ['docs.read'],
+            write_capabilities: [],
+            external_kinds: ['DOCUMENT'],
+            provider_scopes: { 'docs.read': 'https://www.googleapis.com/auth/drive.readonly' },
+            sync: 'FULL_TARGET_REFRESH',
+            setup: {
+              runtime_opt_in_env: 'CHENGZHU_GOOGLE_DRIVE_CONNECTOR_ENABLE=1',
+              credential_ref_format: 'provider:google-drive:env:<ENV_VAR>',
+              read_target: 'folder_id (default root)',
+              secret_storage: 'PROCESS_ENV_ONLY',
+              write_support: 'NONE',
+            },
+            adapter_available: true,
+          }],
+        }
+        if (pathname === '/api/product/conversation/integrations/connections' && method === 'GET') return { items: connection ? [connection] : [] }
+        if (pathname === '/api/product/conversation/integrations/connections' && method === 'POST') {
+          createBody = request.postDataJSON()
+          connection = {
+            id: 'ccn-drive',
+            provider_id: 'GOOGLE_DRIVE',
+            display_name: createBody.display_name,
+            status: 'DISCONNECTED',
+            auth_mode: 'OPAQUE_REFERENCE',
+            granted_capabilities: ['docs.read'],
+            provider_scopes: ['https://www.googleapis.com/auth/drive.readonly'],
+            account_hint: createBody.account_hint,
+            sync_cursor: '',
+            sync_cursors: {},
+            last_sync_at: null,
+            last_error: '',
+            created_at: 1,
+            updated_at: 1,
+            credential_ref_present: true,
+            adapter_available: true,
+          }
+          return connection
+        }
+        if (pathname === '/api/product/conversation/integrations/connections/ccn-drive/verify' && method === 'POST') {
+          connection = { ...connection, status: 'CONNECTED', updated_at: 2 }
+          return connection
+        }
+        if (pathname === '/api/product/conversation/integrations/connections/ccn-drive/sync' && method === 'POST') {
+          syncBody = request.postDataJSON()
+          synced = true
+          connection = { ...connection, sync_cursors: { 'docs.read': 'gdrive-folder:folder-architecture' }, sync_cursor: 'gdrive-folder:folder-architecture', last_sync_at: 3 }
+          return { connection, snapshots: [snapshot] }
+        }
+        if (pathname === `/api/product/conversation/spaces/${SPACE.id}/connector-snapshots`) return { items: synced ? [snapshot] : [] }
+        if (pathname === `/api/product/conversation/spaces/${SPACE.id}` && method === 'PATCH') {
+          selectedBody = request.postDataJSON()
+          selectedConnectorSnapshotIds = [...(selectedBody.selected_connector_snapshot_ids ?? selectedConnectorSnapshotIds)]
+          const current = await base(pathname, 'GET', request)
+          return { ...current, ...selectedBody, selected_connector_snapshot_ids: selectedConnectorSnapshotIds }
+        }
+        if (pathname === `/api/product/conversation/spaces/${SPACE.id}` && method === 'GET') {
+          const current = await base(pathname, method, request)
+          return { ...current, selected_connector_snapshot_ids: selectedConnectorSnapshotIds }
+        }
+        return base(pathname, method, request)
+      },
+    })
+
+    await page.goto(`/#/conversation/spaces/${SPACE.id}/prepare`)
+    const setup = page.getByTestId('google-drive-connector-setup')
+    await expect(setup).toBeVisible()
+    await expect(setup.getByText(/read-only context/)).toBeVisible()
+    await expect(page.locator('input[type="password"]')).toHaveCount(0)
+    await page.getByLabel('Google Drive token 环境变量名').fill('MY_DRIVE_TOKEN')
+    await page.getByLabel('Google Drive 默认 folder id').fill('folder-architecture')
+    await page.getByRole('button', { name: '创建 Drive 连接元数据' }).click()
+
+    expect(createBody.credential_ref).toBe('provider:google-drive:env:MY_DRIVE_TOKEN')
+    expect(createBody.granted_capabilities).toEqual(['docs.read'])
+    expect(createBody.account_hint).toBe('folder-architecture')
+    expect(JSON.stringify(createBody)).not.toContain('ya29.')
+
+    await page.getByRole('button', { name: '验证连接' }).click()
+    await expect(page.getByText('CONNECTED', { exact: true })).toBeVisible()
+    await page.getByLabel('Google Drive Sync folder id Google Drive · folder-architecture').fill('folder-architecture')
+    await page.getByRole('button', { name: 'Sync read-only snapshot' }).click()
+
+    expect(syncBody.capabilities).toEqual(['docs.read'])
+    expect(syncBody.query).toEqual({ folder_id: 'folder-architecture' })
+    expect(syncBody.limit).toBe(500)
+    await expect(page.getByText('Architecture Brief')).toBeVisible()
+    await expect(page.getByText(/DOCUMENT · docs.read/)).toBeVisible()
+    await expect(page.getByText(/rollback owner is Alex/)).toBeVisible()
+
+    const checkbox = page.locator('label').filter({ hasText: 'Architecture Brief' }).locator('input[type="checkbox"]')
+    // This checkbox is intentionally controlled by persisted Space truth. The
+    // click starts an async PATCH + reload, so Playwright .check() can treat
+    // the transient controlled re-render as failure even though persistence is
+    // working. Assert the persisted write first, then the reloaded UI state.
+    await checkbox.click()
+    await expect.poll(() => selectedBody?.selected_connector_snapshot_ids ?? []).toContain(snapshot.id)
+    await expect(checkbox).toBeChecked()
+  })
+
+
+  test('GitHub provider setup keeps PAT outside the UI and syncs an explicit owner/repo', async ({ context, page }) => {
+    const base = mocks()
+    let connection = null
+    let createBody = null
+    let syncBody = null
+    await installMocks(context, {
+      messages: COMMON_WS_BOOTSTRAP,
+      localStorage: { 'ia-color-scheme': 'vscode-light-plus', 'chengzhu-product-profile': 'conversation' },
+      apiOverrides: async (pathname, method, request) => {
+        if (pathname === '/api/product/conversation/integrations/catalog') return {
+          items: [{
+            provider_id: 'GITHUB',
+            label: 'GitHub',
+            capabilities: ['project.read', 'issue.create'],
+            read_capabilities: ['project.read'],
+            write_capabilities: ['issue.create'],
+            external_kinds: ['ISSUE'],
+            provider_scopes: { 'project.read': 'Issues: read', 'issue.create': 'Issues: write' },
+            sync: 'UPDATED_AT_CURSOR_WITH_OVERLAP',
+            setup: {
+              runtime_opt_in_env: 'CHENGZHU_GITHUB_CONNECTOR_ENABLE=1',
+              credential_ref_format: 'provider:github:env:<ENV_VAR>',
+              read_target: 'owner/repo',
+              write_target: 'owner/repo',
+              secret_storage: 'PROCESS_ENV_ONLY',
+            },
+            adapter_available: true,
+          }],
+        }
+        if (pathname === '/api/product/conversation/integrations/connections' && method === 'GET') {
+          return { items: connection ? [connection] : [] }
+        }
+        if (pathname === '/api/product/conversation/integrations/connections' && method === 'POST') {
+          createBody = request.postDataJSON()
+          connection = {
+            id: 'ccn-github',
+            provider_id: 'GITHUB',
+            display_name: createBody.display_name,
+            status: 'DISCONNECTED',
+            auth_mode: 'OPAQUE_REFERENCE',
+            granted_capabilities: createBody.granted_capabilities,
+            provider_scopes: ['Issues: write'],
+            account_hint: '',
+            sync_cursor: '',
+            sync_cursors: {},
+            last_sync_at: null,
+            last_error: '',
+            created_at: 1,
+            updated_at: 1,
+            credential_ref_present: true,
+            adapter_available: true,
+          }
+          return connection
+        }
+        if (pathname === '/api/product/conversation/integrations/connections/ccn-github/verify' && method === 'POST') {
+          connection = { ...connection, status: 'CONNECTED', account_hint: 'octocat', updated_at: 2 }
+          return connection
+        }
+        if (pathname === '/api/product/conversation/integrations/connections/ccn-github/sync' && method === 'POST') {
+          syncBody = request.postDataJSON()
+          return { connection, snapshots: [{
+            id: 'ccs-github-7',
+            connection_id: 'ccn-github',
+            space_id: SPACE.id,
+            capability: 'project.read',
+            external_kind: 'ISSUE',
+            external_id: 'acme/project#7',
+            title: 'Rollback owner unresolved',
+            excerpt: 'Need to confirm the rollback owner.',
+            content_hash: 'sha256:github7',
+            source_url: 'https://github.com/acme/project/issues/7',
+            occurred_at: 2,
+            visibility: 'PRIVATE',
+            metadata: { repository: 'acme/project', number: 7 },
+            created_at: 2,
+          }] }
+        }
+        if (pathname === `/api/product/conversation/spaces/${SPACE.id}/connector-snapshots`) {
+          return { items: syncBody ? [{
+            id: 'ccs-github-7',
+            connection_id: 'ccn-github',
+            space_id: SPACE.id,
+            capability: 'project.read',
+            external_kind: 'ISSUE',
+            external_id: 'acme/project#7',
+            title: 'Rollback owner unresolved',
+            excerpt: 'Need to confirm the rollback owner.',
+            content_hash: 'sha256:github7',
+            source_url: 'https://github.com/acme/project/issues/7',
+            occurred_at: 2,
+            visibility: 'PRIVATE',
+            metadata: { repository: 'acme/project', number: 7 },
+            created_at: 2,
+          }] : [] }
+        }
+        return base(pathname, method, request)
+      },
+    })
+
+    await page.goto(`/#/conversation/spaces/${SPACE.id}/prepare`)
+    const setup = page.getByTestId('github-connector-setup')
+    await expect(setup).toBeVisible()
+    await expect(setup.getByText(/这里永远不输入 token 本身/)).toBeVisible()
+    await expect(page.locator('input[type="password"]')).toHaveCount(0)
+    await page.getByLabel('GitHub token 环境变量名').fill('MY_GITHUB_PAT')
+    await page.getByLabel('GitHub 默认仓库').fill('acme/project')
+    await page.getByRole('button', { name: '创建 GitHub 连接元数据' }).click()
+
+    expect(createBody.credential_ref).toBe('provider:github:env:MY_GITHUB_PAT')
+    expect(JSON.stringify(createBody)).not.toContain('github_pat_')
+    expect(createBody.granted_capabilities).toEqual(['project.read', 'issue.create'])
+
+    await page.getByRole('button', { name: '验证连接' }).click()
+    await expect(page.getByText('CONNECTED', { exact: true })).toBeVisible()
+    await expect(page.getByText(/octocat/)).toBeVisible()
+    await page.getByLabel('GitHub Sync 仓库 GitHub · acme/project').fill('acme/project')
+    await page.getByRole('button', { name: 'Sync read-only snapshot' }).click()
+
+    expect(syncBody.space_id).toBe(SPACE.id)
+    expect(syncBody.capabilities).toEqual(['project.read'])
+    expect(syncBody.query).toEqual({ repository: 'acme/project' })
+    await expect(page.getByText('Rollback owner unresolved')).toBeVisible()
+    await expect(page.getByText(/ISSUE · project.read/)).toBeVisible()
+  })
+
+
+  test('GitHub Issue execution requires an explicit owner/repo target before second Execute', async ({ context, page }) => {
+    const base = mocks()
+    const connection = {
+      id: 'ccn-github-write',
+      provider_id: 'GITHUB',
+      display_name: 'GitHub · acme/project',
+      status: 'CONNECTED',
+      auth_mode: 'OPAQUE_REFERENCE',
+      granted_capabilities: ['issue.create'],
+      provider_scopes: ['Issues: write'],
+      account_hint: 'octocat',
+      sync_cursor: '',
+      sync_cursors: {},
+      last_sync_at: 7,
+      last_error: '',
+      created_at: 1,
+      updated_at: 7,
+      credential_ref_present: true,
+      adapter_available: true,
+    }
+    let execution = null
+    let requestBody = null
+    await installMocks(context, {
+      messages: COMMON_WS_BOOTSTRAP,
+      localStorage: { 'ia-color-scheme': 'vscode-light-plus', 'chengzhu-product-profile': 'conversation' },
+      apiOverrides: async (pathname, method, request) => {
+        if (pathname === '/api/product/conversation/integrations/catalog') return {
+          items: [{
+            provider_id: 'GITHUB', label: 'GitHub',
+            capabilities: ['project.read', 'issue.create'],
+            read_capabilities: ['project.read'], write_capabilities: ['issue.create'],
+            external_kinds: ['ISSUE'],
+            provider_scopes: { 'project.read': 'Issues: read', 'issue.create': 'Issues: write' },
+            sync: 'UPDATED_AT_CURSOR_WITH_OVERLAP',
+            setup: { runtime_opt_in_env: 'CHENGZHU_GITHUB_CONNECTOR_ENABLE=1' },
+            adapter_available: true,
+          }],
+        }
+        if (pathname === '/api/product/conversation/integrations/connections') return { items: [connection] }
+        if (pathname === `/api/product/conversation/spaces/${SPACE.id}/connector-snapshots`) return { items: [] }
+        if (pathname === '/api/product/conversation/draft-actions/cda-derived/execution' && method === 'POST') {
+          requestBody = request.postDataJSON()
+          execution = {
+            id: 'cce-github',
+            draft_action_id: 'cda-derived',
+            connection_id: connection.id,
+            capability: 'issue.create',
+            operation: 'CREATE_ISSUE',
+            target: requestBody.target,
+            idempotency_key: 'github1234567890',
+            status: 'PENDING',
+            request: { title: 'Architecture Review · Issue Draft', outbound_redaction_applied: true },
+            response: {},
+            error: '',
+            created_at: 8,
+            updated_at: 8,
+            executed_at: null,
+          }
+          return execution
+        }
+        if (pathname === '/api/product/conversation/integrations/executions/cce-github/execute' && method === 'POST') {
+          execution = {
+            ...execution,
+            status: 'SUCCEEDED',
+            response: { ok: true, provider_id: 'GITHUB', external_id: 'acme/project#24', html_url: 'https://github.com/acme/project/issues/24' },
+            updated_at: 9,
+            executed_at: 9,
+          }
+          return execution
+        }
+        return base(pathname, method, request)
+      },
+    })
+
+    await page.goto(`/#/conversation/spaces/${SPACE.id}/sessions`)
+    await page.getByRole('button', { name: 'Continue' }).click()
+    await page.getByRole('button', { name: 'Issue Draft' }).click()
+    await page.getByRole('button', { name: '确认草稿' }).click()
+    await page.getByLabel('外部执行连接').selectOption(connection.id)
+    const target = page.getByLabel('GitHub Issue 目标仓库')
+    await expect(target).toBeVisible()
+    await expect(page.getByRole('button', { name: '创建 Execution Request' })).toBeDisabled()
+    await target.fill('acme/project')
+    await page.getByRole('button', { name: '创建 Execution Request' }).click()
+
+    expect(requestBody).toEqual({ connection_id: connection.id, target: 'acme/project' })
+    await expect(page.getByText('PENDING', { exact: true })).toBeVisible()
+    await expect(page.getByText(/Execution Request 中保存并实际发送给 provider 的内容已经脱敏/)).toBeVisible()
+    await page.getByRole('button', { name: '执行外部动作' }).click()
+    await expect(page.getByText('SUCCEEDED', { exact: true })).toBeVisible()
+    await expect(page.getByText(/acme\/project#24/)).toBeVisible()
+  })
+
+
+  test('Gmail send-only uses OIDC identity then reviewed second-step email execution', async ({ context, page }) => {
+    const base = mocks()
+    let connection = null
+    let createBody = null
+    let requestBody = null
+    let executeCalls = 0
+    let draftAction = null
+    let execution = null
+
+    await installMocks(context, {
+      messages: COMMON_WS_BOOTSTRAP,
+      localStorage: { 'ia-color-scheme': 'vscode-light-plus', 'chengzhu-product-profile': 'conversation' },
+      apiOverrides: async (pathname, method, request) => {
+        if (pathname === '/api/product/conversation/integrations/catalog') return {
+          items: [{
+            provider_id: 'GOOGLE_MAIL',
+            label: 'Gmail',
+            capabilities: ['email.send'],
+            read_capabilities: [],
+            write_capabilities: ['email.send'],
+            external_kinds: [],
+            provider_scopes: { 'email.send': 'https://www.googleapis.com/auth/gmail.send' },
+            identity_scopes: ['openid', 'email'],
+            sync: 'WRITE_ONLY_NO_SYNC',
+            setup: {
+              runtime_opt_in_env: 'CHENGZHU_GOOGLE_MAIL_CONNECTOR_ENABLE=1',
+              credential_ref_format: 'provider:google-mail:env:<ENV_VAR>',
+              write_target: 'single recipient email address',
+              secret_storage: 'PROCESS_ENV_ONLY',
+              mailbox_read_support: 'NONE',
+              oauth_required_scopes: 'openid email gmail.send',
+              oauth_scope_classification: 'GMAIL_SEND_SENSITIVE',
+              public_release_gate: 'GOOGLE_OAUTH_APP_VERIFICATION_REQUIRED',
+            },
+            adapter_available: true,
+          }],
+        }
+        if (pathname === '/api/product/conversation/integrations/connections' && method === 'GET') {
+          return { items: connection ? [connection] : [] }
+        }
+        if (pathname === '/api/product/conversation/integrations/connections' && method === 'POST') {
+          createBody = request.postDataJSON()
+          connection = {
+            id: 'ccn-gmail',
+            provider_id: 'GOOGLE_MAIL',
+            display_name: createBody.display_name,
+            status: 'DISCONNECTED',
+            auth_mode: 'OPAQUE_REFERENCE',
+            granted_capabilities: ['email.send'],
+            provider_scopes: ['email', 'https://www.googleapis.com/auth/gmail.send', 'openid'],
+            account_hint: '',
+            sync_cursor: '',
+            sync_cursors: {},
+            last_sync_at: null,
+            last_error: '',
+            created_at: 1,
+            updated_at: 1,
+            credential_ref_present: true,
+            adapter_available: true,
+          }
+          return connection
+        }
+        if (pathname === '/api/product/conversation/integrations/connections/ccn-gmail/verify' && method === 'POST') {
+          connection = { ...connection, status: 'CONNECTED', account_hint: 'sender@example.com', updated_at: 2 }
+          return connection
+        }
+        if (pathname === `/api/product/conversation/sessions/${SESSION.id}/followup-draft` && method === 'POST') {
+          draftAction = {
+            id: 'cda-gmail',
+            space_id: SPACE.id,
+            session_id: SESSION.id,
+            kind: 'FOLLOWUP_EMAIL_DRAFT',
+            title: 'Architecture Review · Follow-up',
+            content: '这场之后：\\nDecisions：offline migration 采用 v2',
+            target: '',
+            payload: { execution: 'LOCAL_REVIEW_ONLY', external_execution: false },
+            source_refs: DECISION.source_refs,
+            status: 'DRAFT',
+            created_at: 3,
+            updated_at: 3,
+          }
+          return draftAction
+        }
+        if (pathname === '/api/product/conversation/draft-actions/cda-gmail/review' && method === 'POST') {
+          draftAction = {
+            ...draftAction,
+            status: request.postDataJSON().action === 'APPROVE' ? 'APPROVED' : 'DISMISSED',
+            updated_at: 4,
+          }
+          return draftAction
+        }
+        if (pathname === '/api/product/conversation/draft-actions/cda-gmail/execution' && method === 'POST') {
+          requestBody = request.postDataJSON()
+          execution = {
+            id: 'cce-gmail',
+            draft_action_id: 'cda-gmail',
+            connection_id: connection.id,
+            capability: 'email.send',
+            operation: 'SEND_EMAIL',
+            target: requestBody.target,
+            idempotency_key: 'gmailabcdef123456',
+            status: 'PENDING',
+            request: {
+              title: draftAction.title,
+              content: draftAction.content,
+              payload: draftAction.payload,
+              outbound_redaction_applied: false,
+            },
+            response: {},
+            error: '',
+            created_at: 5,
+            updated_at: 5,
+            executed_at: null,
+          }
+          return execution
+        }
+        if (pathname === '/api/product/conversation/integrations/executions/cce-gmail/execute' && method === 'POST') {
+          executeCalls += 1
+          execution = {
+            ...execution,
+            status: 'SUCCEEDED',
+            response: {
+              provider_id: 'GOOGLE_MAIL',
+              message_id: 'msg-123',
+              thread_id: 'thread-456',
+              sender: 'sender@example.com',
+              recipient: 'recipient@example.com',
+              provider_idempotency: 'NONE',
+            },
+            updated_at: 6,
+            executed_at: 6,
+          }
+          return execution
+        }
+        return base(pathname, method, request)
+      },
+    })
+
+    await page.goto(`/#/conversation/spaces/${SPACE.id}/prepare`)
+    const setup = page.getByTestId('google-mail-connector-setup')
+    await expect(setup).toBeVisible()
+    await expect(setup.getByText(/reviewed send-only/)).toBeVisible()
+    await expect(setup.getByText(/不读 inbox、不创建 mail snapshot/)).toBeVisible()
+    await expect(setup.getByText(/Sensitive scope/)).toBeVisible()
+    await expect(setup.getByText(/OAuth consent \/ app verification/)).toBeVisible()
+    await page.getByLabel('Gmail token 环境变量名').fill('MY_GMAIL_TOKEN')
+    await page.getByRole('button', { name: '创建 Gmail send-only 连接元数据' }).click()
+
+    expect(createBody.provider_id).toBe('GOOGLE_MAIL')
+    expect(createBody.granted_capabilities).toEqual(['email.send'])
+    expect(createBody.credential_ref).toBe('provider:google-mail:env:MY_GMAIL_TOKEN')
+    expect(JSON.stringify(createBody)).not.toContain('gmail.readonly')
+
+    await page.getByRole('button', { name: '验证连接' }).click()
+    await expect(page.getByText('CONNECTED', { exact: true })).toBeVisible()
+    await expect(page.getByText(/Google OIDC identity 已验证/)).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Sync read-only snapshot' })).toHaveCount(0)
+
+    await page.goto(`/#/conversation/spaces/${SPACE.id}/sessions`)
+    await page.getByRole('button', { name: 'Continue' }).click()
+    await page.getByRole('button', { name: 'Follow-up Draft' }).click()
+    await expect(page.getByText('Architecture Review · Follow-up')).toBeVisible()
+    await page.getByRole('button', { name: '确认草稿' }).click()
+    await page.getByLabel('外部执行连接').selectOption('ccn-gmail')
+
+    const recipient = page.getByLabel('Gmail 收件邮箱')
+    await expect(recipient).toBeVisible()
+    await expect(page.getByRole('button', { name: '创建 Execution Request' })).toBeDisabled()
+    await recipient.fill('recipient@example.com')
+    await page.getByRole('button', { name: '创建 Execution Request' }).click()
+
+    expect(requestBody).toEqual({ connection_id: 'ccn-gmail', target: 'recipient@example.com' })
+    await expect(page.getByText('PENDING', { exact: true })).toBeVisible()
+    expect(executeCalls).toBe(0)
+
+    await page.getByRole('button', { name: '执行外部动作' }).click()
+    await expect(page.getByText('SUCCEEDED', { exact: true })).toBeVisible()
+    await expect(page.getByText(/msg-123/)).toBeVisible()
+    await expect(page.getByText(/provider_idempotency/)).toBeVisible()
+    expect(executeCalls).toBe(1)
+  })
+
+
+  test('Microsoft To Do turns an approved Task Draft into a reviewed second-step task.create', async ({ context, page }) => {
+    const base = mocks()
+    let connection = null
+    let createBody = null
+    let requestBody = null
+    let executeCalls = 0
+    let execution = null
+
+    const taskItem = {
+      ...DECISION,
+      id: 'ci-task-ms',
+      type: 'Commitment',
+      state: 'COMMITTED',
+      title: 'Publish rollout plan',
+      owner_id: 'me',
+      review_status: 'USER_CONFIRMED',
+    }
+
+    await installMocks(context, {
+      messages: COMMON_WS_BOOTSTRAP,
+      localStorage: { 'ia-color-scheme': 'vscode-light-plus', 'chengzhu-product-profile': 'conversation' },
+      apiOverrides: async (pathname, method, request) => {
+        if (pathname === '/api/product/conversation/integrations/catalog') return {
+          items: [{
+            provider_id: 'MICROSOFT_GRAPH',
+            label: 'Microsoft To Do',
+            capabilities: ['task.create'],
+            read_capabilities: [],
+            write_capabilities: ['task.create'],
+            external_kinds: [],
+            provider_scopes: { 'task.create': 'Tasks.ReadWrite' },
+            identity_scopes: [],
+            sync: 'WRITE_ONLY_NO_SYNC',
+            setup: {
+              runtime_opt_in_env: 'CHENGZHU_MICROSOFT_TODO_CONNECTOR_ENABLE=1',
+              credential_ref_format: 'provider:microsoft-graph:env:<ENV_VAR>',
+              write_target: 'default or explicit Microsoft To Do task-list id',
+              secret_storage: 'PROCESS_ENV_ONLY',
+              read_support: 'NONE',
+              delegated_permission: 'Tasks.ReadWrite',
+            },
+            adapter_available: true,
+          }],
+        }
+        if (pathname === '/api/product/conversation/integrations/connections' && method === 'GET') {
+          return { items: connection ? [connection] : [] }
+        }
+        if (pathname === '/api/product/conversation/integrations/connections' && method === 'POST') {
+          createBody = request.postDataJSON()
+          connection = {
+            id: 'ccn-ms-todo',
+            provider_id: 'MICROSOFT_GRAPH',
+            display_name: createBody.display_name,
+            status: 'DISCONNECTED',
+            auth_mode: 'OPAQUE_REFERENCE',
+            granted_capabilities: ['task.create'],
+            provider_scopes: ['Tasks.ReadWrite'],
+            account_hint: '',
+            sync_cursor: '',
+            sync_cursors: {},
+            last_sync_at: null,
+            last_error: '',
+            created_at: 1,
+            updated_at: 1,
+            credential_ref_present: true,
+            adapter_available: true,
+          }
+          return connection
+        }
+        if (pathname === '/api/product/conversation/integrations/connections/ccn-ms-todo/verify' && method === 'POST') {
+          connection = { ...connection, status: 'CONNECTED', account_hint: 'Microsoft To Do', updated_at: 2 }
+          return connection
+        }
+        if (pathname === `/api/product/conversation/sessions/${SESSION.id}/continue`) {
+          const current = await base(pathname, method, request)
+          return { ...current, commitments: [taskItem] }
+        }
+        if (pathname === '/api/product/conversation/draft-actions/cda-derived/execution' && method === 'POST') {
+          requestBody = request.postDataJSON()
+          execution = {
+            id: 'cce-ms-todo',
+            draft_action_id: 'cda-derived',
+            connection_id: 'ccn-ms-todo',
+            capability: 'task.create',
+            operation: 'CREATE_TASK',
+            target: requestBody.target,
+            idempotency_key: 'mstodoabcdef1234',
+            status: 'PENDING',
+            request: {
+              title: 'Architecture Review · Task Draft',
+              content: '- draft item',
+              payload: { execution: 'LOCAL_REVIEW_ONLY' },
+              outbound_redaction_applied: false,
+            },
+            response: {},
+            error: '',
+            created_at: 5,
+            updated_at: 5,
+            executed_at: null,
+          }
+          return execution
+        }
+        if (pathname === '/api/product/conversation/integrations/executions/cce-ms-todo/execute' && method === 'POST') {
+          executeCalls += 1
+          execution = {
+            ...execution,
+            status: 'SUCCEEDED',
+            response: {
+              provider_id: 'MICROSOFT_GRAPH',
+              task_id: 'task-123',
+              task_list_id: 'AQMk-default-list',
+              task_list_name: 'Tasks',
+              target: 'default',
+              provider_idempotency: 'NONE',
+            },
+            updated_at: 6,
+            executed_at: 6,
+          }
+          return execution
+        }
+        return base(pathname, method, request)
+      },
+    })
+
+    await page.goto(`/#/conversation/spaces/${SPACE.id}/prepare`)
+    const setup = page.getByTestId('microsoft-todo-connector-setup')
+    await expect(setup).toBeVisible()
+    await expect(setup.getByText(/reviewed task-create/)).toBeVisible()
+    await expect(setup.getByText(/delegated permission · Tasks\.ReadWrite/)).toBeVisible()
+    await expect(setup.getByText(/不读 Outlook Mail \/ Calendar \/ OneDrive/)).toBeVisible()
+    await page.getByLabel('Microsoft To Do token 环境变量名').fill('MY_MS_GRAPH_TOKEN')
+    await page.getByRole('button', { name: '创建 Microsoft To Do 连接元数据' }).click()
+
+    expect(createBody.provider_id).toBe('MICROSOFT_GRAPH')
+    expect(createBody.granted_capabilities).toEqual(['task.create'])
+    expect(createBody.credential_ref).toBe('provider:microsoft-graph:env:MY_MS_GRAPH_TOKEN')
+    expect(JSON.stringify(createBody)).not.toContain('Mail.Send')
+    expect(JSON.stringify(createBody)).not.toContain('Calendars.Read')
+
+    await page.getByRole('button', { name: '验证连接' }).click()
+    await expect(page.getByText('CONNECTED', { exact: true })).toBeVisible()
+    await expect(page.getByText(/Microsoft To Do list probe 已通过/)).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Sync read-only snapshot' })).toHaveCount(0)
+
+    await page.goto(`/#/conversation/spaces/${SPACE.id}/sessions`)
+    await page.getByRole('button', { name: 'Continue' }).click()
+    await page.getByRole('button', { name: 'Task Draft' }).click()
+    await page.getByRole('button', { name: '确认草稿' }).click()
+    await page.getByLabel('外部执行连接').selectOption('ccn-ms-todo')
+
+    const target = page.getByLabel('Microsoft To Do 目标列表')
+    await expect(target).toBeVisible()
+    await expect(target).toHaveValue('')
+    await page.getByRole('button', { name: '创建 Execution Request' }).click()
+
+    expect(requestBody).toEqual({ connection_id: 'ccn-ms-todo', target: 'default' })
+    await expect(page.getByText('PENDING', { exact: true })).toBeVisible()
+    expect(executeCalls).toBe(0)
+
+    await page.getByRole('button', { name: '执行外部动作' }).click()
+    await expect(page.getByText('SUCCEEDED', { exact: true })).toBeVisible()
+    await expect(page.getByText(/task-123/)).toBeVisible()
+    await expect(page.getByText(/task_list_name/)).toBeVisible()
+    expect(executeCalls).toBe(1)
+  })
+
+
+  test('Local Markdown turns an approved Decision Log Draft into an audited relative-path write', async ({ context, page }) => {
+    const base = mocks()
+    let connection = null
+    let createBody = null
+    let requestBody = null
+    let executeCalls = 0
+    let execution = null
+
+    await installMocks(context, {
+      messages: COMMON_WS_BOOTSTRAP,
+      localStorage: { 'ia-color-scheme': 'vscode-light-plus', 'chengzhu-product-profile': 'conversation' },
+      apiOverrides: async (pathname, method, request) => {
+        if (pathname === '/api/product/conversation/integrations/catalog') return {
+          items: [{
+            provider_id: 'LOCAL_MARKDOWN',
+            label: 'Local Markdown / Obsidian',
+            capabilities: ['decision_log.write'],
+            read_capabilities: [],
+            write_capabilities: ['decision_log.write'],
+            external_kinds: [],
+            provider_scopes: { 'decision_log.write': 'local.filesystem.markdown.write' },
+            identity_scopes: [],
+            sync: 'WRITE_ONLY_NO_SYNC',
+            setup: {
+              runtime_opt_in_env: 'CHENGZHU_LOCAL_MARKDOWN_CONNECTOR_ENABLE=1',
+              credential_ref_format: 'provider:local-markdown:env:<ENV_VAR>',
+              write_target: 'relative .md path under configured root (default decisions.md)',
+              secret_storage: 'NONE_ROOT_PATH_FROM_PROCESS_ENV',
+              read_support: 'NONE',
+              local_only: 'true',
+            },
+            adapter_available: true,
+          }],
+        }
+        if (pathname === '/api/product/conversation/integrations/connections' && method === 'GET') {
+          return { items: connection ? [connection] : [] }
+        }
+        if (pathname === '/api/product/conversation/integrations/connections' && method === 'POST') {
+          createBody = request.postDataJSON()
+          connection = {
+            id: 'ccn-local-md',
+            provider_id: 'LOCAL_MARKDOWN',
+            display_name: createBody.display_name,
+            status: 'DISCONNECTED',
+            auth_mode: 'OPAQUE_REFERENCE',
+            granted_capabilities: ['decision_log.write'],
+            provider_scopes: ['local.filesystem.markdown.write'],
+            account_hint: '',
+            sync_cursor: '',
+            sync_cursors: {},
+            last_sync_at: null,
+            last_error: '',
+            created_at: 1,
+            updated_at: 1,
+            credential_ref_present: true,
+            adapter_available: true,
+          }
+          return connection
+        }
+        if (pathname === '/api/product/conversation/integrations/connections/ccn-local-md/verify' && method === 'POST') {
+          connection = { ...connection, status: 'CONNECTED', account_hint: 'vault', updated_at: 2 }
+          return connection
+        }
+        if (pathname === '/api/product/conversation/draft-actions/cda-derived/execution' && method === 'POST') {
+          requestBody = request.postDataJSON()
+          execution = {
+            id: 'cce-local-md',
+            draft_action_id: 'cda-derived',
+            connection_id: connection.id,
+            capability: 'decision_log.write',
+            operation: 'UPDATE_DECISION_LOG',
+            target: requestBody.target,
+            idempotency_key: 'localmarkdownabcdef',
+            status: 'PENDING',
+            request: {
+              title: 'Architecture Review · Decision Log Draft',
+              content: '- offline migration 采用 v2 · state=AGREED',
+              payload: { execution: 'LOCAL_REVIEW_ONLY' },
+              outbound_redaction_applied: false,
+            },
+            response: {},
+            error: '',
+            created_at: 5,
+            updated_at: 5,
+            executed_at: null,
+          }
+          return execution
+        }
+        if (pathname === '/api/product/conversation/integrations/executions/cce-local-md/execute' && method === 'POST') {
+          executeCalls += 1
+          execution = {
+            ...execution,
+            status: 'SUCCEEDED',
+            response: {
+              provider_id: 'LOCAL_MARKDOWN',
+              external_id: 'local-markdown:abc123',
+              target: 'Projects/Alpha/Decisions.md',
+              deduplicated: false,
+              provider_idempotency: 'MARKER_IN_FILE',
+              reviewed_payload_unchanged: true,
+              content_sha256: 'fixture-sha256',
+            },
+            updated_at: 6,
+            executed_at: 6,
+          }
+          return execution
+        }
+        return base(pathname, method, request)
+      },
+    })
+
+    await page.goto(`/#/conversation/spaces/${SPACE.id}/prepare`)
+    const setup = page.getByTestId('local-markdown-connector-setup')
+    await expect(setup).toBeVisible()
+    await expect(setup.getByText(/reviewed Decision Log/)).toBeVisible()
+    await expect(setup.getByText(/不读取 vault、不索引本地文件/)).toBeVisible()
+    await expect(setup.getByText(/root path 不进入 product\.db/)).toBeVisible()
+    await page.getByLabel('Local Markdown root 环境变量名').fill('MY_DECISION_ROOT')
+    await page.getByRole('button', { name: '创建 Local Markdown 连接元数据' }).click()
+
+    expect(createBody.provider_id).toBe('LOCAL_MARKDOWN')
+    expect(createBody.granted_capabilities).toEqual(['decision_log.write'])
+    expect(createBody.credential_ref).toBe('provider:local-markdown:env:MY_DECISION_ROOT')
+    expect(JSON.stringify(createBody)).not.toContain('C:\\')
+    expect(JSON.stringify(createBody)).not.toContain('/Users/')
+
+    await page.getByRole('button', { name: '验证连接' }).click()
+    await expect(page.getByText('CONNECTED', { exact: true })).toBeVisible()
+    await expect(page.getByText(/Local Markdown root read\/write probe 已通过/)).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Sync read-only snapshot' })).toHaveCount(0)
+
+    await page.goto(`/#/conversation/spaces/${SPACE.id}/sessions`)
+    await page.getByRole('button', { name: 'Continue' }).click()
+    await page.getByRole('button', { name: 'Decision Log Draft' }).click()
+    await expect(page.getByText('Architecture Review · Decision Log Draft')).toBeVisible()
+    await page.getByRole('button', { name: '确认草稿' }).click()
+    await page.getByLabel('外部执行连接').selectOption('ccn-local-md')
+
+    const target = page.getByLabel('Local Markdown Decision Log 目标文件')
+    await expect(target).toBeVisible()
+    await target.fill('../escape.md')
+    await expect(page.getByRole('button', { name: '创建 Execution Request' })).toBeDisabled()
+    await target.fill('Projects/Alpha/Decisions.md')
+    await expect(page.getByRole('button', { name: '创建 Execution Request' })).toBeEnabled()
+    await page.getByRole('button', { name: '创建 Execution Request' }).click()
+
+    expect(requestBody).toEqual({ connection_id: 'ccn-local-md', target: 'Projects/Alpha/Decisions.md' })
+    await expect(page.getByText('PENDING', { exact: true })).toBeVisible()
+    expect(executeCalls).toBe(0)
+
+    await page.getByRole('button', { name: '执行外部动作' }).click()
+    await expect(page.getByText('SUCCEEDED', { exact: true })).toBeVisible()
+    await expect(page.getByText(/Projects\/Alpha\/Decisions\.md/)).toBeVisible()
+    await expect(page.getByText(/MARKER_IN_FILE/)).toBeVisible()
+    expect(executeCalls).toBe(1)
+  })
+
+
+  test('approved draft requires Execution Request then a second explicit Execute before SUCCEEDED', async ({ context, page }) => {
+    const base = mocks()
+    const connection = {
+      id: 'ccn-e2e',
+      provider_id: 'MCP',
+      display_name: 'Work MCP',
+      status: 'CONNECTED',
+      auth_mode: 'OPAQUE_REFERENCE',
+      granted_capabilities: ['decision_log.write'],
+      provider_scopes: ['server-defined'],
+      account_hint: 'work@example.test',
+      sync_cursor: '',
+      last_sync_at: 7,
+      last_error: '',
+      created_at: 1,
+      updated_at: 7,
+      credential_ref_present: true,
+      adapter_available: true,
+    }
+    let execution = null
+    await installMocks(context, {
+      messages: COMMON_WS_BOOTSTRAP,
+      localStorage: { 'ia-color-scheme': 'vscode-light-plus', 'chengzhu-product-profile': 'conversation' },
+      apiOverrides: async (pathname, method, request) => {
+        if (pathname === '/api/product/conversation/integrations/catalog') return {
+          items: [{ provider_id: 'MCP', label: 'Model Context Protocol', capabilities: ['decision_log.write'], read_capabilities: [], write_capabilities: ['decision_log.write'], external_kinds: ['DOCUMENT'], provider_scopes: { 'decision_log.write': 'server-defined' }, sync: 'SERVER_DEFINED', adapter_available: true }],
+        }
+        if (pathname === '/api/product/conversation/integrations/connections') return { items: [connection] }
+        if (pathname === `/api/product/conversation/spaces/${SPACE.id}/connector-snapshots`) return { items: [] }
+        if (pathname === '/api/product/conversation/draft-actions/cda-derived/execution' && method === 'POST') {
+          execution = {
+            id: 'cce-e2e',
+            draft_action_id: 'cda-derived',
+            connection_id: connection.id,
+            capability: 'decision_log.write',
+            operation: 'UPDATE_DECISION_LOG',
+            target: '',
+            idempotency_key: 'abcdef1234567890',
+            status: 'PENDING',
+            request: { title: 'Architecture Review · Decision Log Draft' },
+            response: {},
+            error: '',
+            created_at: 8,
+            updated_at: 8,
+            executed_at: null,
+          }
+          return execution
+        }
+        if (pathname === '/api/product/conversation/integrations/executions/cce-e2e/execute' && method === 'POST') {
+          execution = {
+            ...execution,
+            status: 'SUCCEEDED',
+            response: { external_id: 'decision-log-1' },
+            updated_at: 9,
+            executed_at: 9,
+          }
+          return execution
+        }
+        return base(pathname, method, request)
+      },
+    })
+    await page.goto(`/#/conversation/spaces/${SPACE.id}/sessions`)
+    await page.getByRole('button', { name: 'Continue' }).click()
+    await page.getByRole('button', { name: 'Decision Log Draft' }).click()
+    await page.getByRole('button', { name: '确认草稿' }).click()
+    await page.getByLabel('外部执行连接').selectOption(connection.id)
+    await page.getByRole('button', { name: '创建 Execution Request' }).click()
+    await expect(page.getByText('PENDING', { exact: true })).toBeVisible()
+    await page.getByRole('button', { name: '执行外部动作' }).click()
+    await expect(page.getByText('SUCCEEDED', { exact: true })).toBeVisible()
+    await expect(page.getByText(/Provider 已明确返回 ok=true/)).toBeVisible()
+    await expect(page.getByText(/decision-log-1/)).toBeVisible()
+  })
+
+
+  test('ambiguous external outcome is visible and cannot be retried from Continue', async ({ context, page }) => {
+    const base = mocks()
+    const connection = {
+      id: 'ccn-ambiguous',
+      provider_id: 'MCP',
+      display_name: 'Work MCP',
+      status: 'CONNECTED',
+      auth_mode: 'OPAQUE_REFERENCE',
+      granted_capabilities: ['decision_log.write'],
+      provider_scopes: ['server-defined'],
+      account_hint: 'work@example.test',
+      sync_cursor: '',
+      last_sync_at: 7,
+      last_error: '',
+      created_at: 1,
+      updated_at: 7,
+      credential_ref_present: true,
+      adapter_available: true,
+    }
+    let execution = null
+    let executeCalls = 0
+    await installMocks(context, {
+      messages: COMMON_WS_BOOTSTRAP,
+      localStorage: { 'ia-color-scheme': 'vscode-light-plus', 'chengzhu-product-profile': 'conversation' },
+      apiOverrides: async (pathname, method, request) => {
+        if (pathname === '/api/product/conversation/integrations/catalog') return {
+          items: [{ provider_id: 'MCP', label: 'Model Context Protocol', capabilities: ['decision_log.write'], read_capabilities: [], write_capabilities: ['decision_log.write'], external_kinds: ['DOCUMENT'], provider_scopes: { 'decision_log.write': 'server-defined' }, sync: 'SERVER_DEFINED', adapter_available: true }],
+        }
+        if (pathname === '/api/product/conversation/integrations/connections') return { items: [connection] }
+        if (pathname === `/api/product/conversation/spaces/${SPACE.id}/connector-snapshots`) return { items: [] }
+        if (pathname === '/api/product/conversation/draft-actions/cda-derived/execution' && method === 'POST') {
+          execution = {
+            id: 'cce-ambiguous',
+            draft_action_id: 'cda-derived',
+            connection_id: connection.id,
+            capability: 'decision_log.write',
+            operation: 'UPDATE_DECISION_LOG',
+            target: '',
+            idempotency_key: 'ambiguous123456',
+            status: 'PENDING',
+            request: {},
+            response: {},
+            error: '',
+            created_at: 8,
+            updated_at: 8,
+            executed_at: null,
+          }
+          return execution
+        }
+        if (pathname === '/api/product/conversation/integrations/executions/cce-ambiguous/execute' && method === 'POST') {
+          executeCalls += 1
+          execution = executeCalls === 1 ? {
+            ...execution,
+            status: 'UNKNOWN_OUTCOME',
+            response: {},
+            error: 'transport timed out after provider may have accepted request',
+            updated_at: 9,
+          } : {
+            ...execution,
+            status: 'SUCCEEDED',
+            response: { ok: true, external_id: 'replayed-after-confirmed-not-applied' },
+            error: '',
+            updated_at: 11,
+            executed_at: 11,
+          }
+          return execution
+        }
+        if (pathname === '/api/product/conversation/integrations/executions/cce-ambiguous/reconcile' && method === 'POST') {
+          const body = request.postDataJSON()
+          execution = {
+            ...execution,
+            status: body.outcome === 'CONFIRMED_NOT_APPLIED' ? 'FAILED' : 'SUCCEEDED',
+            response: body.outcome === 'CONFIRMED_NOT_APPLIED'
+              ? { retry_safe: true, reconciliation: { outcome: body.outcome, note: body.note, source: 'USER_REPORTED_PROVIDER_CHECK' } }
+              : { reconciliation: { outcome: body.outcome, note: body.note, provider_reference: body.provider_reference, source: 'USER_REPORTED_PROVIDER_CHECK' } },
+            error: body.outcome === 'CONFIRMED_NOT_APPLIED' ? 'Provider-side reconciliation confirmed the side effect was not applied' : '',
+            updated_at: 10,
+          }
+          return execution
+        }
+        return base(pathname, method, request)
+      },
+    })
+    await page.goto(`/#/conversation/spaces/${SPACE.id}/sessions`)
+    await page.getByRole('button', { name: 'Continue' }).click()
+    await page.getByRole('button', { name: 'Decision Log Draft' }).click()
+    await page.getByRole('button', { name: '确认草稿' }).click()
+    await page.getByLabel('外部执行连接').selectOption(connection.id)
+    await page.getByRole('button', { name: '创建 Execution Request' }).click()
+    await page.getByRole('button', { name: '执行外部动作' }).click()
+    await expect(page.getByText('UNKNOWN_OUTCOME', { exact: true })).toBeVisible()
+    await expect(page.getByText(/外部副作用可能已经发生/)).toBeVisible()
+    await expect(page.getByRole('button', { name: '执行外部动作' })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: '安全重试外部动作' })).toHaveCount(0)
+    expect(executeCalls).toBe(1)
+
+    page.once('dialog', async (dialog) => {
+      expect(dialog.type()).toBe('prompt')
+      await dialog.accept('Checked provider activity log: no external action exists.')
+    })
+    await page.getByRole('button', { name: '已核对：未执行，可安全重试' }).click()
+    await expect(page.getByText('FAILED', { exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: '安全重试外部动作' })).toBeVisible()
+    await page.getByRole('button', { name: '安全重试外部动作' }).click()
+    await expect(page.getByText('SUCCEEDED', { exact: true })).toBeVisible()
+    expect(executeCalls).toBe(2)
+  })
+
+
   test('Conversation History stays inside Conversation Profile and returns to the same Space', async ({ context, page }) => {
     await installMocks(context, {
       messages: COMMON_WS_BOOTSTRAP,

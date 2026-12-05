@@ -753,62 +753,17 @@ REAL_CONVERSATION_USER_EVIDENCE_PENDING = TRUE
 PMF_PROVEN = FALSE
 ```
 
-`v2.0.0-beta.1` 必须通过与 stable 相同的 exact-SHA / installer / portable / SHA256 / download-back / provenance gate，并以 GitHub `prerelease=true, latest=false` 发布。只有 public prerelease 真正完成后，才允许写 `V2_BETA_PRERELEASE_PUBLISHED = TRUE`。Stable v2 仍保留独立门禁。
+PR #27 已实现独立 Conversation packaged-runtime gate，但在该 PR 的 CI + Release Windows job 最终通过前，`PACKAGED_CONVERSATION_EVIDENCE_PROVEN` 仍是 PENDING。
 
----
+PR #27 gate 直接覆盖：
+- built sidecar 中的 product.db latest schema；
+- Space → Session → Preflight → frozen Pack → reviewed Decision/Open Thread → Continue / History / Diagnostics；
+- packaged sidecar restart 后 Conversation persistence；
+- real packaged BrowserWindow 的 Conversation Home / Space / Prepare / Decisions / Live / History；
+- BrowserWindow 被 hosted runner 阻塞时的 packaged sidecar + packaged frontend-dist fallback；
+- 后续 clean-install / installed-layout / download-back 对同一 `packaged_smoke.py` 的复用。
 
-# 17.5 Final Pure-repo Audit
-
-PR #19 合并后的最终仓库审计只关闭**不依赖外部系统、Windows 新打包证据或真实用户**的剩余 canonical gap：
-
-- grounded global Item search；
-- Ctrl+K find Decision / Commitment / Open Question；
-- current Session categorized local export；
-- ad-hoc 统一为 Space-backed continuity truth，不再设计第二套 standalone truth；
-- schema v6 temporal provenance + Deadline ambiguity review gate；
-- subsystem-level Conversation Diagnostics；
-- privacy-first local scheduled Conversation reminder（非 Calendar discovery）；
-- stale Reality Report / historical Goal truth sync。
-
-以下仍保持 external/productization gate，不得为了“全做完”伪实现：
-
-- provider-specific Calendar / Mail / Docs / project tracker adapters 与真实账户授权；
-- OS notification/discovery；
-- Conversation AUTO Screen Context；
-- Human Coach；
-- Private Overlay；
-- actual external write-back execution；
-- participant auto chat notice / watermark；
-- Windows v2 stable packaged release；
-- real-user validation。
-
-# 17.8 Post-beta.2 Stable Promotion Gate
-
-beta.2 之后不再用 synthetic/packaged evidence 单独推动 stable 状态。
-
-新增机器可执行产品证据门禁：
-
-- `docs/evals/V2_CONVERSATION_STABLE_PROMOTION_POLICY.json`
-- `scripts/v2_conversation_stable_readiness.py`
-- `docs/evals/v2_conversation_real_pilot_manifest.template.json`
-- `docs/canonical/Chengzhu_v2.0-R1_STABLE_PROMOTION_GATE.md`
-
-它要求 Project Sync / Design Review 的真实 pilot floor、human-label metric sample floor 与质量阈值、授权/隐私/数据丢失 attestations。
-
-PASS 只允许：
-
-```text
-PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW = TRUE
-```
-
-明确不允许自动升级：
-
-```text
-V2_STABLE_RELEASE = TRUE
-PMF_PROVEN = TRUE
-```
-
-stable packaged/release/security/public-truth review 仍是独立门禁。
+即使 PR #27 全绿并合并，也仍需真正发布 verified v2 artifact + release provenance 才能声明 `V2_PRODUCTIZED_RELEASE=TRUE`。
 
 ---
 

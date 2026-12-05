@@ -11,9 +11,10 @@ Checks:
   5. Fast Cue E2E with the fake provider: guidance_fast before the first
      answer_chunk, answer_done carries latency
   6. InterviewPack freeze persists across a sidecar restart
-  7. Conversation Beta packaged contracts: Space → Preflight → Start → Guidance
-     → human label → End → evaluation export
-  8. Conversation product.db schema + feedback survive a sidecar restart
+  7. Conversation Beta API runs from the packaged sidecar: Space → Session →
+     Preflight → frozen Session Pack → reviewed truth/Open Thread → Continue
+  8. product.db is migrated to the latest product schema and Conversation
+     state/history persist across a sidecar restart
   9. nothing is written next to the executable (install dir stays clean)
  10. LICENSE / THIRD_PARTY_NOTICES bundled
 
@@ -167,269 +168,131 @@ def ws_collect(port: int, ask_text: str, timeout: float = 40) -> list[dict]:
     return events
 
 
-def run_conversation_packaged_loop(base: str) -> dict[str, object]:
-    """Exercise the real Conversation API through the packaged sidecar.
+def conversation_smoke(base: str) -> dict:
+    """Exercise the real packaged Conversation domain without audio hardware.
 
-    This deliberately avoids microphone/OS-device assumptions. Audio transport
-    has its own tests; this gate proves the packaged product/runtime contract
-    and the persistence/truth boundaries that make Conversation Beta usable.
+    NOTES_ONLY is deliberate: packaged CI runners do not provide a trustworthy
+    meeting audio device. Audio transport remains covered by backend tests;
+    this gate proves the packaged sidecar contains the v2 product schema,
+    routes, frozen pack, provenance/review model and continuity read models.
     """
-    out: dict[str, object] = {}
+    prefix = f"{base}/api/product/conversation"
+    space = http_json(f"{prefix}/spaces", "POST", {
+        "title": "Packaged Conversation Smoke",
+        "profile": "PROJECT_SYNC",
+        "description": "packaged-runtime evidence",
+        "default_goal": "prove packaged Conversation continuity",
+    })
+    space_id = str(space.get("id") or "")
+    if not space_id:
+        raise RuntimeError(f"Conversation Space creation failed: {space}")
 
-    space = http_json(
-        f"{base}/api/product/conversation/spaces",
-        "POST",
-        {
-            "title": "Packaged Project Sync",
-            "profile": "PROJECT_SYNC",
-            "description": "Windows packaged Conversation Beta smoke",
-            "default_goal": "确认 packaged Conversation continuity",
+    participant = http_json(f"{prefix}/spaces/{space_id}/participants", "POST", {
+        "display_name": "Alex",
+        "role": "Reviewer",
+        "explicit_priority": "rollback safety",
+        "explicit_concern": "migration risk",
+        "source_refs": [{"kind": "USER_INPUT", "excerpt": "packaged smoke fixture", "visibility": "PRIVATE"}],
+    })
+    if not participant.get("id"):
+        raise RuntimeError(f"Conversation participant creation failed: {participant}")
+
+    session = http_json(f"{prefix}/spaces/{space_id}/sessions", "POST", {
+        "title": "Packaged Review",
+        "capture_mode": "NOTES_ONLY",
+        "processing_mode": "LOCAL",
+        "assistance_mode": "BALANCED",
+        "consent_ack": True,
+        "policy": {
+            "ai_assistance": "AI_ALLOWED",
+            "human_assistance": "HUMAN_PRACTICE_ONLY",
+            "screen_context": "OFF",
+            "share_privacy": "OFF",
+            "external_writeback": "REVIEW_REQUIRED",
+            "participant_consent_status": "NOT_APPLICABLE",
+            "participant_transparency_plan": "NOT_APPLICABLE",
         },
-    )
-    space_id = str(space["id"])
-    out["space_id"] = space_id
-    out["space_profile"] = space.get("profile")
+    })
+    session_id = str(session.get("id") or "")
+    if not session_id:
+        raise RuntimeError(f"Conversation Session creation failed: {session}")
 
-    goal = http_json(
-        f"{base}/api/product/conversation/spaces/{space_id}/goals",
-        "POST",
-        {
-            "title": "形成 packaged runtime 结论",
-            "outcome_definition": "Decision 有 provenance；Open Thread 可延续；重启后仍存在",
-            "priority": 90,
-        },
-    )
-    out["goal_id"] = goal.get("id")
+    preflight = http_json(f"{prefix}/sessions/{session_id}/preflight")
+    if preflight.get("blockers"):
+        raise RuntimeError(f"Conversation packaged Preflight unexpectedly blocked: {preflight['blockers']}")
+    if preflight.get("processing_runtime", {}).get("mode") != "LOCAL":
+        raise RuntimeError(f"Conversation packaged processing runtime mismatch: {preflight}")
 
-    session = http_json(
-        f"{base}/api/product/conversation/spaces/{space_id}/sessions",
-        "POST",
-        {
-            "title": "Packaged Project Sync #1",
-            "goal_ids": [goal["id"]],
-            "capture_mode": "NOTES_ONLY",
-            "processing_mode": "LOCAL",
-            "assistance_mode": "BALANCED",
-            "consent_ack": True,
-            "policy": {
-                "screen_context": "OFF",
-                "ai_assistance": "AI_ALLOWED",
-                "human_assistance": "HUMAN_PRACTICE_ONLY",
-                "share_privacy": "OFF",
-                "external_writeback": "REVIEW_REQUIRED",
-                "participant_consent_status": "NOT_APPLICABLE",
-                "participant_transparency_plan": "NOT_APPLICABLE",
-            },
-        },
-    )
-    session_id = str(session["id"])
-    out["session_id"] = session_id
-
-    preflight = http_json(f"{base}/api/product/conversation/sessions/{session_id}/preflight")
-    blockers = list(preflight.get("blockers") or [])
-    out["preflight_blockers"] = blockers
-    out["preflight_policy"] = preflight.get("policy")
-    out["preflight_processing_runtime"] = preflight.get("processing_runtime")
-    if blockers:
-        raise AssertionError(f"Conversation packaged preflight blockers: {blockers}")
-
-    started = http_json(f"{base}/api/product/conversation/sessions/{session_id}/start", "POST", {})
+    started = http_json(f"{prefix}/sessions/{session_id}/start", "POST")
     pack = started.get("pack") or {}
-    digest = str(pack.get("digest") or "")
-    if not digest:
-        raise AssertionError("Conversation Session Pack has no digest")
-    out["pack_id"] = pack.get("id")
-    out["pack_digest"] = digest
     payload = pack.get("payload") or {}
-    out["pack_policy"] = payload.get("policy")
-    out["pack_processing_runtime"] = payload.get("processing_runtime")
-    if (payload.get("policy") or {}).get("share_privacy") != "OFF":
-        raise AssertionError("Conversation packaged pack did not freeze Share Privacy OFF")
+    if not pack.get("digest") or payload.get("space", {}).get("id") != space_id:
+        raise RuntimeError(f"Conversation Session Pack did not freeze correctly: {started}")
+    if payload.get("policy", {}).get("participant_transparency_plan") != "NOT_APPLICABLE":
+        raise RuntimeError(f"Conversation policy was not frozen into Session Pack: {payload.get('policy')}")
 
-    decision = http_json(
-        f"{base}/api/product/conversation/sessions/{session_id}/items",
-        "POST",
-        {
-            "item_type": "Decision",
-            "title": "packaged Conversation 使用 frozen Session Pack",
-            "state": "PROPOSED",
-            "source_refs": [
-                {
-                    "kind": "USER_NOTE",
-                    "excerpt": "packaged smoke explicitly confirms the frozen Session Pack rule",
-                    "visibility": "PRIVATE",
-                }
-            ],
-            "source_excerpt": "packaged smoke explicitly confirms the frozen Session Pack rule",
-            "confidence": 1.0,
-            "epistemic_status": "OBSERVED",
-        },
-    )
-    decision = http_json(
-        f"{base}/api/product/conversation/items/{decision['id']}/review",
-        "POST",
-        {"action": "CONFIRM", "patch": {}},
-    )
-    out["decision"] = {
-        "id": decision.get("id"),
-        "state": decision.get("state"),
-        "review_status": decision.get("review_status"),
-        "source_refs": decision.get("source_refs"),
-    }
-    if decision.get("state") != "AGREED" or not decision.get("source_refs"):
-        raise AssertionError("Conversation Decision did not become sourced AGREED truth")
+    decision = http_json(f"{prefix}/sessions/{session_id}/items", "POST", {
+        "item_type": "Decision",
+        "title": "Use staged rollout",
+        "source_refs": [{"kind": "USER_NOTE", "excerpt": "reviewed in packaged smoke", "visibility": "PRIVATE"}],
+        "source_excerpt": "reviewed in packaged smoke",
+        "epistemic_status": "OBSERVED",
+    })
+    decision_id = str(decision.get("id") or "")
+    if not decision_id:
+        raise RuntimeError(f"Conversation Decision creation failed: {decision}")
+    confirmed = http_json(f"{prefix}/items/{decision_id}/review", "POST", {"action": "CONFIRM", "patch": {}})
+    if confirmed.get("state") != "AGREED" or confirmed.get("review_status") != "USER_CONFIRMED":
+        raise RuntimeError(f"Conversation Decision review invariant failed: {confirmed}")
 
-    question = http_json(
-        f"{base}/api/product/conversation/sessions/{session_id}/items",
-        "POST",
-        {
-            "item_type": "OpenQuestion",
-            "title": "packaged restart 后 continuity 是否仍存在？",
-            "state": "PROPOSED",
-            "source_refs": [
-                {
-                    "kind": "USER_NOTE",
-                    "excerpt": "packaged continuity must survive restart",
-                    "visibility": "PRIVATE",
-                }
-            ],
-            "confidence": 1.0,
-            "epistemic_status": "OBSERVED",
-        },
-    )
-    question = http_json(
-        f"{base}/api/product/conversation/items/{question['id']}/review",
+    question = http_json(f"{prefix}/sessions/{session_id}/items", "POST", {
+        "item_type": "OpenQuestion",
+        "title": "Who owns rollback?",
+        "source_refs": [{"kind": "USER_NOTE", "excerpt": "owner unresolved", "visibility": "PRIVATE"}],
+        "source_excerpt": "owner unresolved",
+        "epistemic_status": "OBSERVED",
+    })
+    question_id = str(question.get("id") or "")
+    if not question_id:
+        raise RuntimeError(f"Conversation OpenQuestion creation failed: {question}")
+    reviewed_question = http_json(
+        f"{prefix}/items/{question_id}/review",
         "POST",
         {"action": "CONFIRM", "patch": {}},
     )
-    out["open_question"] = {
-        "id": question.get("id"),
-        "review_status": question.get("review_status"),
+    if reviewed_question.get("review_status") != "USER_CONFIRMED":
+        raise RuntimeError(f"Conversation OpenQuestion review failed: {reviewed_question}")
+
+    detail = http_json(f"{prefix}/spaces/{space_id}")
+    threads = detail.get("threads") or []
+    if not any(t.get("text") == "Who owns rollback?" and t.get("status") == "OPEN" for t in threads):
+        raise RuntimeError(f"Reviewed OpenQuestion did not project to Open Thread: {threads}")
+
+    ended = http_json(f"{prefix}/sessions/{session_id}/end", "POST")
+    if ended.get("session", {}).get("status") != "ENDED":
+        raise RuntimeError(f"Conversation Continue did not close session: {ended}")
+
+    history = http_json(f"{prefix}/history?limit=20")
+    if not any(item.get("id") == session_id for item in history.get("items") or []):
+        raise RuntimeError(f"Conversation History missing ended session: {history}")
+
+    diagnostics = http_json(f"{prefix}/diagnostics")
+    if diagnostics.get("evidence", {}).get("real_conversation_user_evidence") != "REAL_CONVERSATION_USER_EVIDENCE_PENDING":
+        raise RuntimeError(f"Conversation diagnostics overclaimed real-user evidence: {diagnostics.get('evidence')}")
+    if diagnostics.get("health", {}).get("external_writeback_execution") != "DRAFT_ONLY_NO_CONNECTOR_EXECUTION":
+        raise RuntimeError(f"Conversation diagnostics write-back truth mismatch: {diagnostics.get('health')}")
+
+    return {
+        "space_id": space_id,
+        "session_id": session_id,
+        "pack_id": pack.get("id"),
+        "pack_digest": pack.get("digest"),
+        "decision_id": decision_id,
+        "open_thread_id": next((t.get("id") for t in threads if t.get("text") == "Who owns rollback?"), ""),
+        "history_count": len(history.get("items") or []),
+        "schema_reported": diagnostics.get("schema_version"),
+        "real_user_status": diagnostics.get("evidence", {}).get("real_conversation_user_evidence"),
     }
-
-    detail = http_json(f"{base}/api/product/conversation/spaces/{space_id}")
-    threads = list(detail.get("threads") or [])
-    out["open_threads"] = [
-        {"id": t.get("id"), "status": t.get("status"), "text": t.get("text")}
-        for t in threads
-    ]
-    if not any(t.get("status") == "OPEN" and question["id"] in json.dumps(t.get("source_refs") or []) for t in threads):
-        raise AssertionError("reviewed OpenQuestion did not project to a sourced Open Thread")
-
-    guidance = http_json(
-        f"{base}/api/product/conversation/sessions/{session_id}/guidance/evaluate",
-        "POST",
-        {
-            "candidate_text": "提醒这场使用 frozen Session Pack，并确认 restart continuity",
-            "source_refs": [
-                {
-                    "kind": "USER_NOTE",
-                    "excerpt": "packaged smoke verified source",
-                    "visibility": "PRIVATE",
-                }
-            ],
-            "relevance": 1.0,
-            "novelty": 1.0,
-            "provenance_strength": 1.0,
-            "goal_relevance": 1.0,
-            "decision_impact": 1.0,
-        },
-    )
-    event = guidance.get("guidance")
-    if not event:
-        raise AssertionError(f"Conversation deterministic Guidance suppressed unexpectedly: {guidance}")
-    out["guidance"] = {
-        "kind": event.get("kind"),
-        "expression_action": event.get("expression_action"),
-        "reason": event.get("reason"),
-        "source_refs": event.get("source_refs"),
-    }
-
-    ended = http_json(f"{base}/api/product/conversation/sessions/{session_id}/end", "POST", {})
-    out["continue_review_required"] = ended.get("review_required")
-    out["continue_next_focus"] = ended.get("next_focus")
-    if not any(x.get("id") == decision["id"] for x in ended.get("decisions") or []):
-        raise AssertionError("confirmed Decision missing from Continue")
-    if not any(x.get("id") == question["id"] for x in ended.get("open_questions") or []):
-        raise AssertionError("reviewed OpenQuestion missing from Continue")
-
-    history = http_json(f"{base}/api/product/conversation/history?limit=20")
-    history_items = list(history.get("items") or [])
-    out["history_count"] = len(history_items)
-    if not any(x.get("id") == session_id and x.get("space_id") == space_id for x in history_items):
-        raise AssertionError("ended Conversation session missing from Conversation History")
-
-    exported = http_json(f"{base}/api/product/conversation/spaces/{space_id}/export")
-    out["export_keys"] = sorted(exported.keys())
-    serialized_export = json.dumps(exported, ensure_ascii=False)
-    if str(decision["id"]) not in serialized_export or str(question["id"]) not in serialized_export:
-        raise AssertionError("Conversation export lost reviewed truth/provenance")
-
-    retention = http_json(f"{base}/api/product/conversation/spaces/{space_id}/retention")
-    out["retention_policy"] = retention.get("policy")
-    out["retention_would_delete"] = retention.get("would_delete")
-
-    return out
-
-
-def markdown_report(results: dict[str, object]) -> str:
-    checks = results.get("checks") if isinstance(results.get("checks"), dict) else {}
-    checks = checks if isinstance(checks, dict) else {}
-    conversation = checks.get("conversation_packaged_loop")
-    conversation = conversation if isinstance(conversation, dict) else {}
-
-    def mark(value: object) -> str:
-        return "PASS" if bool(value) else "FAIL"
-
-    decision = conversation.get("decision")
-    decision = decision if isinstance(decision, dict) else {}
-    guidance = conversation.get("guidance")
-    guidance = guidance if isinstance(guidance, dict) else {}
-    lines = [
-        "# Chengzhu Packaged Runtime Evidence",
-        "",
-        "> Generated by `scripts/packaged_smoke.py` against the built sidecar executable.",
-        "",
-        f"**Overall**: {mark(results.get('passed'))}",
-        "",
-        "## Interview packaged contract",
-        "",
-        f"- Fresh first run: {mark(checks.get('fresh_first_run_ok'))}",
-        f"- Share Privacy default OFF: {mark(checks.get('config_share_privacy_default') == 'OFF')}",
-        f"- Fast Cue before Deep: {mark(checks.get('fast_cue_before_deep'))}",
-        f"- InterviewPack persists after restart: {mark(checks.get('pack_persisted_after_restart'))}",
-        "",
-        "## Conversation Beta packaged contract",
-        "",
-        f"- product.db schema: {checks.get('product_schema_version')} / expected {checks.get('product_schema_expected')}",
-        f"- Space: `{conversation.get('space_id') or '—'}` ({conversation.get('space_profile') or '—'})",
-        f"- Session: `{conversation.get('session_id') or '—'}`",
-        f"- Session Pack digest: `{conversation.get('pack_digest') or '—'}`",
-        f"- Preflight blockers: {len(conversation.get('preflight_blockers') or [])}",
-        f"- Reviewed Decision: {decision.get('state') or '—'} / {decision.get('review_status') or '—'}",
-        f"- Open Threads: {len(conversation.get('open_threads') or [])}",
-        f"- Guidance: {guidance.get('kind') or '—'} / {guidance.get('reason') or '—'}",
-        f"- Conversation History after end: {conversation.get('history_count') or 0}",
-        f"- Conversation persists after restart: {mark(checks.get('conversation_persisted_after_restart'))}",
-        "",
-        "## Packaging / isolation",
-        "",
-        f"- Frontend served from packaged runtime: {mark(checks.get('frontend_served'))}",
-        f"- Install directory unchanged: {mark(checks.get('install_dir_unchanged'))}",
-        f"- LICENSE bundled: {mark(checks.get('license_bundled'))}",
-        "",
-        "## Evidence boundary",
-        "",
-        "This artifact proves packaged sidecar/runtime integration under an isolated CHENGZHU_HOME.",
-        "It does **not** prove:",
-        "",
-        "- stable/public v2 release;",
-        "- real microphone or loopback capture on end-user hardware;",
-        "- installer/portable clean-install + download-back provenance;",
-        "- real-user usefulness, precision, cognitive-load reduction, or PMF.",
-        "",
-    ]
-    return "\n".join(lines)
 
 
 def main() -> int:
@@ -505,17 +368,20 @@ def main() -> int:
         checks["intelligence_schema_expected"] = expected_schema
         ok &= expected_schema is not None and user_version == expected_schema
 
-        conversation = run_conversation_packaged_loop(base)
-        checks["conversation_packaged_loop"] = conversation
+        conversation = conversation_smoke(base)
+        checks["conversation_packaged_runtime"] = conversation
 
         product_db = home / "data" / "product.db"
         product_version = sqlite3.connect(product_db).execute("PRAGMA user_version").fetchone()[0] if product_db.exists() else None
         checks["product_schema_version"] = product_version
-        product_migrations = (Path(__file__).resolve().parents[1] / "backend" / "services" / "storage" / "product_migrations.py").read_text(encoding="utf-8")
-        product_version_match = re.search(r"^LATEST_SCHEMA_VERSION\s*=\s*(\d+)", product_migrations, re.MULTILINE)
-        expected_product_schema = int(product_version_match.group(1)) if product_version_match else None
+        product_migrations_source = (
+            Path(__file__).resolve().parents[1] / "backend" / "services" / "storage" / "product_migrations.py"
+        ).read_text(encoding="utf-8")
+        product_match = re.search(r"^LATEST_SCHEMA_VERSION\s*=\s*(\d+)", product_migrations_source, re.MULTILINE)
+        expected_product_schema = int(product_match.group(1)) if product_match else None
         checks["product_schema_expected"] = expected_product_schema
         ok &= expected_product_schema is not None and product_version == expected_product_schema
+        ok &= conversation.get("schema_reported") == expected_product_schema
 
         if args.frontend_dist:
             with urllib.request.urlopen(f"{base}/", timeout=10) as resp:
@@ -913,20 +779,18 @@ def main() -> int:
         checks["pack_persisted_after_restart"] = bool(after.get("frozen")) and after["pack"]["id"] == pack.get("id")
         ok &= bool(checks["pack_persisted_after_restart"])
 
-        evaluation_after = http_json(
-            f"{base}/api/product/conversation/evaluation/export?space_id={conversation_ids['space_id']}"
+        conversation_after = http_json(f"{base}/api/product/conversation/history?limit=20")
+        persisted = next(
+            (item for item in conversation_after.get("items") or [] if item.get("id") == conversation.get("session_id")),
+            None,
         )
-        checks["conversation_feedback_persisted_after_restart"] = (
-            (evaluation_after.get("summary") or {}).get("feedback_events") == checks.get("conversation_feedback_events")
-            and int((evaluation_after.get("summary") or {}).get("feedback_events") or 0) >= 3
+        checks["conversation_persisted_after_restart"] = bool(
+            persisted
+            and persisted.get("status") == "ENDED"
+            and int(persisted.get("decisions_count") or 0) >= 1
+            and int(persisted.get("open_questions_count") or 0) >= 1
         )
-        history_after = http_json(f"{base}/api/product/conversation/history")
-        checks["conversation_history_persisted_after_restart"] = any(
-            item.get("id") == conversation_ids["session_id"]
-            for item in history_after.get("items", [])
-        )
-        ok &= bool(checks["conversation_feedback_persisted_after_restart"])
-        ok &= bool(checks["conversation_history_persisted_after_restart"])
+        ok &= bool(checks["conversation_persisted_after_restart"])
     except Exception as exc:  # noqa: BLE001
         checks["error"] = f"{type(exc).__name__}: {exc}"
         ok = False

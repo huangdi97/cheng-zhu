@@ -1,12 +1,10 @@
 # 成竹 Chengzhu v2.0-R1
 ## Personal Conversation Intelligence｜Implementation & Rollout Master Goal
-**初始日期**：2026-10-06  
-**Truth Sync**：2026-10-10  
-**状态**：CANONICAL IMPLEMENTATION & ROLLOUT GOAL / PURE-REPO CLOSURE REACHED  
-**当前工程基线**：`main@383978fa480aac35d214dce3fa4e9fa5ebb17118`  
-**当前基线 CI**：GitHub Actions CI run `37901753321` = PASS  
-**公开 Conversation prerelease**：`v2.0.0-beta.2 @ cac605edf413ec248babf02ea9f73da708d156f8`  
-**Stable Latest**：`v1.4.2`  
+**日期**：2026-10-06  
+**状态**：CANONICAL IMPLEMENTATION GOAL  
+**v2.0 设计/runtime closure**：PR #19 已合并  
+**当前 productization 分支**：`feat/chengzhu-v21-conversation-final-closure`  
+**当前 packaged-runtime gate PR**：#27  
 **最高设计依据**：`Chengzhu_v2.0-R1_PERSONAL_CONVERSATION_INTELLIGENCE.md`
 
 > PR #18 / #19 继续作为历史 provenance：#18 建立 Conversation runtime，#19 完成第一轮 design/runtime closure；它们不再代表当前工作分支或当前完成状态。
@@ -795,7 +793,16 @@ Runtime state machine 已落地：
 
 ## Conversation Beta Runtime Candidate Gate
 
-PR 合并后至少要有：
+PR #27 已把 Conversation 纳入现有 Windows packaged / release 验证链。在该 PR 的 CI + Release Windows job 最终通过前，只允许声明：
+
+```text
+PACKAGED_CONVERSATION_GATE_IMPLEMENTED = TRUE
+PACKAGED_CONVERSATION_EVIDENCE_PROVEN = PENDING
+```
+
+该 gate 复用同一 `scripts/packaged_smoke.py` 与 packaged UI evidence harness，因此会同时覆盖 CI Windows sidecar smoke、Release PR build、clean-install replay、installed-layout smoke、download-back smoke、packaged BrowserWindow evidence，以及 hosted-runner packaged frontend fallback。
+
+必须证明：
 - clean source checkout；
 - Windows desktop startup；
 - Conversation opt-in；
@@ -849,7 +856,8 @@ PMF_PROVEN = TRUE
 ## Stable v2 Productized Release Gate
 
 在宣称 `V2_PRODUCTIZED_RELEASE=TRUE` 前还需要：
-- packaged Windows runtime evidence；
+- PR #27 packaged Conversation evidence 全绿；
+- packaged Windows runtime evidence（API + BrowserWindow/fallback UI）；
 - clean install replay；
 - installer/portable artifacts；
 - SHA256；
@@ -930,14 +938,20 @@ PMF_PROVEN = TRUE
 
 # 20. 当前下一阶段
 
-PR #19 后，以下已经进入 main，不再列为未来项：
+PR #19 已全绿并合并。当前正在进入：
 
-- Windows packaged Conversation Beta evidence；
-- independent Conversation screenshot evidence；
-- local human-evaluation tooling；
-- Manual Screen Context；
-- Conversation search/export；
-- long-lived Open Thread correctness。
+1. Windows packaged Conversation Beta runtime evidence（PR #27 已实现 gate，证据等待当前 CI/Release workflow）；
+2. Conversation 专属 packaged runtime screenshots（PR #27 已加入 BrowserWindow + fallback capture，等待 workflow 证据）；
+3. local dogfood；
+4. 真实 Project Sync / Design Review 小规模使用；
+5. human-labeled Guidance evaluation；
+6. 再决定：
+   - Screen Context；
+   - Human Coach；
+   - Private Overlay；
+   - Calendar / Docs connector；
+   - external write-back execution；
+   - Presentation / 1:1 / Client Call / Negotiation 的专属优化。
 
 当前下一阶段按顺序是：
 

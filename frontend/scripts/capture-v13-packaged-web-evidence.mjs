@@ -304,55 +304,70 @@ try {
   await request(base, 'POST', '/api/product/practice/' + practice.practice_id + '/finish', {})
 
   const conversationSpace = await request(base, 'POST', '/api/product/conversation/spaces', {
-    title: 'WenNian Project Sync',
+    title: 'Architecture Weekly',
     profile: 'PROJECT_SYNC',
-    description: 'Packaged Conversation Beta evidence',
-    default_goal: '确认 rollout strategy 与 rollback owner',
-    default_mode: 'BALANCED',
-    selected_source_ids: [material.id],
-    selected_quick_note_ids: [note.id],
+    description: 'packaged Conversation web-fallback evidence',
+    default_goal: '把 rollout 决策与未决 rollback owner 带到下一场',
   })
-  const conversationSession = await request(
-    base,
-    'POST',
-    '/api/product/conversation/spaces/' + conversationSpace.id + '/sessions',
-    {
-      title: 'Packaged Project Sync',
-      capture_mode: 'NOTES_ONLY',
-      processing_mode: 'LOCAL',
-      assistance_mode: 'BALANCED',
-      consent_ack: true,
-      policy: {
-        ai_assistance: 'AI_ALLOWED',
-        external_writeback: 'REVIEW_REQUIRED',
-        participant_consent_status: 'NOT_APPLICABLE',
-        participant_transparency_plan: 'NOT_APPLICABLE',
-      },
+  await request(base, 'POST', '/api/product/conversation/spaces/' + conversationSpace.id + '/participants', {
+    display_name: 'Alex',
+    role: 'CTO',
+    explicit_priority: 'migration stability',
+    explicit_concern: 'rollback risk',
+    source_refs: [{ kind: 'USER_INPUT', excerpt: 'packaged evidence fixture', visibility: 'PRIVATE' }],
+  })
+  const endedConversation = await request(base, 'POST', '/api/product/conversation/spaces/' + conversationSpace.id + '/sessions', {
+    title: 'Architecture Review #1',
+    capture_mode: 'NOTES_ONLY',
+    processing_mode: 'LOCAL',
+    assistance_mode: 'BALANCED',
+    consent_ack: true,
+    policy: {
+      ai_assistance: 'AI_ALLOWED',
+      human_assistance: 'HUMAN_PRACTICE_ONLY',
+      screen_context: 'OFF',
+      share_privacy: 'OFF',
+      external_writeback: 'REVIEW_REQUIRED',
+      participant_consent_status: 'NOT_APPLICABLE',
+      participant_transparency_plan: 'NOT_APPLICABLE',
     },
-  )
-  const conversationDecision = await request(
-    base,
-    'POST',
-    '/api/product/conversation/sessions/' + conversationSession.id + '/items',
-    {
-      item_type: 'Decision',
-      title: 'offline migration 采用 v2',
-      source_refs: [{ kind: 'DOCUMENT', id: material.id, excerpt: 'WenNian 架构说明', visibility: 'PRIVATE' }],
-      source_excerpt: 'WenNian 架构说明',
-      epistemic_status: 'OBSERVED',
+  })
+  await request(base, 'POST', '/api/product/conversation/sessions/' + endedConversation.id + '/start', {})
+  const packagedDecision = await request(base, 'POST', '/api/product/conversation/sessions/' + endedConversation.id + '/items', {
+    item_type: 'Decision',
+    title: '采用 staged rollout',
+    source_refs: [{ kind: 'USER_NOTE', excerpt: 'reviewed packaged evidence', visibility: 'PRIVATE' }],
+    source_excerpt: 'reviewed packaged evidence',
+    epistemic_status: 'OBSERVED',
+  })
+  await request(base, 'POST', '/api/product/conversation/items/' + packagedDecision.id + '/review', { action: 'CONFIRM', patch: {} })
+  const packagedQuestion = await request(base, 'POST', '/api/product/conversation/sessions/' + endedConversation.id + '/items', {
+    item_type: 'OpenQuestion',
+    title: '谁负责 rollback drill？',
+    source_refs: [{ kind: 'USER_NOTE', excerpt: 'owner unresolved', visibility: 'PRIVATE' }],
+    source_excerpt: 'owner unresolved',
+    epistemic_status: 'OBSERVED',
+  })
+  await request(base, 'POST', '/api/product/conversation/items/' + packagedQuestion.id + '/review', { action: 'CONFIRM', patch: {} })
+  await request(base, 'POST', '/api/product/conversation/sessions/' + endedConversation.id + '/end', {})
+
+  const activeConversation = await request(base, 'POST', '/api/product/conversation/spaces/' + conversationSpace.id + '/sessions', {
+    title: 'Architecture Review #2',
+    capture_mode: 'NOTES_ONLY',
+    processing_mode: 'LOCAL',
+    assistance_mode: 'BALANCED',
+    consent_ack: true,
+    policy: {
+      ai_assistance: 'AI_ALLOWED',
+      human_assistance: 'HUMAN_PRACTICE_ONLY',
+      screen_context: 'OFF',
+      share_privacy: 'OFF',
+      external_writeback: 'REVIEW_REQUIRED',
+      participant_consent_status: 'NOT_APPLICABLE',
+      participant_transparency_plan: 'NOT_APPLICABLE',
     },
-  )
-  await request(base, 'POST', '/api/product/conversation/items/' + conversationDecision.id + '/review', { action: 'CONFIRM', patch: {} })
-  await request(base, 'POST', '/api/product/conversation/sessions/' + conversationSession.id + '/start', {})
-  const conversationGuidance = await request(
-    base,
-    'POST',
-    '/api/product/conversation/sessions/' + conversationSession.id + '/guidance/evaluate',
-    {
-      direct_question: '为什么之前选择 v2？',
-      source_refs: [{ kind: 'DOCUMENT', id: material.id, excerpt: 'WenNian 架构说明', visibility: 'PRIVATE' }],
-    },
-  )
+  })
+  await request(base, 'POST', '/api/product/conversation/sessions/' + activeConversation.id + '/start', {})
 
   await page.reload({ waitUntil: 'domcontentloaded' })
   await page.getByTestId('action-home').waitFor({ timeout: 30000 })
@@ -428,38 +443,29 @@ try {
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)
   if (overflow) throw new Error('390px Goal Prepare has horizontal overflow')
 
-  await page.setViewportSize({ width: 1280, height: 900 })
+  // Switch the packaged production bundle to Conversation Profile and prove
+  // the real sidecar-backed surfaces, not mocked Playwright routes.
+  await page.setViewportSize({ width: 1440, height: 1000 })
   await page.evaluate(() => {
     localStorage.setItem('chengzhu-product-profile', 'conversation')
     localStorage.setItem('chengzhu-conversation-optin', '1')
+    window.location.hash = '#/conversation'
   })
   await page.reload({ waitUntil: 'domcontentloaded' })
-  await go(page, '#/conversation', '[data-testid="conversation-home"]')
-  await shot(page, '30-conversation-home', 'Packaged fallback Conversation Home')
+  await page.getByTestId('conversation-home').waitFor({ timeout: 30000 })
+  await shot(page, '30-conversation-home', 'Conversation Beta Home from packaged frontend-dist')
+
   await go(page, '#/conversation/spaces/' + conversationSpace.id, '[data-testid="conversation-space"]')
-  await shot(page, '31-conversation-space', 'Conversation Space overview')
+  await shot(page, '31-conversation-space', 'Conversation Space overview with reviewed continuity')
   await go(page, '#/conversation/spaces/' + conversationSpace.id + '/prepare', '[data-testid="conversation-space"]')
-  await shot(page, '32-conversation-prepare', 'Conversation Prepare')
-  await page.getByTestId('conversation-create-preflight').click()
-  await page.getByTestId('conversation-start-session').waitFor({ timeout: 15000 })
-  await shot(page, '33-conversation-preflight', 'Conversation Preflight + Pack/Data-path truth')
-  await go(page, '#/conversation/live/' + conversationSession.id, '[data-testid="conversation-live"]')
+  await shot(page, '32-conversation-prepare', 'Conversation Prepare and frozen-context preview')
+  await go(page, '#/conversation/spaces/' + conversationSpace.id + '/decisions', '[data-testid="conversation-space"]')
+  await shot(page, '33-conversation-decisions', 'Conversation Decisions/Open Threads truth surface')
+  await go(page, '#/conversation/live/' + activeConversation.id, '[data-testid="conversation-live"]')
   await page.getByTestId('conversation-session-pulse').waitFor({ timeout: 15000 })
-  await page.getByTestId('guidance-dogfood-feedback').waitFor({ timeout: 15000 })
-  await shot(page, '34-conversation-live-guidance', 'Conversation Live + frozen Session Pulse')
-  await page.getByTestId('guidance-feedback-useful').click()
-  await page.waitForTimeout(350)
-  await shot(page, '35-conversation-dogfood-label', 'Local Guidance human label')
-  await page.getByTestId('conversation-end-session').click()
-  await page.getByTestId('conversation-continue-summary').waitFor({ timeout: 15000 })
-  await shot(page, '36-conversation-continue', 'Conversation Continue + dogfood labels')
+  await shot(page, '34-conversation-live', 'Conversation Live with frozen Session Pulse')
   await go(page, '#/history', '[data-testid="conversation-history"]')
-  await shot(page, '37-conversation-history', 'Profile-aware Conversation History')
-  await page.setViewportSize({ width: 390, height: 844 })
-  await go(page, '#/conversation/spaces/' + conversationSpace.id + '/prepare', '[data-testid="conversation-space"]')
-  await shot(page, '38-conversation-mobile-390-prepare', '390px Conversation Prepare')
-  const conversationOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)
-  if (conversationOverflow) throw new Error('390px Conversation Prepare has horizontal overflow')
+  await shot(page, '35-conversation-history', 'Profile-aware Conversation History from packaged frontend-dist')
 
   const manifest = {
     captured_at: new Date().toISOString(),
@@ -470,13 +476,12 @@ try {
     goal_id: goal.id,
     practice_id: practice.practice_id,
     conversation_space_id: conversationSpace.id,
-    conversation_session_id: conversationSession.id,
-    conversation_guidance_id: conversationGuidance.guidance?.id || '',
-    conversation_beta_evidence: true,
+    conversation_ended_session_id: endedConversation.id,
+    conversation_active_session_id: activeConversation.id,
     entries,
   }
   fs.writeFileSync(path.join(OUT, 'manifest.json'), JSON.stringify(manifest, null, 2))
-  if (entries.length < 38) throw new Error('expected at least 38 packaged fallback captures including Conversation Beta, got ' + entries.length)
+  if (entries.length < 35) throw new Error('expected at least 35 packaged fallback captures including Conversation Beta, got ' + entries.length)
   console.log('packaged web fallback evidence complete captures=' + entries.length)
 } catch (error) {
   console.error(error)

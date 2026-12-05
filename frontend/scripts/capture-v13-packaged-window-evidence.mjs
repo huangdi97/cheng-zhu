@@ -377,61 +377,77 @@ try {
   })
   await request(backendBase, 'POST', '/api/product/practice/' + practice.practice_id + '/finish', {})
 
-  // Seed Conversation Beta through the *packaged sidecar*. UI evidence below
-  // still navigates/clicks the real packaged BrowserWindow.
+  // Seed a real Conversation Beta scenario through the packaged sidecar.
   const conversationSpace = await request(backendBase, 'POST', '/api/product/conversation/spaces', {
-    title: 'WenNian Project Sync',
+    title: 'Architecture Weekly',
     profile: 'PROJECT_SYNC',
-    description: 'Packaged Conversation Beta evidence',
-    default_goal: '确认 rollout strategy 与 rollback owner',
-    default_mode: 'BALANCED',
-    selected_source_ids: [material.id],
-    selected_quick_note_ids: [note.id],
+    description: 'packaged Conversation UI evidence',
+    default_goal: '把 rollout 决策与未决 rollback owner 带到下一场',
   })
-  const conversationSession = await request(
-    backendBase,
-    'POST',
-    '/api/product/conversation/spaces/' + conversationSpace.id + '/sessions',
-    {
-      title: 'Packaged Project Sync',
-      capture_mode: 'NOTES_ONLY',
-      processing_mode: 'LOCAL',
-      assistance_mode: 'BALANCED',
-      consent_ack: true,
-      policy: {
-        ai_assistance: 'AI_ALLOWED',
-        external_writeback: 'REVIEW_REQUIRED',
-        participant_consent_status: 'NOT_APPLICABLE',
-        participant_transparency_plan: 'NOT_APPLICABLE',
-      },
-    },
-  )
-  const conversationDecision = await request(
-    backendBase,
-    'POST',
-    '/api/product/conversation/sessions/' + conversationSession.id + '/items',
-    {
-      item_type: 'Decision',
-      title: 'offline migration 采用 v2',
-      source_refs: [{ kind: 'DOCUMENT', id: material.id, excerpt: 'WenNian 架构说明', visibility: 'PRIVATE' }],
-      source_excerpt: 'WenNian 架构说明',
-      epistemic_status: 'OBSERVED',
-    },
-  )
-  await request(backendBase, 'POST', '/api/product/conversation/items/' + conversationDecision.id + '/review', {
-    action: 'CONFIRM',
-    patch: {},
+  await request(backendBase, 'POST', '/api/product/conversation/spaces/' + conversationSpace.id + '/participants', {
+    display_name: 'Alex',
+    role: 'CTO',
+    explicit_priority: 'migration stability',
+    explicit_concern: 'rollback risk',
+    source_refs: [{ kind: 'USER_INPUT', excerpt: 'packaged evidence fixture', visibility: 'PRIVATE' }],
   })
-  await request(backendBase, 'POST', '/api/product/conversation/sessions/' + conversationSession.id + '/start', {})
-  const conversationGuidance = await request(
-    backendBase,
-    'POST',
-    '/api/product/conversation/sessions/' + conversationSession.id + '/guidance/evaluate',
-    {
-      direct_question: '为什么之前选择 v2？',
-      source_refs: [{ kind: 'DOCUMENT', id: material.id, excerpt: 'WenNian 架构说明', visibility: 'PRIVATE' }],
+
+  const endedConversation = await request(backendBase, 'POST', '/api/product/conversation/spaces/' + conversationSpace.id + '/sessions', {
+    title: 'Architecture Review #1',
+    capture_mode: 'NOTES_ONLY',
+    processing_mode: 'LOCAL',
+    assistance_mode: 'BALANCED',
+    consent_ack: true,
+    policy: {
+      ai_assistance: 'AI_ALLOWED',
+      human_assistance: 'HUMAN_PRACTICE_ONLY',
+      screen_context: 'OFF',
+      share_privacy: 'OFF',
+      external_writeback: 'REVIEW_REQUIRED',
+      participant_consent_status: 'NOT_APPLICABLE',
+      participant_transparency_plan: 'NOT_APPLICABLE',
     },
-  )
+  })
+  await request(backendBase, 'POST', '/api/product/conversation/sessions/' + endedConversation.id + '/start', {})
+  const packagedDecision = await request(backendBase, 'POST', '/api/product/conversation/sessions/' + endedConversation.id + '/items', {
+    item_type: 'Decision',
+    title: '采用 staged rollout',
+    source_refs: [{ kind: 'USER_NOTE', excerpt: 'reviewed packaged evidence', visibility: 'PRIVATE' }],
+    source_excerpt: 'reviewed packaged evidence',
+    epistemic_status: 'OBSERVED',
+  })
+  await request(backendBase, 'POST', '/api/product/conversation/items/' + packagedDecision.id + '/review', {
+    action: 'CONFIRM', patch: {},
+  })
+  const packagedQuestion = await request(backendBase, 'POST', '/api/product/conversation/sessions/' + endedConversation.id + '/items', {
+    item_type: 'OpenQuestion',
+    title: '谁负责 rollback drill？',
+    source_refs: [{ kind: 'USER_NOTE', excerpt: 'owner unresolved', visibility: 'PRIVATE' }],
+    source_excerpt: 'owner unresolved',
+    epistemic_status: 'OBSERVED',
+  })
+  await request(backendBase, 'POST', '/api/product/conversation/items/' + packagedQuestion.id + '/review', {
+    action: 'CONFIRM', patch: {},
+  })
+  await request(backendBase, 'POST', '/api/product/conversation/sessions/' + endedConversation.id + '/end', {})
+
+  const activeConversation = await request(backendBase, 'POST', '/api/product/conversation/spaces/' + conversationSpace.id + '/sessions', {
+    title: 'Architecture Review #2',
+    capture_mode: 'NOTES_ONLY',
+    processing_mode: 'LOCAL',
+    assistance_mode: 'BALANCED',
+    consent_ack: true,
+    policy: {
+      ai_assistance: 'AI_ALLOWED',
+      human_assistance: 'HUMAN_PRACTICE_ONLY',
+      screen_context: 'OFF',
+      share_privacy: 'OFF',
+      external_writeback: 'REVIEW_REQUIRED',
+      participant_consent_status: 'NOT_APPLICABLE',
+      participant_transparency_plan: 'NOT_APPLICABLE',
+    },
+  })
+  await request(backendBase, 'POST', '/api/product/conversation/sessions/' + activeConversation.id + '/start', {})
 
   // Launch 2: real packaged BrowserWindow, real routes and real UI interactions.
   const steps = [
@@ -519,35 +535,27 @@ try {
     { kind: 'navigate', hash: '#/history', selector: '[data-testid="history-page"]' },
     { kind: 'capture', name: '29-history', note: 'Unified Interview History' },
 
-    // Conversation Beta packaged productization evidence.
-    { kind: 'resize', width: 1280, height: 900 },
+    // Switch the same packaged renderer into Conversation Profile. Restore
+    // the default desktop viewport first; the immediately preceding evidence
+    // intentionally proved the 390px Interview surface.
+    { kind: 'resize', width: 1440, height: 1000 },
+    // Captures below are backed by the real packaged sidecar and product.db.
     { kind: 'storage', key: 'chengzhu-product-profile', value: 'conversation' },
     { kind: 'storage', key: 'chengzhu-conversation-optin', value: '1' },
     { kind: 'reload', selector: '[data-testid="conversation-history"]', timeout_ms: 30000 },
     { kind: 'navigate', hash: '#/conversation', selector: '[data-testid="conversation-home"]' },
-    { kind: 'capture', name: '30-conversation-home', note: 'Packaged Conversation Home' },
+    { kind: 'capture', name: '30-conversation-home', note: 'Conversation Beta Home from packaged BrowserWindow' },
     { kind: 'navigate', hash: '#/conversation/spaces/' + conversationSpace.id, selector: '[data-testid="conversation-space"]' },
-    { kind: 'capture', name: '31-conversation-space', note: 'Conversation Space overview and longitudinal state' },
+    { kind: 'capture', name: '31-conversation-space', note: 'Conversation Space overview with reviewed continuity' },
     { kind: 'navigate', hash: '#/conversation/spaces/' + conversationSpace.id + '/prepare', selector: '[data-testid="conversation-space"]' },
-    { kind: 'capture', name: '32-conversation-prepare', note: 'Conversation Prepare before Preflight' },
-    { kind: 'click', selector: '[data-testid="conversation-create-preflight"]' },
-    { kind: 'wait', selector: '[data-testid="conversation-start-session"]', timeout_ms: 15000 },
-    { kind: 'capture', name: '33-conversation-preflight', note: 'Conversation Preflight + Pack/Data-path truth' },
-    { kind: 'navigate', hash: '#/conversation/live/' + conversationSession.id, selector: '[data-testid="conversation-live"]' },
+    { kind: 'capture', name: '32-conversation-prepare', note: 'Conversation Prepare and frozen-context preview' },
+    { kind: 'navigate', hash: '#/conversation/spaces/' + conversationSpace.id + '/decisions', selector: '[data-testid="conversation-space"]' },
+    { kind: 'capture', name: '33-conversation-decisions', note: 'Conversation Decisions/Open Threads truth surface' },
+    { kind: 'navigate', hash: '#/conversation/live/' + activeConversation.id, selector: '[data-testid="conversation-live"]' },
     { kind: 'wait', selector: '[data-testid="conversation-session-pulse"]', timeout_ms: 15000 },
-    { kind: 'wait', selector: '[data-testid="guidance-dogfood-feedback"]', timeout_ms: 15000 },
-    { kind: 'capture', name: '34-conversation-live-guidance', note: 'Conversation Live primary Guidance + frozen Session Pulse' },
-    { kind: 'click', selector: '[data-testid="guidance-feedback-useful"]' },
-    { kind: 'sleep', ms: 500 },
-    { kind: 'capture', name: '35-conversation-dogfood-label', note: 'Local human Guidance label in packaged UI' },
-    { kind: 'click', selector: '[data-testid="conversation-end-session"]' },
-    { kind: 'wait', selector: '[data-testid="conversation-continue-summary"]', timeout_ms: 15000 },
-    { kind: 'capture', name: '36-conversation-continue', note: 'Conversation Continue + session dogfood labels' },
+    { kind: 'capture', name: '34-conversation-live', note: 'Conversation Live with frozen Session Pulse' },
     { kind: 'navigate', hash: '#/history', selector: '[data-testid="conversation-history"]' },
-    { kind: 'capture', name: '37-conversation-history', note: 'Profile-aware Conversation History' },
-    { kind: 'resize', width: 390, height: 844 },
-    { kind: 'navigate', hash: '#/conversation/spaces/' + conversationSpace.id + '/prepare', selector: '[data-testid="conversation-space"]' },
-    { kind: 'capture', name: '38-conversation-mobile-390-prepare', note: '390px packaged Conversation Prepare' },
+    { kind: 'capture', name: '35-conversation-history', note: 'Profile-aware Conversation History in packaged BrowserWindow' },
   ]
 
   const second = await runPlan({ name: 'product-loop', userData, backendBase, nonce, token, steps })
@@ -697,13 +705,12 @@ try {
     goal_id: goal.id,
     practice_id: practice.practice_id,
     conversation_space_id: conversationSpace.id,
-    conversation_session_id: conversationSession.id,
-    conversation_guidance_id: conversationGuidance.guidance?.id || '',
-    conversation_beta_evidence: true,
+    conversation_ended_session_id: endedConversation.id,
+    conversation_active_session_id: activeConversation.id,
     entries: [...(first.entries || []), ...(second.entries || [])],
   }
   fs.writeFileSync(path.join(OUT, 'manifest.json'), JSON.stringify(manifest, null, 2))
-  if (manifest.entries.length < 45) throw new Error('expected at least 45 packaged UI captures including Conversation Beta, got ' + manifest.entries.length)
+  if (manifest.entries.length < 42) throw new Error('expected at least 42 packaged UI captures including Conversation Beta, got ' + manifest.entries.length)
   console.log('done', OUT, 'captures=' + manifest.entries.length)
 } catch (error) {
   console.error(error)

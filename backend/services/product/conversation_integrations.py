@@ -120,23 +120,6 @@ PROVIDER_CATALOG: dict[str, dict[str, Any]] = {
             "secret_storage": "PROCESS_ENV_ONLY",
         },
     },
-    "LOCAL_MARKDOWN": {
-        "label": "Local Markdown / Obsidian",
-        "capabilities": ["decision_log.write"],
-        "external_kinds": [],
-        "provider_scopes": {
-            "decision_log.write": "local.filesystem.markdown.write",
-        },
-        "sync": "WRITE_ONLY_NO_SYNC",
-        "setup": {
-            "runtime_opt_in_env": "CHENGZHU_LOCAL_MARKDOWN_CONNECTOR_ENABLE=1",
-            "credential_ref_format": "provider:local-markdown:env:<ENV_VAR>",
-            "write_target": "relative .md path under configured root (default decisions.md)",
-            "secret_storage": "NONE_ROOT_PATH_FROM_PROCESS_ENV",
-            "read_support": "NONE",
-            "local_only": "true",
-        },
-    },
     "MCP": {
         "label": "Model Context Protocol",
         "capabilities": sorted(conversation_connectors.KNOWN_CAPABILITIES),
@@ -251,15 +234,6 @@ def _capabilities(values: list[str] | tuple[str, ...] | set[str]) -> list[str]:
 
 
 def _expected_provider_scopes(provider: str, granted: set[str]) -> list[str]:
-    # Gmail send-only needs no mailbox read scope. The two identity scopes are
-    # standard OIDC scopes used solely to verify which Google account the
-    # access token represents; they do not grant inbox/message read access.
-    if provider == "GOOGLE_MAIL" and "email.send" in granted:
-        return sorted([
-            "openid",
-            "email",
-            "https://www.googleapis.com/auth/gmail.send",
-        ])
     # GitHub fine-grained repository permissions are one level per permission,
     # not independent read+write scopes. Issues: write subsumes read.
     if provider == "GITHUB":

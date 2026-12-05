@@ -28,29 +28,10 @@ def init_product_layer() -> dict:
     # Real provider adapters remain explicit opt-in.  The GitHub adapter code
     # can ship without silently creating or connecting any external account.
     from services.product.github_connector import register_github_adapter_from_env
-    from services.product.google_calendar_connector import register_google_calendar_adapter_from_env
-    from services.product.google_drive_connector import register_google_drive_adapter_from_env
-    from services.product.google_mail_connector import register_google_mail_adapter_from_env
-    from services.product.microsoft_todo_connector import register_microsoft_todo_adapter_from_env
-    from services.product.local_markdown_connector import register_local_markdown_adapter_from_env
-
     github_connector = register_github_adapter_from_env()
-    google_calendar_connector = register_google_calendar_adapter_from_env()
-    google_drive_connector = register_google_drive_adapter_from_env()
-    google_mail_connector = register_google_mail_adapter_from_env()
-    microsoft_todo_connector = register_microsoft_todo_adapter_from_env()
-    local_markdown_connector = register_local_markdown_adapter_from_env()
-    provider_state = {
-        "github_connector": github_connector,
-        "google_calendar_connector": google_calendar_connector,
-        "google_drive_connector": google_drive_connector,
-        "google_mail_connector": google_mail_connector,
-        "microsoft_todo_connector": microsoft_todo_connector,
-        "local_markdown_connector": local_markdown_connector,
-    }
     if isinstance(backfill, dict):
-        return {**backfill, **provider_state}
-    return {"backfill": backfill, **provider_state}
+        return {**backfill, "github_connector": github_connector}
+    return {"backfill": backfill, "github_connector": github_connector}
 
 
 __all__ = ["router", "init_product_layer"]

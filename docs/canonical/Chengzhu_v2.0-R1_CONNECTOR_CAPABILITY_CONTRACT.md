@@ -1,9 +1,9 @@
 # Chengzhu v2 Conversation Connector Capability Contract
 ## Post-beta.2 Capability Registry + Audited Integration Boundary
 
-**状态**：DESIGN COMPLETE / CAPABILITY REGISTRY AVAILABLE / INTEGRATION BOUNDARY IMPLEMENTED / SIX CONCRETE OPT-IN PROVIDERS  
+**状态**：DESIGN COMPLETE / CAPABILITY REGISTRY AVAILABLE / INTEGRATION BOUNDARY IMPLEMENTED / GITHUB ADAPTER OPT-IN CANDIDATE  
 **适用**：Calendar / Docs / Mail / project tracker / MCP / reviewed external write-back  
-**主线边界**：PR #61 的 audited integration boundary 及 GitHub / Google Calendar / Google Drive / Gmail / Microsoft To Do adapters 已进入 main；2026-10-11 GitHub 专用私有测试仓库 real-account replay PASS；本 contract 继续纳入 Local Markdown reviewed `decision_log.write` provider。
+**主线边界**：PR #61 已合入 main（merge commit `72e810c1`）；当前 GitHub real adapter 在 `feat/chengzhu-v2-github-provider`，合并前不声明真实账户可用
 
 ---
 
@@ -113,18 +113,13 @@ Conversation truth
 connected account = 0
 ```
 
-GitHub、Google Calendar 与 Google Drive adapter 代码可随应用发布，但都必须显式 opt-in：
+GitHub adapter 代码可随应用发布，但只有显式设置：
 
 ```text
 CHENGZHU_GITHUB_CONNECTOR_ENABLE=1
-CHENGZHU_GOOGLE_CALENDAR_CONNECTOR_ENABLE=1
-CHENGZHU_GOOGLE_DRIVE_CONNECTOR_ENABLE=1
-CHENGZHU_GOOGLE_MAIL_CONNECTOR_ENABLE=1
-CHENGZHU_MICROSOFT_TODO_CONNECTOR_ENABLE=1
-CHENGZHU_LOCAL_MARKDOWN_CONNECTOR_ENABLE=1
 ```
 
-才注册为 `adapter_available=true`。Google Mail 当前只注册 `email.send`，不注册 `mail.read`；Microsoft To Do 当前只注册 `task.create`，不注册 Outlook/Calendar/Files read/write。MCP 仍不能仅凭 catalog 条目冒充真实 adapter。
+才注册为 `adapter_available=true`；其余 provider 仍默认无 adapter。
 
 ---
 
@@ -321,13 +316,11 @@ create connection metadata
 
 不提供“UI 直接把 status 改成 CONNECTED”的接口。
 
-`CONNECTED` 表示 provider account identity / credential health 已验证；它不等于“任意目标资源的 capability 已证明”。对需要显式 target 的 provider（当前 GitHub / Google Calendar / Google Drive）：
+`CONNECTED` 表示 provider account identity / credential health 已验证；它不等于“任意目标资源的 capability 已证明”。对需要显式 target 的 provider（当前 GitHub）：
 
 - `project.read` 在真实 Sync 到具体 `owner/repo` 时证明；
-- `calendar.read` 在真实 Sync 到具体 `calendar_id` 时证明；
-- `docs.read` 在真实 folder probe + 完整 refresh 时证明；
 - `issue.create` 在 reviewed + second explicit Execute 的真实 provider 响应时证明；
-- 不使用 account-level health probe 冒充 target-level capability proof。
+- 不使用 `GET /user` 冒充 repo-level write permission proof。
 
 Revoke：
 
@@ -673,85 +666,11 @@ CREATE_ISSUE_DRAFT
 - GitHub issues endpoint 返回的 Pull Request 必须过滤；
 - provider 5xx / transport failure 继续走 UNKNOWN_OUTCOME，不自动 retry；
 - issue body 带 Chengzhu execution marker，便于 provider-side reconciliation；
-- 2026-10-11 已有专用私有测试仓库真实 token/account/runtime replay，允许声明 `GITHUB_REAL_TEST_ACCOUNT_REPLAY = PASS` 与 `GITHUB_REAL_ISSUE_CREATE_EVIDENCE = PASS`；这不等于任意用户的 GitHub account 已连接。
+- 没有真实 token/account/runtime evidence 时，禁止声明 `GITHUB_ACCOUNT_CONNECTED = TRUE`。
 
 实现与使用说明见：
 
 - [GitHub Conversation Connector](../architecture/GITHUB_CONVERSATION_CONNECTOR.md)
-
----
-
-## 19.9 Microsoft To Do reviewed task-create provider
-
-当前 `MICROSOFT_GRAPH` catalog 已从泛 Graph placeholder 收窄为唯一真实实现：
-
-```text
-CREATE_TASK_DRAFT
-→ APPROVED
-→ exact Microsoft To Do connection
-→ target = default / explicit task-list id
-→ Execution Request
-→ second Execute
-→ POST /me/todo/lists/{listId}/tasks
-→ provider ok=true / FAILED / UNKNOWN_OUTCOME
-```
-
-最小 delegated permission：
-
-```text
-Tasks.ReadWrite
-```
-
-边界：
-
-- adapter 默认不注册；只有 `CHENGZHU_MICROSOFT_TODO_CONNECTOR_ENABLE=1` 才 available；
-- token 只通过 `provider:microsoft-graph:env:<ENV_VAR>` opaque ref 解析；
-- Verify 使用 To Do list probe，只证明 Tasks.ReadWrite 当前可用于 To Do lists；
-- 不实现 Outlook Mail / Calendar / OneDrive / Planner；
-- 不实现 task read sync / background mirror；
-- `default` target 在 Execute 时解析 built-in `defaultList`；
-- 也允许用户显式填写 task-list id；
-- provider 没有 Chengzhu 可依赖的 create-task idempotency primitive，因此 ambiguous outcome 必须进入 `UNKNOWN_OUTCOME`；
-- 没有真实 Microsoft OAuth/account/runtime replay 前，不得声明真实 Task 已创建。
-
-实现说明：
-
-- [Microsoft To Do Conversation Connector](../architecture/MICROSOFT_TODO_CONVERSATION_CONNECTOR.md)
-
----
-
-## 19.10 Local Markdown / Obsidian reviewed Decision Log provider
-
-当前 `LOCAL_MARKDOWN` concrete adapter 只实现：
-
-```text
-UPDATE_DECISION_LOG_DRAFT
-→ APPROVED
-→ exact Local Markdown connection
-→ relative .md target under configured root
-→ Execution Request
-→ second Execute
-→ atomic local Markdown append
-→ provider ok=true / FAILED / UNKNOWN_OUTCOME
-```
-
-边界：
-
-- adapter 默认不注册；只有 `CHENGZHU_LOCAL_MARKDOWN_CONNECTOR_ENABLE=1` 才 available；
-- product.db 只保存 `provider:local-markdown:env:<ENV_VAR>`，实际 root path 只从 backend process environment 解析；
-- Verify 只证明 root 当前存在且可读写，不读取/索引 vault 内容；
-- capability = `decision_log.write`，scope = `local.filesystem.markdown.write`；
-- target 只能是 root 下相对 `.md` 路径，拒绝绝对路径、`..`、反斜杠 target、symlink target 与 root escape；
-- existing target 超过 10 MiB 时在读取前拒绝；
-- outbound payload 若被安全层脱敏修改，则拒绝写入，要求用户重新审核；
-- write 使用同目录 temp + fsync + `os.replace`；
-- 文件中写入 `chengzhu-execution:<idempotency_key>` marker，重复 Execute 可 provider-level 去重；
-- replace 后异常继续由共享边界记录 `UNKNOWN_OUTCOME`，禁止自动 retry；
-- 不提供 docs.read、目录枚举、搜索、删除、rename、shell、Git commit/push。
-
-实现说明：
-
-- [Local Markdown Decision Log Connector](../architecture/LOCAL_MARKDOWN_DECISION_LOG_CONNECTOR.md)
 
 ---
 

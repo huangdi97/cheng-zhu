@@ -132,13 +132,6 @@ export default function ConversationSpacePage({ spaceId, tab }: { spaceId: strin
   const [integrationBusy, setIntegrationBusy] = useState(false)
   const [githubEnvVar, setGithubEnvVar] = useState('CHENGZHU_GITHUB_TOKEN')
   const [githubRepository, setGithubRepository] = useState('')
-  const [googleCalendarEnvVar, setGoogleCalendarEnvVar] = useState('CHENGZHU_GOOGLE_CALENDAR_ACCESS_TOKEN')
-  const [googleCalendarId, setGoogleCalendarId] = useState('primary')
-  const [googleDriveEnvVar, setGoogleDriveEnvVar] = useState('CHENGZHU_GOOGLE_DRIVE_ACCESS_TOKEN')
-  const [googleDriveFolderId, setGoogleDriveFolderId] = useState('root')
-  const [googleMailEnvVar, setGoogleMailEnvVar] = useState('CHENGZHU_GOOGLE_MAIL_ACCESS_TOKEN')
-  const [microsoftTodoEnvVar, setMicrosoftTodoEnvVar] = useState('CHENGZHU_MICROSOFT_GRAPH_ACCESS_TOKEN')
-  const [localMarkdownEnvVar, setLocalMarkdownEnvVar] = useState('CHENGZHU_DECISION_LOG_ROOT')
   const [githubReadEnabled, setGithubReadEnabled] = useState(true)
   const [githubWriteEnabled, setGithubWriteEnabled] = useState(true)
   const [connectorTargets, setConnectorTargets] = useState<Record<string, string>>({})
@@ -172,11 +165,6 @@ export default function ConversationSpacePage({ spaceId, tab }: { spaceId: strin
   if (detail.error || !detail.data) return <Page><ErrorState message={detail.error ?? '对话空间不存在'} onRetry={detail.reload} /></Page>
   const space = detail.data
   const githubProvider = (integrationCatalog.data?.items ?? []).find((provider) => provider.provider_id === 'GITHUB')
-  const googleCalendarProvider = (integrationCatalog.data?.items ?? []).find((provider) => provider.provider_id === 'GOOGLE_CALENDAR')
-  const googleDriveProvider = (integrationCatalog.data?.items ?? []).find((provider) => provider.provider_id === 'GOOGLE_DRIVE')
-  const googleMailProvider = (integrationCatalog.data?.items ?? []).find((provider) => provider.provider_id === 'GOOGLE_MAIL')
-  const microsoftTodoProvider = (integrationCatalog.data?.items ?? []).find((provider) => provider.provider_id === 'MICROSOFT_GRAPH')
-  const localMarkdownProvider = (integrationCatalog.data?.items ?? []).find((provider) => provider.provider_id === 'LOCAL_MARKDOWN')
   const draftCapability = draft ? DRAFT_EXECUTION_CAPABILITY[draft.kind] : ''
   const compatibleExecutionConnections = (integrationConnections.data?.items ?? []).filter(
     (connection) => connection.status === 'CONNECTED'
@@ -185,17 +173,6 @@ export default function ConversationSpacePage({ spaceId, tab }: { spaceId: strin
   )
   const selectedExecutionConnection = compatibleExecutionConnections.find((connection) => connection.id === executionConnectionId)
   const executionNeedsRepository = selectedExecutionConnection?.provider_id === 'GITHUB' && draftCapability === 'issue.create'
-  const executionNeedsEmail = selectedExecutionConnection?.provider_id === 'GOOGLE_MAIL' && draftCapability === 'email.send'
-  const executionNeedsTodoList = selectedExecutionConnection?.provider_id === 'MICROSOFT_GRAPH' && draftCapability === 'task.create'
-  const executionNeedsLocalMarkdown = selectedExecutionConnection?.provider_id === 'LOCAL_MARKDOWN' && draftCapability === 'decision_log.write'
-  const validExecutionEmail = /^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$/.test(executionTarget.trim())
-  const validTodoTarget = /^(?:default|[^\r\n\0\/?#]{1,500})$/.test(executionTarget.trim() || 'default')
-  const localMarkdownTarget = executionTarget.trim() || 'decisions.md'
-  const validLocalMarkdownTarget = localMarkdownTarget.length <= 500
-    && !/[\r\n\0\\]/.test(localMarkdownTarget)
-    && !/^(?:\/|[A-Za-z]:)/.test(localMarkdownTarget)
-    && !/(^|\/)\.\.(\/|$)/.test(localMarkdownTarget)
-    && /\.md$/i.test(localMarkdownTarget)
   const executionRetrySafe = execution?.status === 'FAILED'
     && (execution.response as { retry_safe?: boolean } | undefined)?.retry_safe === true
   const executionReconciliation = (execution?.response as {
@@ -205,7 +182,6 @@ export default function ConversationSpacePage({ spaceId, tab }: { spaceId: strin
   const outboundRedactionApplied = Boolean(
     (execution?.request as { outbound_redaction_applied?: boolean } | undefined)?.outbound_redaction_applied,
   )
-  const gmailRedactionBlocked = selectedExecutionConnection?.provider_id === 'GOOGLE_MAIL' && outboundRedactionApplied
 
   const makePreflight = async () => {
     setSessionBusy(true); setSessionError('')
@@ -395,18 +371,6 @@ export default function ConversationSpacePage({ spaceId, tab }: { spaceId: strin
     finally { setSourceSaving(false) }
   }
 
-  const scheduleCalendarSnapshot = async (snapshotId: string) => {
-    setIntegrationBusy(true); setSessionError(''); setLifecycleMessage('')
-    try {
-      const result = await conversationApi.scheduleCalendarSnapshot(spaceId, snapshotId)
-      setLifecycleMessage(result.created
-        ? 'Calendar event 已显式导入为这个 Space 的 UPCOMING Session，并把该 immutable snapshot 选入 Space；后续 Calendar 更新不会静默改写这场。'
-        : '这个 Calendar snapshot 已经导入过；没有重复创建 Session。')
-      await detail.reload(); await prepare.reload(); await connectorSnapshots.reload()
-    } catch (e) { setSessionError(e instanceof Error ? e.message : String(e)) }
-    finally { setIntegrationBusy(false) }
-  }
-
   const createGitHubConnection = async () => {
     const envName = githubEnvVar.trim()
     const repository = githubRepository.trim()
@@ -441,150 +405,19 @@ export default function ConversationSpacePage({ spaceId, tab }: { spaceId: strin
     finally { setIntegrationBusy(false) }
   }
 
-  const createGoogleCalendarConnection = async () => {
-    const envName = googleCalendarEnvVar.trim()
-    const calendarId = googleCalendarId.trim() || 'primary'
-    if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(envName)) {
-      setSessionError('Google Calendar credential env 只允许环境变量名，例如 CHENGZHU_GOOGLE_CALENDAR_ACCESS_TOKEN。')
-      return
-    }
-    if (calendarId.length > 500 || /[\r\n\0]/.test(calendarId)) {
-      setSessionError('Google Calendar calendar id 非法。可使用 primary 或显式 calendar id。')
-      return
-    }
-    setIntegrationBusy(true); setSessionError(''); setLifecycleMessage('')
-    try {
-      const created = await conversationApi.createIntegrationConnection({
-        provider_id: 'GOOGLE_CALENDAR',
-        display_name: `Google Calendar · ${calendarId}`,
-        granted_capabilities: ['calendar.read'],
-        credential_ref: `provider:google-calendar:env:${envName}`,
-        account_hint: calendarId,
-      })
-      setConnectorTargets((current) => ({ ...current, [created.id]: calendarId }))
-      await integrationConnections.reload()
-      setLifecycleMessage('Google Calendar connection 元数据已创建。下一步点击“验证连接”；这里只记录 opaque env reference，不保存 access token。')
-    } catch (e) { setSessionError(e instanceof Error ? e.message : String(e)) }
-    finally { setIntegrationBusy(false) }
-  }
-
-  const createGoogleDriveConnection = async () => {
-    const envName = googleDriveEnvVar.trim()
-    const folderId = googleDriveFolderId.trim() || 'root'
-    if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(envName)) {
-      setSessionError('Google Drive credential env 只允许环境变量名，例如 CHENGZHU_GOOGLE_DRIVE_ACCESS_TOKEN。')
-      return
-    }
-    if (!/^(?:root|[A-Za-z0-9_-]{1,256})$/.test(folderId)) {
-      setSessionError('Google Drive folder id 非法。可使用 root 或明确的 folder id。')
-      return
-    }
-    setIntegrationBusy(true); setSessionError(''); setLifecycleMessage('')
-    try {
-      const created = await conversationApi.createIntegrationConnection({
-        provider_id: 'GOOGLE_DRIVE',
-        display_name: `Google Drive · ${folderId}`,
-        granted_capabilities: ['docs.read'],
-        credential_ref: `provider:google-drive:env:${envName}`,
-        account_hint: folderId,
-      })
-      setConnectorTargets((current) => ({ ...current, [created.id]: folderId }))
-      await integrationConnections.reload()
-      setLifecycleMessage('Google Drive connection 元数据已创建。下一步点击“验证连接”；这里只记录 opaque env reference，不保存 access token。')
-    } catch (e) { setSessionError(e instanceof Error ? e.message : String(e)) }
-    finally { setIntegrationBusy(false) }
-  }
-
-  const createGoogleMailConnection = async () => {
-    const envName = googleMailEnvVar.trim()
-    if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(envName)) {
-      setSessionError('Gmail credential env 只允许环境变量名，例如 CHENGZHU_GOOGLE_MAIL_ACCESS_TOKEN。')
-      return
-    }
-    setIntegrationBusy(true); setSessionError(''); setLifecycleMessage('')
-    try {
-      await conversationApi.createIntegrationConnection({
-        provider_id: 'GOOGLE_MAIL',
-        display_name: 'Gmail · send-only',
-        granted_capabilities: ['email.send'],
-        credential_ref: `provider:google-mail:env:${envName}`,
-      })
-      await integrationConnections.reload()
-      setLifecycleMessage('Gmail send-only connection 元数据已创建。Verify 只确认 Google identity；真正 email.send 能力由第二次显式 Execute 的 Gmail provider 响应证明。')
-    } catch (e) { setSessionError(e instanceof Error ? e.message : String(e)) }
-    finally { setIntegrationBusy(false) }
-  }
-
-  const createMicrosoftTodoConnection = async () => {
-    const envName = microsoftTodoEnvVar.trim()
-    if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(envName)) {
-      setSessionError('Microsoft To Do credential env 只允许环境变量名，例如 CHENGZHU_MICROSOFT_GRAPH_ACCESS_TOKEN。')
-      return
-    }
-    setIntegrationBusy(true); setSessionError(''); setLifecycleMessage('')
-    try {
-      await conversationApi.createIntegrationConnection({
-        provider_id: 'MICROSOFT_GRAPH',
-        display_name: 'Microsoft To Do · task-create',
-        granted_capabilities: ['task.create'],
-        credential_ref: `provider:microsoft-graph:env:${envName}`,
-      })
-      await integrationConnections.reload()
-      setLifecycleMessage('Microsoft To Do connection 元数据已创建。Verify 只证明 Tasks.ReadWrite 可读取 To Do lists；真正 task.create 只有在 APPROVED Task Draft 的第二次显式 Execute 返回 provider ok=true 后才成立。')
-    } catch (e) { setSessionError(e instanceof Error ? e.message : String(e)) }
-    finally { setIntegrationBusy(false) }
-  }
-
-  const createLocalMarkdownConnection = async () => {
-    const envName = localMarkdownEnvVar.trim()
-    if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(envName)) {
-      setSessionError('Local Markdown root env 只允许环境变量名，例如 CHENGZHU_DECISION_LOG_ROOT。')
-      return
-    }
-    setIntegrationBusy(true); setSessionError(''); setLifecycleMessage('')
-    try {
-      await conversationApi.createIntegrationConnection({
-        provider_id: 'LOCAL_MARKDOWN',
-        display_name: 'Local Markdown / Obsidian · Decision Log',
-        granted_capabilities: ['decision_log.write'],
-        credential_ref: `provider:local-markdown:env:${envName}`,
-      })
-      await integrationConnections.reload()
-      setLifecycleMessage('Local Markdown connection 元数据已创建。product.db 只保存 env reference；实际 root path 只在 backend process environment 中解析。下一步点击“验证连接”。')
-    } catch (e) { setSessionError(e instanceof Error ? e.message : String(e)) }
-    finally { setIntegrationBusy(false) }
-  }
-
   const syncConnector = async (connectionId: string) => {
     const connection = (integrationConnections.data?.items ?? []).find((item) => item.id === connectionId)
     const repository = (connectorTargets[connectionId] || githubRepository).trim()
-    const calendarId = (connectorTargets[connectionId] || connection?.account_hint || googleCalendarId || 'primary').trim()
-    const driveFolderId = (connectorTargets[connectionId] || connection?.account_hint || googleDriveFolderId || 'root').trim()
     if (connection?.provider_id === 'GITHUB' && !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)) {
       setSessionError('GitHub Sync 需要明确填写 owner/repo；不会从其他 Space 或历史连接猜测目标。')
-      return
-    }
-    if (connection?.provider_id === 'GOOGLE_CALENDAR' && (!calendarId || calendarId.length > 500 || /[\r\n\0]/.test(calendarId))) {
-      setSessionError('Google Calendar Sync 需要 primary 或明确 calendar id。')
-      return
-    }
-    if (connection?.provider_id === 'GOOGLE_DRIVE' && !/^(?:root|[A-Za-z0-9_-]{1,256})$/.test(driveFolderId)) {
-      setSessionError('Google Drive Sync 需要 root 或明确 folder id。')
       return
     }
     setIntegrationBusy(true); setSessionError(''); setLifecycleMessage('')
     try {
       const result = await conversationApi.syncIntegrationConnection(connectionId, {
         space_id: spaceId,
-        capabilities: connection?.provider_id === 'GITHUB'
-          ? ['project.read']
-          : connection?.provider_id === 'GOOGLE_CALENDAR' ? ['calendar.read']
-            : connection?.provider_id === 'GOOGLE_DRIVE' ? ['docs.read'] : undefined,
-        query: connection?.provider_id === 'GITHUB'
-          ? { repository }
-          : connection?.provider_id === 'GOOGLE_CALENDAR' ? { calendar_id: calendarId }
-            : connection?.provider_id === 'GOOGLE_DRIVE' ? { folder_id: driveFolderId } : undefined,
-        limit: ['GOOGLE_CALENDAR', 'GOOGLE_DRIVE'].includes(connection?.provider_id ?? '') ? 500 : undefined,
+        capabilities: connection?.provider_id === 'GITHUB' ? ['project.read'] : undefined,
+        query: connection?.provider_id === 'GITHUB' ? { repository } : undefined,
       })
       setLifecycleMessage(`Connector sync 完成：新增/复用 ${result.snapshots.length} 个 immutable snapshot；仍需逐条勾选才会进入 Session Pack。`)
       await connectorSnapshots.reload(); await integrationConnections.reload()
@@ -597,18 +430,7 @@ export default function ConversationSpacePage({ spaceId, tab }: { spaceId: strin
     try {
       await conversationApi.verifyIntegrationConnection(connectionId)
       await integrationConnections.reload()
-      const connection = (integrationConnections.data?.items ?? []).find((item) => item.id === connectionId)
-      setLifecycleMessage(connection?.provider_id === 'GOOGLE_CALENDAR'
-        ? 'Google Calendar read probe 已通过，连接状态为 CONNECTED。实际 calendar target 的完整读取仍由显式 Sync provider 响应证明。'
-        : connection?.provider_id === 'GOOGLE_DRIVE'
-          ? 'Google Drive account read probe 已通过，连接状态为 CONNECTED。具体 folder 是否可读仍由显式 Sync 的 folder probe + 完整分页证明。'
-          : connection?.provider_id === 'GOOGLE_MAIL'
-            ? 'Google OIDC identity 已验证。当前连接不具备 mailbox read；email.send 只有在 reviewed draft 的第二次显式 Execute 获得 Gmail ok=true 后才算真实证明。'
-            : connection?.provider_id === 'MICROSOFT_GRAPH'
-              ? 'Microsoft To Do list probe 已通过，连接状态为 CONNECTED。这里只证明 Tasks.ReadWrite 对 To Do lists 可用；真正 task.create 仍由 APPROVED Task Draft 的第二次显式 Execute provider 响应证明。'
-              : connection?.provider_id === 'LOCAL_MARKDOWN'
-                ? 'Local Markdown root read/write probe 已通过。这里只证明配置的本地 root 当前可用；真正 Decision Log 写入仍需要 APPROVED Draft + relative .md target + 第二次显式 Execute。'
-                : 'Connector 身份认证已通过，连接状态为 CONNECTED。目标 owner/repo 的实际 read/write 能力仍分别由 Sync / 第二次显式 Execute 的 provider 响应证明。')
+      setLifecycleMessage('Connector 身份认证已通过，连接状态为 CONNECTED。目标 owner/repo 的实际 read/write 能力仍分别由 Sync / 第二次显式 Execute 的 provider 响应证明。')
     } catch (e) { setSessionError(e instanceof Error ? e.message : String(e)) }
     finally { setIntegrationBusy(false) }
   }
@@ -696,25 +518,9 @@ export default function ConversationSpacePage({ spaceId, tab }: { spaceId: strin
 
   const requestExecution = async () => {
     if (!draft || draft.status !== 'APPROVED' || !executionConnectionId) return
-    const target = executionNeedsTodoList
-      ? (executionTarget.trim() || 'default')
-      : executionNeedsLocalMarkdown
-        ? (executionTarget.trim() || 'decisions.md')
-        : (executionTarget.trim() || draft.target || '')
+    const target = executionTarget.trim() || draft.target || ''
     if (executionNeedsRepository && !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(target)) {
       setSessionError('GitHub Issue 写回必须明确指定 owner/repo target。')
-      return
-    }
-    if (executionNeedsEmail && !/^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$/.test(target)) {
-      setSessionError('Gmail 外发必须明确填写一个收件邮箱；不接受多个收件人或显示名。')
-      return
-    }
-    if (executionNeedsTodoList && !/^(?:default|[^\r\n\0\/?#]{1,500})$/.test(target || 'default')) {
-      setSessionError('Microsoft To Do target 必须是 default 或明确的 task-list id。')
-      return
-    }
-    if (executionNeedsLocalMarkdown && !validLocalMarkdownTarget) {
-      setSessionError('Local Markdown target 必须是 root 下的相对 .md 路径，例如 decisions.md 或 Projects/Alpha/Decisions.md；不允许绝对路径、\\ 或 ..。')
       return
     }
     setIntegrationBusy(true); setSessionError('')
@@ -953,96 +759,6 @@ export default function ConversationSpacePage({ spaceId, tab }: { spaceId: strin
                     <span className="text-[10px] text-text-muted">credential ref = provider:github:env:{githubEnvVar || '<ENV_VAR>'}</span>
                   </div>
                 </div> : null}
-                {googleCalendarProvider ? <div className="mt-3 rounded-xl border border-bg-tertiary/70 bg-bg-primary/55 p-3" data-testid="google-calendar-connector-setup">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <div className="text-xs font-semibold text-text-primary">Google Calendar · read-only discovery</div>
-                      <p className="mt-1 text-[10px] text-text-muted">启动后端前设置 {googleCalendarProvider.setup?.runtime_opt_in_env || 'CHENGZHU_GOOGLE_CALENDAR_CONNECTOR_ENABLE=1'} 和一个只读 Calendar access-token 环境变量。当前只实现 calendar.read，不会创建/修改日历事件。</p>
-                    </div>
-                    <StatusBadge tone={googleCalendarProvider.adapter_available ? 'ok' : 'muted'}>{googleCalendarProvider.adapter_available ? 'adapter available' : 'restart with opt-in env'}</StatusBadge>
-                  </div>
-                  <div className="mt-3 grid gap-2 md:grid-cols-2">
-                    <input aria-label="Google Calendar token 环境变量名" className={inputCls} value={googleCalendarEnvVar} onChange={(e) => setGoogleCalendarEnvVar(e.target.value)} placeholder="CHENGZHU_GOOGLE_CALENDAR_ACCESS_TOKEN" />
-                    <input aria-label="Google Calendar 默认 calendar id" className={inputCls} value={googleCalendarId} onChange={(e) => setGoogleCalendarId(e.target.value)} placeholder="primary 或 calendar id" />
-                  </div>
-                  <div className="mt-2 flex flex-wrap items-center gap-2">
-                    <SecondaryButton disabled={integrationBusy || !googleCalendarProvider.adapter_available} onClick={createGoogleCalendarConnection}>创建 Calendar 连接元数据</SecondaryButton>
-                    <span className="text-[10px] text-text-muted">scope · calendar.events.readonly · credential ref = provider:google-calendar:env:{googleCalendarEnvVar || '<ENV_VAR>'}</span>
-                  </div>
-                  <p className="mt-2 text-[10px] text-text-muted">Verify 只做一页 read probe；真正 full/incremental sync 只有你点击 Sync 时发生。sync token 失效时会显式 full resync，不会把截断结果当完整状态。</p>
-                </div> : null}
-                {googleDriveProvider ? <div className="mt-3 rounded-xl border border-bg-tertiary/70 bg-bg-primary/55 p-3" data-testid="google-drive-connector-setup">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <div className="text-xs font-semibold text-text-primary">Google Drive / Docs · read-only context</div>
-                      <p className="mt-1 text-[10px] text-text-muted">启动后端前设置 {googleDriveProvider.setup?.runtime_opt_in_env || 'CHENGZHU_GOOGLE_DRIVE_CONNECTOR_ENABLE=1'} 和只读 Drive access-token 环境变量。每次 Sync 都只刷新你明确指定的 folder，不做 account-wide background mirror。</p>
-                    </div>
-                    <StatusBadge tone={googleDriveProvider.adapter_available ? 'ok' : 'muted'}>{googleDriveProvider.adapter_available ? 'adapter available' : 'restart with opt-in env'}</StatusBadge>
-                  </div>
-                  <div className="mt-3 grid gap-2 md:grid-cols-2">
-                    <input aria-label="Google Drive token 环境变量名" className={inputCls} value={googleDriveEnvVar} onChange={(e) => setGoogleDriveEnvVar(e.target.value)} placeholder="CHENGZHU_GOOGLE_DRIVE_ACCESS_TOKEN" />
-                    <input aria-label="Google Drive 默认 folder id" className={inputCls} value={googleDriveFolderId} onChange={(e) => setGoogleDriveFolderId(e.target.value)} placeholder="root 或 folder id" />
-                  </div>
-                  <div className="mt-2 flex flex-wrap items-center gap-2">
-                    <SecondaryButton disabled={integrationBusy || !googleDriveProvider.adapter_available} onClick={createGoogleDriveConnection}>创建 Drive 连接元数据</SecondaryButton>
-                    <span className="text-[10px] text-text-muted">scope · drive.readonly · credential ref = provider:google-drive:env:{googleDriveEnvVar || '<ENV_VAR>'}</span>
-                  </div>
-                  <p className="mt-2 text-[10px] text-text-muted">Docs / Slides 导出纯文本；Sheets 仅第一 sheet CSV 并明确标 partial；PDF/二进制只保存 metadata，不会假装已读取正文。Sync 完成后仍需逐条选入 Space。</p>
-                </div> : null}
-                {googleMailProvider ? <div className="mt-3 rounded-xl border border-bg-tertiary/70 bg-bg-primary/55 p-3" data-testid="google-mail-connector-setup">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <div className="text-xs font-semibold text-text-primary">Gmail · reviewed send-only</div>
-                      <p className="mt-1 text-[10px] text-text-muted">启动后端前设置 {googleMailProvider.setup?.runtime_opt_in_env || 'CHENGZHU_GOOGLE_MAIL_CONNECTOR_ENABLE=1'} 和 Gmail access-token 环境变量。只实现 email.send，不读 inbox、不创建 mail snapshot、不做后台同步。</p>
-                    </div>
-                    <StatusBadge tone={googleMailProvider.adapter_available ? 'ok' : 'muted'}>{googleMailProvider.adapter_available ? 'adapter available' : 'restart with opt-in env'}</StatusBadge>
-                  </div>
-                  <div className="mt-3">
-                    <input aria-label="Gmail token 环境变量名" className={inputCls} value={googleMailEnvVar} onChange={(e) => setGoogleMailEnvVar(e.target.value)} placeholder="CHENGZHU_GOOGLE_MAIL_ACCESS_TOKEN" />
-                  </div>
-                  <div className="mt-2 flex flex-wrap items-center gap-2">
-                    <SecondaryButton disabled={integrationBusy || !googleMailProvider.adapter_available} onClick={createGoogleMailConnection}>创建 Gmail send-only 连接元数据</SecondaryButton>
-                    <span className="text-[10px] text-text-muted">scopes · openid · email · gmail.send · credential ref = provider:google-mail:env:{googleMailEnvVar || '<ENV_VAR>'}</span>
-                  </div>
-                  <p className="mt-2 text-[10px] text-text-muted">Verify 仅通过 Google UserInfo 确认账号 identity，不读取邮箱；真正 email.send 能力只有在 APPROVED Follow-up Draft 的第二次显式 Execute 返回 Gmail ok=true 后才成立。</p>
-                  <p className="mt-1 text-[10px] text-status-inferred">Public release gate · gmail.send 属于 Google Sensitive scope。当前 adapter 工程可用 ≠ 公共 OAuth 已获验证；面向公众稳定发布前仍需完成 Google OAuth consent / app verification。不会为了绕过验证扩大到 mailbox read。</p>
-                </div> : null}
-                {microsoftTodoProvider ? <div className="mt-3 rounded-xl border border-bg-tertiary/70 bg-bg-primary/55 p-3" data-testid="microsoft-todo-connector-setup">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <div className="text-xs font-semibold text-text-primary">Microsoft To Do · reviewed task-create</div>
-                      <p className="mt-1 text-[10px] text-text-muted">启动后端前设置 {microsoftTodoProvider.setup?.runtime_opt_in_env || 'CHENGZHU_MICROSOFT_TODO_CONNECTOR_ENABLE=1'} 和 Microsoft Graph delegated access-token 环境变量。只实现 task.create，不读 Outlook Mail / Calendar / OneDrive，也不做后台 Task sync。</p>
-                    </div>
-                    <StatusBadge tone={microsoftTodoProvider.adapter_available ? 'ok' : 'muted'}>{microsoftTodoProvider.adapter_available ? 'adapter available' : 'restart with opt-in env'}</StatusBadge>
-                  </div>
-                  <div className="mt-3">
-                    <input aria-label="Microsoft To Do token 环境变量名" className={inputCls} value={microsoftTodoEnvVar} onChange={(e) => setMicrosoftTodoEnvVar(e.target.value)} placeholder="CHENGZHU_MICROSOFT_GRAPH_ACCESS_TOKEN" />
-                  </div>
-                  <div className="mt-2 flex flex-wrap items-center gap-2">
-                    <SecondaryButton disabled={integrationBusy || !microsoftTodoProvider.adapter_available} onClick={createMicrosoftTodoConnection}>创建 Microsoft To Do 连接元数据</SecondaryButton>
-                    <span className="text-[10px] text-text-muted">delegated permission · Tasks.ReadWrite · credential ref = provider:microsoft-graph:env:{microsoftTodoEnvVar || '<ENV_VAR>'}</span>
-                  </div>
-                  <p className="mt-2 text-[10px] text-text-muted">Verify 用同一 Tasks.ReadWrite 做 To Do list probe；真正 task.create 只有在 APPROVED Task Draft 选择 exact account + default/明确 list id，并再次显式 Execute 后由 Graph 201 响应证明。</p>
-                  <p className="mt-1 text-[10px] text-status-inferred">Provider 没有 Chengzhu 可依赖的幂等 key；timeout / 429 / 5xx 会进入 UNKNOWN_OUTCOME，禁止自动重试，必须先到 Microsoft To Do 核对。</p>
-                </div> : null}
-                {localMarkdownProvider ? <div className="mt-3 rounded-xl border border-bg-tertiary/70 bg-bg-primary/55 p-3" data-testid="local-markdown-connector-setup">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <div className="text-xs font-semibold text-text-primary">Local Markdown / Obsidian · reviewed Decision Log</div>
-                      <p className="mt-1 text-[10px] text-text-muted">启动后端前设置 {localMarkdownProvider.setup?.runtime_opt_in_env || 'CHENGZHU_LOCAL_MARKDOWN_CONNECTOR_ENABLE=1'}，并用单独环境变量指向一个明确可写的本地目录。只实现 decision_log.write，不读取 vault、不索引本地文件。</p>
-                      <p className="mt-1 text-[10px] text-text-muted">root path 不进入 product.db；Chengzhu 只保存 opaque environment-variable reference，不持久化本地目录绝对路径。</p>
-                    </div>
-                    <StatusBadge tone={localMarkdownProvider.adapter_available ? 'ok' : 'muted'}>{localMarkdownProvider.adapter_available ? 'adapter available' : 'restart with opt-in env'}</StatusBadge>
-                  </div>
-                  <div className="mt-3">
-                    <input aria-label="Local Markdown root 环境变量名" className={inputCls} value={localMarkdownEnvVar} onChange={(e) => setLocalMarkdownEnvVar(e.target.value)} placeholder="CHENGZHU_DECISION_LOG_ROOT" />
-                  </div>
-                  <div className="mt-2 flex flex-wrap items-center gap-2">
-                    <SecondaryButton disabled={integrationBusy || !localMarkdownProvider.adapter_available} onClick={createLocalMarkdownConnection}>创建 Local Markdown 连接元数据</SecondaryButton>
-                    <span className="text-[10px] text-text-muted">scope · local.filesystem.markdown.write · credential ref = provider:local-markdown:env:{localMarkdownEnvVar || '<ENV_VAR>'}</span>
-                  </div>
-                  <p className="mt-2 text-[10px] text-text-muted">Verify 只证明 root 目录当前可读写。真正写文件仍要求 APPROVED Decision Log Draft → relative .md target → Execution Request → 第二次显式 Execute；重复执行通过文件内 execution marker 幂等去重。</p>
-                </div> : null}
                 <div className="mt-3 space-y-2">
                   {(integrationConnections.data?.items ?? []).length ? integrationConnections.data!.items.map((connection) => (
                     <div key={connection.id} className="rounded-lg border border-bg-tertiary/70 bg-bg-primary/55 px-3 py-2">
@@ -1054,15 +770,9 @@ export default function ConversationSpacePage({ spaceId, tab }: { spaceId: strin
                       {connection.provider_id === 'GITHUB' ? <div className="mt-2">
                         <input aria-label={`GitHub Sync 仓库 ${connection.display_name}`} className={inputCls} value={connectorTargets[connection.id] ?? githubRepository} onChange={(e) => setConnectorTargets((current) => ({ ...current, [connection.id]: e.target.value }))} placeholder="owner/repo · 每次 Sync 都显式指定" />
                       </div> : null}
-                      {connection.provider_id === 'GOOGLE_CALENDAR' ? <div className="mt-2">
-                        <input aria-label={`Google Calendar Sync calendar id ${connection.display_name}`} className={inputCls} value={connectorTargets[connection.id] ?? connection.account_hint ?? googleCalendarId} onChange={(e) => setConnectorTargets((current) => ({ ...current, [connection.id]: e.target.value }))} placeholder="primary 或显式 calendar id" />
-                      </div> : null}
-                      {connection.provider_id === 'GOOGLE_DRIVE' ? <div className="mt-2">
-                        <input aria-label={`Google Drive Sync folder id ${connection.display_name}`} className={inputCls} value={connectorTargets[connection.id] ?? connection.account_hint ?? googleDriveFolderId} onChange={(e) => setConnectorTargets((current) => ({ ...current, [connection.id]: e.target.value }))} placeholder="root 或显式 folder id" />
-                      </div> : null}
                       <div className="mt-2 flex flex-wrap gap-2">
                         {connection.status !== 'CONNECTED' ? <SecondaryButton disabled={integrationBusy || !connection.adapter_available || !connection.credential_ref_present} onClick={() => verifyConnector(connection.id)}>验证连接</SecondaryButton> : null}
-                        {connection.status === 'CONNECTED' && connection.granted_capabilities.some((capability) => ['project.read', 'calendar.read', 'docs.read'].includes(capability)) ? <SecondaryButton disabled={integrationBusy || !connection.adapter_available || (connection.provider_id === 'GITHUB' && !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test((connectorTargets[connection.id] ?? githubRepository).trim())) || (connection.provider_id === 'GOOGLE_CALENDAR' && !(connectorTargets[connection.id] ?? connection.account_hint ?? googleCalendarId).trim()) || (connection.provider_id === 'GOOGLE_DRIVE' && !/^(?:root|[A-Za-z0-9_-]{1,256})$/.test((connectorTargets[connection.id] ?? connection.account_hint ?? googleDriveFolderId).trim()))} onClick={() => syncConnector(connection.id)}>Sync read-only snapshot</SecondaryButton> : null}
+                        {connection.status === 'CONNECTED' ? <SecondaryButton disabled={integrationBusy || !connection.adapter_available || (connection.provider_id === 'GITHUB' && !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test((connectorTargets[connection.id] ?? githubRepository).trim()))} onClick={() => syncConnector(connection.id)}>Sync read-only snapshot</SecondaryButton> : null}
                         {connection.status === 'CONNECTED' ? <SecondaryButton disabled={integrationBusy} onClick={() => disconnectConnector(connection.id)}>断开</SecondaryButton> : null}
                         {connection.status !== 'REVOKED' ? <SecondaryButton disabled={integrationBusy} onClick={() => revokeConnector(connection.id)}>撤销</SecondaryButton> : null}
                       </div>
@@ -1238,19 +948,13 @@ export default function ConversationSpacePage({ spaceId, tab }: { spaceId: strin
                     {compatibleExecutionConnections.map((connection) => <option key={connection.id} value={connection.id}>{connection.display_name} · {connection.provider_id} · {connection.account_hint || connection.id.slice(0, 8)}</option>)}
                   </select>
                   {executionNeedsRepository ? <input aria-label="GitHub Issue 目标仓库" className={inputCls + ' mt-2'} value={executionTarget} onChange={(e) => { setExecutionTarget(e.target.value); setExecution(null) }} placeholder="owner/repo · 第二次显式动作的目标" /> : null}
-                  {executionNeedsEmail ? <input aria-label="Gmail 收件邮箱" className={inputCls + ' mt-2'} value={executionTarget} onChange={(e) => { setExecutionTarget(e.target.value); setExecution(null) }} placeholder="recipient@example.com · 单一明确收件人" /> : null}
-                  {executionNeedsTodoList ? <input aria-label="Microsoft To Do 目标列表" className={inputCls + ' mt-2'} value={executionTarget} onChange={(e) => { setExecutionTarget(e.target.value); setExecution(null) }} placeholder="default 或明确 task-list id" /> : null}
-                  {executionNeedsTodoList ? <p className="mt-1 text-[10px] text-text-muted">留空或填 default 会在 Execute 时解析 Microsoft built-in Tasks list；也可填明确 list id。成竹不会按列表名称猜目标。</p> : null}
-                  {executionNeedsLocalMarkdown ? <input aria-label="Local Markdown Decision Log 目标文件" className={inputCls + ' mt-2'} value={executionTarget} onChange={(e) => { setExecutionTarget(e.target.value); setExecution(null) }} placeholder="decisions.md 或 Projects/Alpha/Decisions.md" /> : null}
-                  {executionNeedsLocalMarkdown ? <p className="mt-1 text-[10px] text-text-muted">只允许配置 root 下的相对 .md 文件。root path 不进入 product.db；写入会带 Chengzhu execution marker，用于幂等核对。</p> : null}
-                  {!execution ? <div className="mt-2"><SecondaryButton disabled={integrationBusy || !executionConnectionId || (executionNeedsRepository && !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(executionTarget.trim())) || (executionNeedsEmail && !validExecutionEmail) || (executionNeedsTodoList && !validTodoTarget) || (executionNeedsLocalMarkdown && !validLocalMarkdownTarget)} onClick={requestExecution}>创建 Execution Request</SecondaryButton></div> : <div className="mt-3 rounded-lg bg-bg-primary/60 px-3 py-2">
+                  {!execution ? <div className="mt-2"><SecondaryButton disabled={integrationBusy || !executionConnectionId || (executionNeedsRepository && !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(executionTarget.trim()))} onClick={requestExecution}>创建 Execution Request</SecondaryButton></div> : <div className="mt-3 rounded-lg bg-bg-primary/60 px-3 py-2">
                     <div className="flex flex-wrap items-center gap-2"><StatusBadge tone={execution.status === 'SUCCEEDED' ? 'ok' : ['FAILED', 'UNKNOWN_OUTCOME', 'BLOCKED'].includes(execution.status) ? 'warn' : 'muted'}>{execution.status}</StatusBadge><span className="text-[10px] text-text-muted">{execution.operation} · {execution.capability} · idempotency {execution.idempotency_key.slice(0, 8)}</span></div>
                     {execution.error ? <div className="mt-2 text-[11px] text-status-risk">{execution.error}</div> : null}
                     {outboundRedactionApplied ? <div className="mt-2 rounded-lg border border-status-risk/30 bg-status-risk/5 px-2.5 py-2 text-[11px] text-status-risk">
                       检测到 secret/token 形态的敏感值。Execution Request 中保存并实际发送给 provider 的内容已经脱敏，因此可能与刚才审核的本地 Draft 不完全一致；请在第二次 Execute 前按脱敏后的外发语义重新确认。
                     </div> : null}
-                    {gmailRedactionBlocked ? <div className="mt-2 text-[11px] text-status-risk">Gmail send-only provider 不会发送被安全层改写过、但尚未重新审核的内容。请回到 Draft 移除敏感值并重新确认，再创建新的 Execution Request。</div> : null}
-                    {executionCanExecute && !gmailRedactionBlocked ? <div className="mt-2"><PrimaryButton disabled={integrationBusy} onClick={executeExternal}>{execution.status === 'FAILED' ? '安全重试外部动作' : '执行外部动作'}</PrimaryButton></div> : null}
+                    {executionCanExecute ? <div className="mt-2"><PrimaryButton disabled={integrationBusy} onClick={executeExternal}>{execution.status === 'FAILED' ? '安全重试外部动作' : '执行外部动作'}</PrimaryButton></div> : null}
                     {execution.status === 'FAILED' && !executionRetrySafe ? <div className="mt-2 text-[11px] text-status-inferred">Provider 明确返回失败，但没有声明 retry_safe；成竹不会直接重试。</div> : null}
                     {execution.status === 'UNKNOWN_OUTCOME' ? <div className="mt-2 rounded-lg border border-status-risk/30 bg-status-risk/5 px-2.5 py-2 text-[11px] text-status-risk">
                       <div>结果不确定：外部副作用可能已经发生。请先到 provider 侧核对；此 audit row 禁止直接重试。</div>

@@ -488,7 +488,7 @@ If you are the author of upstream code and believe it is included here under dif
 | `ajv` | 8.20.0 | MIT | dev |
 | `ansi-regex` | 5.0.1 | MIT | dev |
 | `ansi-styles` | 4.3.0 | MIT | dev |
-| `app-builder-lib` | 26.17.0 | MIT | dev |
+| `app-builder-lib` | 26.16.1 | MIT | dev |
 | `argparse` | 2.0.1 | Python-2.0 | dev |
 | `asn1js` | 3.0.10 | BSD-3-Clause | dev |
 | `async` | 3.2.6 | MIT | dev |
@@ -536,15 +536,15 @@ If you are the author of upstream code and believe it is included here under dif
 | `delayed-stream` | 1.0.0 | MIT | dev |
 | `detect-node` | 2.1.0 | MIT | dev |
 | `dir-compare` | 4.2.0 | MIT | dev |
-| `dmg-builder` | 26.17.0 | MIT | dev |
+| `dmg-builder` | 26.16.1 | MIT | dev |
 | `dotenv` | 16.6.1 | BSD-2-Clause | dev |
 | `dotenv-expand` | 11.0.7 | BSD-2-Clause | dev |
 | `dunder-proto` | 1.0.1 | MIT | dev |
 | `duplexer2` | 0.1.4 | BSD-3-Clause | dev |
 | `ejs` | 3.1.10 | Apache-2.0 | dev |
-| `electron` | 42.11.18 | MIT | dev |
-| `electron-builder` | 26.17.0 | MIT | dev |
-| `electron-builder-squirrel-windows` | 26.17.0 | MIT | dev |
+| `electron` | 41.10.7 | MIT | dev |
+| `electron-builder` | 26.16.1 | MIT | dev |
+| `electron-builder-squirrel-windows` | 26.16.1 | MIT | dev |
 | `electron-publish` | 26.16.0 | MIT | dev |
 | `electron-winstaller` | 5.4.0 | MIT | dev |
 | `emoji-regex` | 8.0.0 | MIT | dev |
@@ -701,8 +701,8 @@ If you are the author of upstream code and believe it is included here under dif
 | `truncate-utf8-bytes` | 1.0.2 | WTFPL | dev |
 | `tslib` | 2.8.1 | 0BSD | dev |
 | `type-fest` | 0.13.1 | (MIT OR CC0-1.0) | dev |
-| `undici` | 6.29.1 | MIT | dev |
-| `undici` | 7.30.1 | MIT | dev |
+| `undici` | 6.29.0 | MIT | dev |
+| `undici` | 7.29.1 | MIT | dev |
 | `undici-types` | 7.18.2 | MIT | dev |
 | `universalify` | 0.1.2 | MIT | dev |
 | `universalify` | 2.0.1 | MIT | dev |

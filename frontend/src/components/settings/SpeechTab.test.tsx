@@ -7,7 +7,6 @@ import { useInterviewStore } from '@/stores/configStore'
 
 const apiMock = vi.hoisted(() => ({
   sttTest: vi.fn(),
-  getLocalAsrPack: vi.fn(),
 }))
 
 vi.mock('@/lib/api', () => ({
@@ -34,9 +33,6 @@ describe('SpeechTab', () => {
     vi.mocked(updateConfigAndRefresh).mockResolvedValue({ ok: true } as any)
     apiMock.sttTest.mockReset()
     apiMock.sttTest.mockResolvedValue({ ok: true, text: 'demo' })
-    // The local-ASR pack card stays hidden: this suite has no pack to install.
-    apiMock.getLocalAsrPack.mockReset()
-    apiMock.getLocalAsrPack.mockResolvedValue({ bundled: true })
 
     useInterviewStore.setState({
       config: {

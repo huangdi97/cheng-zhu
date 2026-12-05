@@ -91,40 +91,6 @@ export default function ReflectionPage({ kind, sessionRef }: { kind: string; ses
         {fs.next_step?.reason ? <p className="mt-1.5 max-w-3xl text-sm leading-6 text-text-secondary">{fs.next_step.reason}</p> : null}
       </section>
 
-      <Section title="下一步建议">
-        {fs.next_step ? (
-          <div className="border-l-2 border-accent-blue/55 py-1 pl-4">
-            <p className="text-sm font-semibold text-text-primary">{fs.next_step.title}</p>
-            <p className="mt-0.5 text-xs leading-5 text-text-secondary">{fs.next_step.reason}</p>
-            <div className="mt-2.5 flex flex-wrap gap-2">
-              {data.goal_id ? (
-                <>
-                  <PrimaryButton testId="reflection-practice-next" onClick={() => void act('PRACTICE_THIS', { ...fs.next_step!, id: fs.next_step!.finding_id ?? fs.next_step!.pin_id })}>练这个</PrimaryButton>
-                  <SecondaryButton onClick={() => void act('SET_NEXT_FOCUS', { ...fs.next_step!, id: fs.next_step!.finding_id ?? fs.next_step!.pin_id })}>
-                    {status({ id: fs.next_step.finding_id ?? fs.next_step.pin_id }, 'SET_NEXT_FOCUS') ?? '设为下一步重点'}
-                  </SecondaryButton>
-                </>
-              ) : <LinkGoal reviewId={data.session_kind === 'REVIEW' ? Number(data.session_ref) : null} onLinked={reload} />}
-            </div>
-          </div>
-        ) : <EmptyState title="这场没有明显需要改进的地方" />}
-      </Section>
-
-      <Section title={`你标记的时刻 · ${fs.pinned_moments.length}`}>
-        {fs.pinned_moments.length ? (
-          <ul className="space-y-1.5">
-            {fs.pinned_moments.map((p) => (
-              <li key={p.id} className="border-b border-bg-tertiary/70 px-1 py-2.5 last:border-b-0">
-                <div className="flex flex-wrap items-center gap-2"><Pin className="h-3.5 w-3.5 text-accent-amber" aria-hidden /><StatusBadge tone="warn">{p.tag_label ?? p.tag}</StatusBadge></div>
-                {p.question ? <p className="mt-1 text-sm text-text-primary">{p.question}</p> : null}
-                {p.note ? <p className="text-xs text-text-secondary">备注：{p.note}</p> : null}
-                {data.goal_id ? <div className="mt-1.5"><SecondaryButton onClick={() => void act('SET_NEXT_FOCUS', { id: p.id, pin_id: p.id, kind: 'USER_PIN' })}>{status({ id: p.id }, 'SET_NEXT_FOCUS') ?? '设为下一步重点'}</SecondaryButton></div> : null}
-              </li>
-            ))}
-          </ul>
-        ) : <p className="text-xs text-text-muted">这场没有标记。下次在练习或上场中按 Ctrl+P 标记重要时刻。</p>}
-      </Section>
-
       <div className="grid gap-x-6 lg:grid-cols-2">
         <Section title="做得好">
           {fs.went_well.length ? (

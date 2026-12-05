@@ -107,10 +107,11 @@ function PracticeSetup({ query }: { query: Record<string, string> }) {
       <PageHeader title="练习" subtitle="围绕一个明确目标练；面试官会根据你的回答继续追问，回答前不显示参考答案。" />
 
       {focus ? (
-        <div className="mb-4 border-l-2 border-accent-blue/55 py-1 pl-4 text-xs">
-          <span className="font-semibold text-text-primary">本次聚焦：{focus.title}</span>
-          <span className="block text-text-secondary">{focus.reason}</span>
-        </div>
+        <section aria-label="本次练习重点" className="mb-5 border-y border-bg-tertiary/75 py-3">
+          <p className="text-[11px] font-medium text-text-muted">本次练习重点</p>
+          <p className="mt-0.5 text-base font-semibold text-text-primary">{focus.title}</p>
+          <p className="mt-1 max-w-3xl text-xs leading-5 text-text-secondary">{focus.reason}</p>
+        </section>
       ) : null}
 
       <div className="grid gap-x-10 lg:grid-cols-[minmax(0,1.45fr)_minmax(300px,0.72fr)]">

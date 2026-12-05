@@ -13,9 +13,23 @@ const SPACE = {
   default_mode: 'BALANCED',
   selected_source_ids: ['benchmark-note'],
   selected_quick_note_ids: [],
-  retention_policy: { preset: 'STANDARD' },
+  selected_connector_snapshot_ids: [],
+  retention_policy: { preset: 'STANDARD', connector_snapshot_days: 30 },
   created_at: 1,
   updated_at: 2,
+}
+
+const DESIGN_REVIEW_PLAYBOOK = {
+  profile: 'DESIGN_REVIEW',
+  success_conditions: [
+    '把设计选择与证据/约束放在同一上下文',
+    '显式保留 objection / risk / unresolved trade-off',
+    '若形成决策，保留 supersession 与后续验证项',
+  ],
+  priority_truth_types: ['Decision', 'Proposal', 'Objection', 'Risk', 'Assumption', 'OpenQuestion', 'Metric'],
+  prepare_prompts: ['本次要决定什么？', '关键 trade-off / objection 是什么？', '哪条证据最能改变决策？'],
+  closing_objective: '得到有 provenance 的 Decision，或明确留下仍未解决的 trade-off / objection。',
+  boundaries: ['不把 Proposal 当 Decision', '不把模型推断的 trade-off 当成参与者明确立场'],
 }
 
 const SESSION = {
@@ -31,6 +45,20 @@ const SESSION = {
   processing_mode: 'LOCAL',
   assistance_mode: 'BALANCED',
   consent_ack: true,
+  policy: {
+    transcript_retention: 'SPACE_POLICY',
+    screen_context: 'OFF',
+    ai_assistance: 'AI_ALLOWED',
+    human_assistance: 'HUMAN_PRACTICE_ONLY',
+    share_privacy: 'OFF',
+    external_writeback: 'REVIEW_REQUIRED',
+    participant_consent_status: 'USER_REPORTS_ALLOWED',
+    participant_transparency_plan: 'USER_WILL_NOTIFY_VERBALLY',
+    connector_permissions: [],
+    speaker_biometric_identity: 'OFF',
+    emotion_sentiment_profiling: 'OFF',
+    hidden_intent_claims: 'OFF',
+  },
   pack_id: 'cpack-v2',
   status: 'ACTIVE',
   state: { current_topic: '', open_threads: [], last_guidance_id: '' },
@@ -47,6 +75,21 @@ const SCREEN_RUNTIME_OFF = {
   fingerprint: '',
   raw_image_persisted: false,
   blockers: [],
+}
+
+function expressionPlan(event, target = '') {
+  const silent = event.status !== 'SHOWN' || event.expression_action === 'SILENT'
+  return {
+    action: event.expression_action,
+    guidance_kind: event.kind || null,
+    target_participant_id: target,
+    text: event.text || '',
+    source_refs: event.source_refs || [],
+    warnings: silent && event.reason ? [`Suppressed: ${event.reason}`] : [],
+    max_length: silent ? 0 : 1200,
+    render_as: silent ? 'SILENCE' : 'PRIMARY_CARD',
+    suppression_reasons: silent && event.reason ? [event.reason] : [],
+  }
 }
 
 const DECISION = {
@@ -80,9 +123,65 @@ const OPEN = {
   review_status: 'AI_EXTRACTED',
 }
 
+const REVIEWED_OPEN = {
+  ...OPEN,
+  id: 'ci-open-reviewed',
+  review_status: 'USER_CONFIRMED',
+}
+
+const THREAD = {
+  id: 'cot-reviewed-open',
+  space_id: SPACE.id,
+  session_id: SESSION.id,
+  kind: 'OpenQuestion',
+  text: REVIEWED_OPEN.title,
+  owner_id: '',
+  status: 'OPEN',
+  source_refs: [
+    { kind: 'CONVERSATION_ITEM', id: REVIEWED_OPEN.id, session_id: SESSION.id, visibility: 'PRIVATE' },
+    ...REVIEWED_OPEN.source_refs,
+  ],
+  created_at: 1,
+  resolved_at: null,
+}
+
+const COMMITMENT_CANDIDATE = {
+  ...DECISION,
+  id: 'ci-commitment',
+  type: 'Commitment',
+  state: 'PROPOSED',
+  title: '补 rollout plan',
+  owner_id: '',
+  source_refs: [{ kind: 'TRANSCRIPT_SEGMENT', id: 'cts-primary', excerpt: '我来补 rollout plan' }],
+  source_excerpt: '我来补 rollout plan',
+  epistemic_status: 'INFERRED',
+  review_status: 'AI_EXTRACTED',
+}
+
 function mocks() {
   let session = { ...SESSION }
+  let threadOpen = true
+  let draftAction = null
+  let goal = {
+    id: 'cg-1',
+    space_id: SPACE.id,
+    title: SPACE.default_goal,
+    outcome_definition: '',
+    status: 'ACTIVE',
+    priority: 50,
+    source: { kind: 'USER' },
+    created_at: 1,
+    resolved_at: null,
+  }
   return async (pathname, method, request) => {
+    if (pathname === '/api/product/conversation/integrations/catalog') return {
+      items: [
+        { provider_id: 'GOOGLE_CALENDAR', label: 'Google Calendar', capabilities: ['calendar.read'], read_capabilities: ['calendar.read'], write_capabilities: [], external_kinds: ['CALENDAR_EVENT'], provider_scopes: { 'calendar.read': 'https://www.googleapis.com/auth/calendar.readonly' }, sync: 'INCREMENTAL_CURSOR', adapter_available: false },
+        { provider_id: 'MCP', label: 'Model Context Protocol', capabilities: ['calendar.read', 'email.send', 'decision_log.write'], read_capabilities: ['calendar.read'], write_capabilities: ['email.send', 'decision_log.write'], external_kinds: ['CALENDAR_EVENT'], provider_scopes: { 'calendar.read': 'server-defined', 'email.send': 'server-defined', 'decision_log.write': 'server-defined' }, sync: 'SERVER_DEFINED', adapter_available: false },
+      ],
+    }
+    if (pathname === '/api/product/conversation/integrations/connections') return { items: [] }
+    if (pathname === `/api/product/conversation/spaces/${SPACE.id}/connector-snapshots`) return { items: [] }
     if (pathname === '/api/product/conversation/demo') return {
       evidence: 'SYNTHETIC_DEMO',
       scenario: 'DESIGN_REVIEW',
@@ -99,48 +198,95 @@ function mocks() {
     }
     if (pathname === '/api/product/conversation/templates') return {
       items: [
-        { key: 'PROJECT_SYNC', label: '项目同步', default_mode: 'BALANCED', guidance: ['RECALL', 'QUESTION'] },
-        { key: 'DESIGN_REVIEW', label: '设计评审', default_mode: 'BALANCED', guidance: ['RECALL', 'CONTRIBUTION_OPPORTUNITY'] },
-        { key: 'ONE_ON_ONE', label: '1:1', default_mode: 'ONE_ON_ONE', guidance: ['RECALL', 'QUESTION'] },
+        { key: 'PROJECT_SYNC', label: '项目同步', default_mode: 'BALANCED', guidance: ['RECALL', 'QUESTION', 'RISK', 'CONTRIBUTION_OPPORTUNITY'], runtime_available: true, launch_wedge: true, specialized_behavior_validated: false, stable_release: false, real_user_validated: false, maturity: 'BETA_WEDGE' },
+        { key: 'DESIGN_REVIEW', label: '设计评审', default_mode: 'BALANCED', guidance: ['RECALL', 'TALKING_POINT', 'QUESTION', 'RISK', 'CONTRIBUTION_OPPORTUNITY'], runtime_available: true, launch_wedge: true, specialized_behavior_validated: false, stable_release: false, real_user_validated: false, maturity: 'BETA_WEDGE' },
+        { key: 'PRESENTATION_QA', label: '演示 / Q&A', default_mode: 'PRESENTATION', guidance: ['ANSWER_CUE', 'RECALL', 'QUESTION', 'DELIVERY'], runtime_available: true, launch_wedge: false, specialized_behavior_validated: false, stable_release: false, real_user_validated: false, maturity: 'SHARED_RUNTIME_TEMPLATE' },
+        { key: 'ONE_ON_ONE', label: '1:1', default_mode: 'ONE_ON_ONE', guidance: ['RECALL', 'QUESTION', 'TALKING_POINT'], runtime_available: true, launch_wedge: false, specialized_behavior_validated: false, stable_release: false, real_user_validated: false, maturity: 'SHARED_RUNTIME_TEMPLATE' },
+        { key: 'CLIENT_CALL', label: '客户会', default_mode: 'BALANCED', guidance: ['RECALL', 'ANSWER_CUE', 'QUESTION', 'RISK', 'CONTRIBUTION_OPPORTUNITY'], runtime_available: true, launch_wedge: false, specialized_behavior_validated: false, stable_release: false, real_user_validated: false, maturity: 'SHARED_RUNTIME_TEMPLATE' },
+        { key: 'NEGOTIATION', label: '谈判', default_mode: 'QUIET', guidance: ['RECALL', 'TALKING_POINT', 'QUESTION', 'RISK'], runtime_available: true, launch_wedge: false, specialized_behavior_validated: false, stable_release: false, real_user_validated: false, maturity: 'SHARED_RUNTIME_TEMPLATE' },
       ],
+    }
+    if (pathname === '/api/product/conversation/history') return {
+      items: [{
+        ...SESSION, title: 'Review #1', status: 'ENDED', ended_at: 3,
+        space_title: SPACE.title, space_profile: SPACE.profile,
+        decisions_count: 1, commitments_count: 0, open_questions_count: 1, review_required: 1,
+      }],
+    }
+    if (pathname === '/api/product/conversation/search') return {
+      items: [{
+        ...DECISION,
+        space_title: SPACE.title,
+        space_profile: SPACE.profile,
+        session_title: SESSION.title,
+        session_started_at: 2,
+        session_ended_at: null,
+      }],
     }
     if (pathname === '/api/product/conversation/home') return {
       state: 'ACTIVE',
       spaces: [SPACE],
       next_session: null,
-      next_focus: { kind: 'OPEN_QUESTION', title: OPEN.title, space_id: SPACE.id },
+      next_focus: { kind: 'OPEN_QUESTION', title: REVIEWED_OPEN.title, space_id: SPACE.id },
       owed_by_me: [],
-      open_questions: [OPEN],
+      open_questions: [REVIEWED_OPEN],
       recent_change: DECISION,
     }
     if (pathname === '/api/product/conversation/spaces' && method === 'GET') return { items: [SPACE] }
     if (pathname === '/api/product/conversation/spaces' && method === 'POST') return SPACE
     if (pathname === `/api/product/conversation/spaces/${SPACE.id}` && method === 'GET') return {
       ...SPACE,
-      goals: [{ id: 'cg-1', space_id: SPACE.id, title: SPACE.default_goal, outcome_definition: '', status: 'ACTIVE', priority: 50, source: { kind: 'USER' }, created_at: 1, resolved_at: null }],
+      default_goal: goal.status === 'ACTIVE' ? goal.title : '',
+      goals: [goal],
       sessions: [{ ...session, status: 'ENDED', ended_at: 3 }],
-      participants: [{ id: 'cp-1', space_id: SPACE.id, session_id: null, display_name: 'Alex', role: 'Backend', organization: '', identity_confidence: 1, identity_source: 'USER', visibility: 'PRIVATE', observations: [] }],
+      participants: [{
+        id: 'cp-1', space_id: SPACE.id, session_id: null, display_name: 'Alex', role: 'Backend',
+        organization: '', identity_confidence: 1, identity_source: 'USER', visibility: 'PRIVATE', observations: [],
+        counterparty_state: {
+          known_explicit: {
+            priority: '迁移稳定性',
+            concern: '回滚风险',
+            stated_position: '先灰度再全量',
+            decision_authority: '架构方案批准人',
+            relationship_context: '客户技术负责人',
+          },
+          source_refs: [{ kind: 'USER_NOTE', excerpt: 'Alex 明确关注回滚风险' }],
+          confidence: 1,
+          temporary_inferences: [],
+          unknown: [],
+        },
+      }],
       decisions: [DECISION],
       commitments: [],
-      open_questions: [OPEN],
-      threads: [],
+      open_questions: [REVIEWED_OPEN, OPEN],
+      threads: threadOpen ? [THREAD] : [],
     }
     if (pathname === `/api/product/conversation/spaces/${SPACE.id}/prepare`) return {
-      space: SPACE,
-      goals: [],
+      space: { ...SPACE, default_goal: goal.status === 'ACTIVE' ? goal.title : '' },
+      goals: [goal],
       next_session: null,
       open_commitments: [],
-      open_questions: [OPEN],
+      open_questions: [REVIEWED_OPEN],
+      open_threads: threadOpen ? [THREAD] : [],
       related_decisions: [DECISION],
       participants: [],
       selected_sources: ['benchmark-note'],
       selected_quick_notes: [],
+      brief: { last_change: DECISION, unresolved_count: 1, known_participants: 1 },
+      agenda: threadOpen ? [THREAD.text] : [],
+      expected_questions: [REVIEWED_OPEN.title],
+      contribution_candidates: [{ text: DECISION.title, source_refs: DECISION.source_refs, kind: 'RECALL' }],
+      profile_playbook: DESIGN_REVIEW_PLAYBOOK,
+    }
+    if (pathname === `/api/product/conversation/threads/${THREAD.id}/resolve` && method === 'POST') {
+      threadOpen = false
+      return { ...THREAD, status: 'RESOLVED', resolved_at: 4 }
     }
     if (pathname === `/api/product/conversation/spaces/${SPACE.id}/retention`) return {
       space_id: SPACE.id,
-      policy: { preset: 'STANDARD', transcript_days: 30, guidance_days: 30, draft_days: 30 },
-      would_delete: { transcript_segments: 0, guidance_events: 0, draft_actions: 0, screen_context_observations: 0 },
-      kept: { confirmed_items: 'KEEP', session_packs: 'KEEP', provenance_tombstones: 'KEEP' },
+      policy: { preset: 'STANDARD', transcript_days: 30, guidance_days: 30, draft_days: 30, connector_snapshot_days: 30 },
+      would_delete: { transcript_segments: 0, guidance_events: 0, draft_actions: 0, screen_context_observations: 0, connector_snapshots: 0 },
+      kept: { confirmed_items: 'KEEP', session_packs: 'KEEP', provenance_tombstones: 'KEEP', selected_connector_snapshots: 'KEEP', external_execution_audit: 'KEEP', drafts_with_external_execution_audit: 'KEEP' },
       destructive: false,
     }
     if (pathname === `/api/product/conversation/spaces/${SPACE.id}/sessions` && method === 'POST') return { ...SESSION, status: 'UPCOMING', started_at: null, pack_id: '' }
@@ -182,10 +328,31 @@ function mocks() {
         blockers: [],
       },
       screen_runtime: SCREEN_RUNTIME_OFF,
+      share_privacy_runtime: {
+        requested: 'OFF',
+        available: true,
+        requires_desktop: false,
+        proof_required: false,
+        verified: true,
+        runtime: 'OFF',
+        proof_kind: '',
+        note: '本场未请求 Share Privacy。',
+      },
+      connector_runtime: {
+        requested: [],
+        grants: [],
+        blocked: [],
+        ok: true,
+        providers: [],
+        write_execution_allowed: false,
+      },
       pack_preview: {
         goal_ids: [],
         selected_source_ids: ['benchmark-note'],
         selected_quick_note_ids: [],
+        selected_connector_snapshot_ids: [],
+        connector_snapshots: [],
+        missing_connector_snapshot_ids: [],
         sources: [{
           material_id: 'benchmark-note',
           version_id: 'mv-benchmark-v1',
@@ -229,6 +396,24 @@ function mocks() {
           blockers: [],
         },
         screen_runtime: SCREEN_RUNTIME_OFF,
+        share_privacy_runtime: {
+        requested: 'OFF',
+        available: true,
+        requires_desktop: false,
+        proof_required: false,
+        verified: true,
+        runtime: 'OFF',
+        proof_kind: '',
+        note: '本场未请求 Share Privacy。',
+      },
+        connector_runtime: {
+          requested: [],
+          grants: [],
+          blocked: [],
+          ok: true,
+          providers: [],
+          write_execution_allowed: false,
+        },
         policy: { ...SESSION.policy, capture_mode: 'NOTES_ONLY', processing_mode: 'LOCAL', assistance_mode: 'BALANCED' },
       },
       privacy_note: '记录规则依场景与组织政策而异。',
@@ -268,6 +453,7 @@ function mocks() {
         known_participants: 1,
         contribution_candidates: [{ text: DECISION.title, source_refs: DECISION.source_refs, kind: 'RECALL' }],
       },
+      profile_playbook: DESIGN_REVIEW_PLAYBOOK,
       sources: [{
         material_id: 'benchmark-note',
         version_id: 'mv-benchmark-v1',
@@ -278,6 +464,7 @@ function mocks() {
         is_personal_evidence: true,
       }],
       quick_notes: [],
+      connector_snapshots: [],
       participants: [{
         id: 'cp-1',
         display_name: 'Alex',
@@ -326,6 +513,24 @@ function mocks() {
         blockers: [],
       },
       screen_runtime: SCREEN_RUNTIME_OFF,
+      share_privacy_runtime: {
+        requested: 'OFF',
+        available: true,
+        requires_desktop: false,
+        proof_required: false,
+        verified: true,
+        runtime: 'OFF',
+        proof_kind: '',
+        note: '本场未请求 Share Privacy。',
+      },
+      connector_runtime: {
+        requested: [],
+        grants: [],
+        blocked: [],
+        ok: true,
+        providers: [],
+        write_execution_allowed: false,
+      },
       policy: SESSION.policy,
       pack_digest: 'abcdef1234567890',
     }
@@ -335,34 +540,87 @@ function mocks() {
     }
     if (pathname === `/api/product/conversation/sessions/${SESSION.id}/guidance/evaluate` && method === 'POST') {
       const body = request.postDataJSON()
-      if (body.user_speaking) return { guidance: null, suppressed: 'USER_SPEAKING', event: { id: 'ge-silent', expression_action: 'SILENT' } }
+      const kind = body.direct_question ? 'ANSWER_CUE'
+        : body.critical_risk ? 'RISK'
+          : body.talking_point ? 'TALKING_POINT'
+            : body.delivery_focus ? 'DELIVERY'
+              : 'CONTRIBUTION_OPPORTUNITY'
+      const action = kind === 'ANSWER_CUE' ? 'ANSWER'
+        : kind === 'RISK' ? 'FLAG_RISK'
+          : kind === 'DELIVERY' ? 'CLARIFY'
+            : 'ADD_TALKING_POINT'
+      if (!body.direct_question && !body.critical_risk && !body.talking_point && !body.delivery_focus && body.user_speaking) {
+        const event = {
+          id: 'ge-silent',
+          session_id: SESSION.id,
+          candidate_id: 'gc-silent',
+          kind: 'CONTRIBUTION_OPPORTUNITY',
+          expression_action: 'SILENT',
+          text: '',
+          source_refs: body.source_refs || [],
+          status: 'SUPPRESSED',
+          reason: 'USER_SPEAKING',
+          score: {},
+          user_action: 'NONE',
+          rendered_at: null,
+          created_at: 2,
+        }
+        event.expression_plan = expressionPlan(event, body.audience_participant_id || '')
+        return { guidance: null, suppressed: 'USER_SPEAKING', event }
+      }
       return {
         guidance: {
           id: 'ge-1',
           session_id: SESSION.id,
           candidate_id: 'gc-1',
-          kind: 'CONTRIBUTION_OPPORTUNITY',
-          expression_action: 'ADD_TALKING_POINT',
-          text: body.candidate_text || 'Q4 benchmark 已覆盖 10x data scale',
+          kind,
+          expression_action: action,
+          text: body.answer_cue || body.critical_risk || body.talking_point || body.delivery_focus || body.candidate_text || 'Q4 benchmark 已覆盖 10x data scale',
           source_refs: body.source_refs || [],
           status: 'SHOWN',
-          reason: 'HIGH_VALUE_OPPORTUNITY',
+          reason: kind === 'DELIVERY' ? 'EXPRESSION_PLANNER' : kind === 'TALKING_POINT' ? 'MANUAL_TALKING_POINT' : kind === 'RISK' ? 'CRITICAL_RISK' : kind === 'ANSWER_CUE' ? 'DIRECT_QUESTION' : 'HIGH_VALUE_OPPORTUNITY',
           score: { value: 5 },
           user_action: 'NONE',
           rendered_at: 2,
           created_at: 2,
+          expression_plan: expressionPlan({
+            kind,
+            expression_action: action,
+            text: body.answer_cue || body.critical_risk || body.talking_point || body.delivery_focus || body.candidate_text || 'Q4 benchmark 已覆盖 10x data scale',
+            source_refs: body.source_refs || [],
+            status: 'SHOWN',
+            reason: kind === 'DELIVERY' ? 'EXPRESSION_PLANNER' : kind === 'TALKING_POINT' ? 'MANUAL_TALKING_POINT' : kind === 'RISK' ? 'CRITICAL_RISK' : kind === 'ANSWER_CUE' ? 'DIRECT_QUESTION' : 'HIGH_VALUE_OPPORTUNITY',
+          }, body.audience_participant_id || ''),
         },
         suppressed: null,
       }
     }
     if (pathname === `/api/product/conversation/sessions/${SESSION.id}/ask` && method === 'POST') return {
-      answer: '找到可追溯的相关记录：offline migration 采用 v2',
-      matches: [DECISION],
+      answer: '已确认历史：offline migration 采用 v2 — Benchmark Note',
+      matches: [{
+        id: DECISION.id,
+        kind: 'CONFIRMED_ITEM',
+        authority: 'CONFIRMED_TRUTH',
+        title: DECISION.title,
+        excerpt: 'Benchmark Note',
+        item_type: 'Decision',
+        state: 'AGREED',
+        review_status: 'USER_CONFIRMED',
+        source_refs: DECISION.source_refs,
+      }],
       grounded: true,
+      truth_confirmed: true,
     }
     if (pathname === `/api/product/conversation/sessions/${SESSION.id}/end` && method === 'POST') {
       session = { ...session, status: 'ENDED', ended_at: 3 }
-      return { session, decisions: [DECISION], commitments: [], open_questions: [OPEN], candidates: [OPEN], next_focus: { kind: 'OPEN_QUESTION', title: OPEN.title, source_ref: OPEN.id }, review_required: 1 }
+      return { session, profile_outcome: {
+        profile: 'DESIGN_REVIEW',
+        closing_objective: DESIGN_REVIEW_PLAYBOOK.closing_objective,
+        priority_truth_types: DESIGN_REVIEW_PLAYBOOK.priority_truth_types,
+        reviewed_counts: { Decision: 1, Proposal: 0, Objection: 0, Risk: 0, Assumption: 0, OpenQuestion: 1, Metric: 0 },
+        reviewed_outputs: [DECISION, REVIEWED_OPEN].map((item) => ({ id: item.id, type: item.type, state: item.state, title: item.title, review_status: item.review_status })),
+        interpretation: 'Reviewed output evidence only; not a meeting-quality or success score.',
+      }, decisions: [DECISION], commitments: [], open_questions: [REVIEWED_OPEN], candidates: [OPEN], what_changed: [DECISION], pins: [], next_focus: { kind: 'OPEN_QUESTION', title: REVIEWED_OPEN.title, source_ref: REVIEWED_OPEN.id }, review_required: 1 }
     }
     if (pathname === `/api/product/conversation/sessions/${SESSION.id}/continue`) return {
       session: { ...session, status: 'ENDED', ended_at: 3 },
@@ -438,58 +696,26 @@ function mocks() {
       return draftAction
     }
     if (pathname.startsWith('/api/product/conversation/items/') && pathname.endsWith('/review')) return { ...OPEN, review_status: 'USER_CONFIRMED' }
-    if (pathname === '/api/product/conversation/guidance/ge-1/feedback' && method === 'POST') {
-      const body = request.postDataJSON()
-      return {
-        id: 'cfe-guidance',
-        space_id: SPACE.id,
-        session_id: SESSION.id,
-        guidance_id: 'ge-1',
-        kind: 'GUIDANCE_QUALITY',
-        label: body.label,
-        detail: body.detail || '',
-        context: { guidance_kind: 'CONTRIBUTION_OPPORTUNITY' },
-        source_refs: DECISION.source_refs,
-        created_at: 3,
-      }
-    }
-    if (pathname === `/api/product/conversation/sessions/${SESSION.id}/feedback/missed` && method === 'POST') {
-      const body = request.postDataJSON()
-      return {
-        id: 'cfe-missed',
-        space_id: SPACE.id,
-        session_id: SESSION.id,
-        guidance_id: null,
-        kind: 'MISSED_MOMENT',
-        label: body.label,
-        detail: body.detail || '',
-        context: { current_topic: body.current_topic || '' },
-        source_refs: body.source_refs || [],
-        created_at: 3,
-      }
-    }
-    if (pathname === `/api/product/conversation/sessions/${SESSION.id}/feedback/session` && method === 'POST') {
-      const body = request.postDataJSON()
-      return {
-        id: 'cfe-session',
-        space_id: SPACE.id,
-        session_id: SESSION.id,
-        guidance_id: null,
-        kind: 'SESSION_OUTCOME',
-        label: body.label,
-        detail: body.detail || '',
-        context: { status: 'ENDED' },
-        source_refs: [],
-        created_at: 4,
-      }
-    }
-    if (pathname === `/api/product/conversation/sessions/${SESSION.id}/feedback`) return {
-      items: [],
-    }
     if (pathname.startsWith('/api/product/conversation/guidance/')) return { id: 'ge-1', user_action: request.postDataJSON().action }
     if (pathname === `/api/product/conversation/spaces/${SPACE.id}/export`) return { kind: 'CONVERSATION_SPACE', contract: 'v2.0-R1', space: SPACE }
-    if (pathname === `/api/product/conversation/spaces/${SPACE.id}/participants`) return { id: 'cp-2', display_name: 'Lei', role: 'Product' }
-    if (pathname === `/api/product/conversation/spaces/${SPACE.id}/goals`) return { id: 'cg-2', title: '确认 owner' }
+    if (pathname === `/api/product/conversation/spaces/${SPACE.id}/participants`) return {
+      id: 'cp-2', display_name: 'Lei', role: 'Product', counterparty_state: {
+        known_explicit: request.postDataJSON(), source_refs: [], temporary_inferences: [], unknown: [],
+      },
+    }
+    if (pathname === `/api/product/conversation/goals/${goal.id}` && method === 'PATCH') {
+      const patch = request.postDataJSON()
+      goal = {
+        ...goal,
+        ...patch,
+        resolved_at: patch.status === 'RESOLVED' ? 4 : patch.status === 'ACTIVE' ? null : goal.resolved_at,
+      }
+      return goal
+    }
+    if (pathname === `/api/product/conversation/spaces/${SPACE.id}/goals` && method === 'POST') {
+      const body = request.postDataJSON()
+      return { id: 'cg-2', space_id: SPACE.id, ...body, status: 'ACTIVE', source: { kind: 'USER' }, created_at: 5, resolved_at: null }
+    }
     return undefined
   }
 }
@@ -547,6 +773,12 @@ test.describe('v2.0 Conversation Profile', () => {
     await expect(page.getByRole('heading', { name: '对话' })).toBeVisible()
     await expect(page.getByText('rollback owner 还没有明确').first()).toBeVisible()
     await expect(page.getByText('offline migration 采用 v2')).toBeVisible()
+    // Conversation Home intentionally does not duplicate an Active Spaces
+    // directory. The primary loop enters the relevant Space through Next Focus.
+    await page.getByRole('button', { name: /rollback owner 还没有明确/ }).click()
+    await expect(page.getByText('Open Threads')).toBeVisible()
+    await expect(page.getByText(REVIEWED_OPEN.title).first()).toBeVisible()
+    await page.goBack()
     await testInfo.attach('v2-conversation-home', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
 
     await page.getByRole('button', { name: /对话空间/ }).first().click()
@@ -557,6 +789,50 @@ test.describe('v2.0 Conversation Profile', () => {
     await expect(page.getByText('Alex · Backend')).toBeVisible()
   })
 
+  test('Open Thread can be resolved from Space through reviewed provenance', async ({ context, page }) => {
+    await installMocks(context, {
+      messages: COMMON_WS_BOOTSTRAP,
+      localStorage: { 'ia-color-scheme': 'vscode-light-plus', 'chengzhu-product-profile': 'conversation' },
+      apiOverrides: mocks(),
+    })
+    await page.goto(`/#/conversation/spaces/${SPACE.id}`)
+    await expect(page.getByText('Open Threads')).toBeVisible()
+    await expect(page.getByText(THREAD.text).first()).toBeVisible()
+    await page.getByLabel('Open Threads').getByRole('button', { name: '标记已解决' }).click()
+    await expect(page.getByText('Open Thread 已通过其 reviewed Conversation Item provenance 标记为已解决。')).toBeVisible()
+    await expect(page.getByText('暂无已确认的跨场未解决 thread。')).toBeVisible()
+  })
+
+
+  test('Goal editor controls outcome, priority and lifecycle without creating a second truth', async ({ context, page }) => {
+    await installMocks(context, {
+      messages: COMMON_WS_BOOTSTRAP,
+      localStorage: { 'ia-color-scheme': 'vscode-light-plus', 'chengzhu-product-profile': 'conversation' },
+      apiOverrides: mocks(),
+    })
+    await page.goto(`/#/conversation/spaces/${SPACE.id}`)
+    await expect(page.getByText('PRIMARY ACTIVE GOAL')).toBeVisible()
+    await page.getByRole('button', { name: '编辑' }).click()
+    await expect(page.getByPlaceholder('例如：形成 conflict merge strategy 决策')).toHaveValue(SPACE.default_goal)
+    await page.getByPlaceholder('例如：形成 conflict merge strategy 决策').fill('决定最终 conflict merge strategy')
+    await page.getByPlaceholder('例如：方案、owner 与 rollout 条件均明确').fill('方案、owner 与 rollout 条件都明确')
+    await page.getByLabel('Goal 优先级').fill('90')
+    await page.getByRole('button', { name: '保存 Goal' }).click()
+    await expect(page.getByText('决定最终 conflict merge strategy')).toBeVisible()
+    await expect(page.getByText('达成定义 · 方案、owner 与 rollout 条件都明确')).toBeVisible()
+    await expect(page.getByText('P90')).toBeVisible()
+    await expect(page.getByText('PRIMARY ACTIVE GOAL')).toBeVisible()
+
+    await page.getByRole('button', { name: '完成目标' }).click()
+    await expect(page.getByText('RESOLVED')).toBeVisible()
+    await expect(page.getByText('PRIMARY ACTIVE GOAL')).toHaveCount(0)
+
+    await page.getByRole('button', { name: '重新打开' }).click()
+    await expect(page.getByText('ACTIVE', { exact: true })).toBeVisible()
+    await expect(page.getByText('PRIMARY ACTIVE GOAL', { exact: true })).toBeVisible()
+  })
+
+
   test('Prepare → Preflight → Live → Guidance → Continue is one real product loop', async ({ context, page }, testInfo) => {
     await installMocks(context, {
       messages: COMMON_WS_BOOTSTRAP,
@@ -565,7 +841,17 @@ test.describe('v2.0 Conversation Profile', () => {
     })
     await page.goto(`/#/conversation/spaces/${SPACE.id}/prepare`)
     await expect(page.getByRole('heading', { name: SPACE.title })).toBeVisible()
+    await expect(page.getByText('DESIGN_REVIEW · Profile Playbook')).toBeVisible()
+    await expect(page.getByText(DESIGN_REVIEW_PLAYBOOK.closing_objective)).toBeVisible()
+    await expect(page.getByText('不把 Proposal 当 Decision')).toBeVisible()
     await page.getByRole('button', { name: '生成本场并检查' }).click()
+    await expect(page.getByText('Session Pack Preview')).toBeVisible()
+    await expect(page.getByText('Q4 Benchmark')).toBeVisible()
+    await expect(page.getByText(/Ready Sources 1\/1/)).toBeVisible()
+    await expect(page.getByText('AI AI_ALLOWED')).toBeVisible()
+    await expect(page.getByText('Resolved AI Behavior')).toBeVisible()
+    await expect(page.getByText('Auto transcript Guidance · ON')).toBeVisible()
+    await expect(page.getByText('Auto candidate extraction · ON')).toBeVisible()
     await expect(page.getByText('记录规则依场景与组织政策而异。')).toBeVisible()
     await page.getByRole('button', { name: '开始会话' }).click()
     await expect(page).toHaveURL(new RegExp(`#/conversation/live/${SESSION.id}`))
@@ -573,6 +859,8 @@ test.describe('v2.0 Conversation Profile', () => {
     await expect(page.getByTestId('conversation-live-capture-status')).toHaveText('仅笔记 · 未采集音频')
     await expect(page.getByTestId('conversation-session-pulse')).toBeVisible()
     await expect(page.getByText('Session Pulse')).toBeVisible()
+    await expect(page.getByText('Frozen Profile Playbook')).toBeVisible()
+    await expect(page.getByText(DESIGN_REVIEW_PLAYBOOK.closing_objective)).toBeVisible()
     await expect(page.getByText(SPACE.default_goal)).toBeVisible()
     await expect(page.getByText('PACK abcdef12')).toBeVisible()
     await expect(page.getByText('Frozen Open Threads')).toBeVisible()
@@ -596,26 +884,21 @@ test.describe('v2.0 Conversation Profile', () => {
     await expect(page.getByPlaceholder('关系上下文，例如客户技术负责人')).toHaveValue('客户技术负责人')
 
     await page.getByLabel('当前话题').fill('offline migration')
-    await page.getByLabel('值得补充的候选内容（如有）').fill('Q4 benchmark 已覆盖 10x data scale')
+    await page.getByLabel('高价值 Opportunity 候选（如有）').fill('Q4 benchmark 已覆盖 10x data scale')
     await page.getByLabel('来源 / 依据').fill('Benchmark Note · confirmed')
     await page.getByRole('button', { name: '评估当前 Guidance' }).click()
     await expect(page.getByText('CONTRIBUTION_OPPORTUNITY')).toBeVisible()
+    await expect(page.getByText('PRIMARY_CARD', { exact: true })).toBeVisible()
+    await expect(page.getByText('target cp-1', { exact: true })).toBeVisible()
     await expect(page.getByRole('paragraph').filter({ hasText: 'Q4 benchmark 已覆盖 10x data scale' })).toBeVisible()
-
-    await expect(page.getByTestId('guidance-dogfood-feedback')).toBeVisible()
-    await page.getByTestId('guidance-feedback-useful').click()
-    await expect(page.getByText('已本地记录 · USEFUL')).toBeVisible()
-
-    await page.getByText('本该提醒但没提醒？记录一个 Missed Moment').click()
-    await page.getByLabel('Missed Moment 类型').selectOption('SHOULD_HAVE_SURFACED_SOURCE')
-    await page.getByPlaceholder('可选：当时缺了什么？').fill('应该更早带出 benchmark')
-    await page.getByTestId('missed-moment-feedback').getByRole('button', { name: '记录' }).click()
-    await expect(page.getByText('已本地记录 · SHOULD_HAVE_SURFACED_SOURCE')).toBeVisible()
 
     await testInfo.attach('v2-live-guidance', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
 
-    await page.getByTestId('conversation-end-session').click()
+    await page.getByRole('button', { name: '结束并 Continue' }).click()
     await expect(page.getByText('这场之后')).toBeVisible()
+    await expect(page.getByText('DESIGN_REVIEW · Reviewed Outcome Evidence')).toBeVisible()
+    await expect(page.getByText('Decision 1', { exact: true })).toBeVisible()
+    await expect(page.getByText(/not a meeting-quality or success score/)).toBeVisible()
     await expect(page.getByText('Next Focus · rollback owner 还没有明确')).toBeVisible()
     const debrief = page.getByTestId('conversation-post-session-debrief')
     await expect(debrief).toBeVisible()
@@ -627,6 +910,24 @@ test.describe('v2.0 Conversation Profile', () => {
     await expect(debrief.getByRole('button', { name: '愿意', exact: true })).toBeVisible()
   })
 
+  test('Live exposes explicit Talking Point and Delivery planner lanes', async ({ context, page }) => {
+    await installMocks(context, {
+      messages: COMMON_WS_BOOTSTRAP,
+      localStorage: { 'ia-color-scheme': 'vscode-light-plus', 'chengzhu-product-profile': 'conversation' },
+      apiOverrides: mocks(),
+    })
+    await page.goto(`/#/conversation/live/${SESSION.id}`)
+    await page.getByText('高级 / 手动 Guidance 验证').click()
+    await expect(page.getByLabel('明确 Talking Point（如有）')).toBeVisible()
+    await expect(page.getByLabel('Delivery / 表达重点（如有）')).toBeVisible()
+    await page.getByLabel('明确 Talking Point（如有）').fill('先明确 rollback owner 再谈 release window')
+    await page.getByLabel('来源 / 依据').fill('Architecture decision note')
+    await page.getByRole('button', { name: '评估当前 Guidance' }).click()
+    await expect(page.getByText('TALKING_POINT', { exact: true })).toBeVisible()
+    await expect(page.getByRole('paragraph').filter({ hasText: '先明确 rollback owner 再谈 release window' })).toBeVisible()
+  })
+
+
   test('Manual Ask is source-aware and user speaking produces SILENT', async ({ context, page }) => {
     await installMocks(context, {
       messages: COMMON_WS_BOOTSTRAP,
@@ -634,16 +935,19 @@ test.describe('v2.0 Conversation Profile', () => {
       apiOverrides: mocks(),
     })
     await page.goto(`/#/conversation/live/${SESSION.id}`)
-    await page.getByPlaceholder('例如：我们之前为什么决定用 v2？').fill('offline sync v2')
-    await page.getByRole('button', { name: '查已确认记录' }).click()
-    await expect(page.getByText('找到可追溯的相关记录：offline migration 采用 v2')).toBeVisible()
+    await page.getByPlaceholder('例如：之前为什么用 v2？Q4 benchmark 说了什么？刚才是否提到 rollback？').fill('offline sync v2')
+    await page.getByRole('button', { name: '查本场可用来源' }).click()
+    await expect(page.getByText('已确认历史：offline migration 采用 v2 — Benchmark Note')).toBeVisible()
+    await expect(page.getByText('CONFIRMED_TRUTH')).toBeVisible()
 
-    await page.getByText('我正在连续表达').click()
-    await page.getByLabel('值得补充的候选内容（如有）').fill('应该补充 benchmark')
+    await page.getByText('高级 / 手动 Guidance 验证').click()
+    await page.getByText('模拟：我正在连续表达').click()
+    await page.getByLabel('高价值 Opportunity 候选（如有）').fill('应该补充 benchmark')
     await page.getByLabel('来源 / 依据').fill('benchmark source')
     await page.getByRole('button', { name: '评估当前 Guidance' }).click()
     await expect(page.getByText('这一次选择不打扰你')).toBeVisible()
     await expect(page.getByText('SILENT · USER_SPEAKING')).toBeVisible()
+    await expect(page.getByText(/Expression Plan · SILENCE/)).toBeVisible()
   })
 
   test('SILENT polling never revives an older shown Guidance card', async ({ context, page }) => {
@@ -656,11 +960,13 @@ test.describe('v2.0 Conversation Profile', () => {
       status: 'SHOWN', reason: 'DIRECT_QUESTION', score: {},
       user_action: 'NONE', rendered_at: 1, created_at: 1,
     }
+    prior.expression_plan = expressionPlan(prior)
     const newest = {
       ...prior, id: 'ge-silent', status: 'SUPPRESSED',
       expression_action: 'SILENT', text: '', reason: 'USER_SPEAKING',
       rendered_at: null, created_at: 2,
     }
+    newest.expression_plan = expressionPlan(newest)
     await installMocks(context, {
       messages: COMMON_WS_BOOTSTRAP,
       localStorage: { 'ia-color-scheme': 'vscode-light-plus', 'chengzhu-product-profile': 'conversation' },
@@ -674,7 +980,9 @@ test.describe('v2.0 Conversation Profile', () => {
     })
     await page.goto(`/#/conversation/live/${SESSION.id}`)
     await expect.poll(() => guidanceReads).toBeGreaterThan(0)
-    await expect(page.getByText('等待高价值 Guidance')).toBeVisible()
+    await expect(page.getByText('这一次选择不打扰你')).toBeVisible()
+    await expect(page.getByText('SILENT · USER_SPEAKING')).toBeVisible()
+    await expect(page.getByText(/Expression Plan · SILENCE/)).toBeVisible()
     await expect(page.getByText(prior.text)).toHaveCount(0)
   })
 
@@ -1161,9 +1469,10 @@ test.describe('v2.0 Conversation Profile', () => {
     await page.getByRole('button', { name: 'Decision Log Draft' }).click()
     await expect(page.getByText('Architecture Review · Decision Log Draft')).toBeVisible()
     await expect(page.getByText('- offline migration 采用 v2 · state=AGREED')).toBeVisible()
-    await expect(page.getByText(/不代表已发送邮件、创建 task \/ issue 或写入 decision log/)).toBeVisible()
+    await expect(page.getByText(/确认草稿 ≠ 外部执行/)).toBeVisible()
     await page.getByRole('button', { name: '确认草稿' }).click()
-    await expect(page.getByText('APPROVED')).toBeVisible()
+    await expect(page.getByText('APPROVED', { exact: true })).toBeVisible()
+    await expect(page.getByText(/当前没有同时满足 adapter available \+ CONNECTED \+ decision_log.write grant/)).toBeVisible()
   })
 
 
@@ -2247,6 +2556,164 @@ test.describe('v2.0 Conversation Profile', () => {
     await expect(page.getByText('SUCCEEDED', { exact: true })).toBeVisible()
     await expect(page.getByText(/task-123/)).toBeVisible()
     await expect(page.getByText(/task_list_name/)).toBeVisible()
+    expect(executeCalls).toBe(1)
+  })
+
+
+  test('Local Markdown turns an approved Decision Log Draft into an audited relative-path write', async ({ context, page }) => {
+    const base = mocks()
+    let connection = null
+    let createBody = null
+    let requestBody = null
+    let executeCalls = 0
+    let execution = null
+
+    await installMocks(context, {
+      messages: COMMON_WS_BOOTSTRAP,
+      localStorage: { 'ia-color-scheme': 'vscode-light-plus', 'chengzhu-product-profile': 'conversation' },
+      apiOverrides: async (pathname, method, request) => {
+        if (pathname === '/api/product/conversation/integrations/catalog') return {
+          items: [{
+            provider_id: 'LOCAL_MARKDOWN',
+            label: 'Local Markdown / Obsidian',
+            capabilities: ['decision_log.write'],
+            read_capabilities: [],
+            write_capabilities: ['decision_log.write'],
+            external_kinds: [],
+            provider_scopes: { 'decision_log.write': 'local.filesystem.markdown.write' },
+            identity_scopes: [],
+            sync: 'WRITE_ONLY_NO_SYNC',
+            setup: {
+              runtime_opt_in_env: 'CHENGZHU_LOCAL_MARKDOWN_CONNECTOR_ENABLE=1',
+              credential_ref_format: 'provider:local-markdown:env:<ENV_VAR>',
+              write_target: 'relative .md path under configured root (default decisions.md)',
+              secret_storage: 'NONE_ROOT_PATH_FROM_PROCESS_ENV',
+              read_support: 'NONE',
+              local_only: 'true',
+            },
+            adapter_available: true,
+          }],
+        }
+        if (pathname === '/api/product/conversation/integrations/connections' && method === 'GET') {
+          return { items: connection ? [connection] : [] }
+        }
+        if (pathname === '/api/product/conversation/integrations/connections' && method === 'POST') {
+          createBody = request.postDataJSON()
+          connection = {
+            id: 'ccn-local-md',
+            provider_id: 'LOCAL_MARKDOWN',
+            display_name: createBody.display_name,
+            status: 'DISCONNECTED',
+            auth_mode: 'OPAQUE_REFERENCE',
+            granted_capabilities: ['decision_log.write'],
+            provider_scopes: ['local.filesystem.markdown.write'],
+            account_hint: '',
+            sync_cursor: '',
+            sync_cursors: {},
+            last_sync_at: null,
+            last_error: '',
+            created_at: 1,
+            updated_at: 1,
+            credential_ref_present: true,
+            adapter_available: true,
+          }
+          return connection
+        }
+        if (pathname === '/api/product/conversation/integrations/connections/ccn-local-md/verify' && method === 'POST') {
+          connection = { ...connection, status: 'CONNECTED', account_hint: 'vault', updated_at: 2 }
+          return connection
+        }
+        if (pathname === '/api/product/conversation/draft-actions/cda-derived/execution' && method === 'POST') {
+          requestBody = request.postDataJSON()
+          execution = {
+            id: 'cce-local-md',
+            draft_action_id: 'cda-derived',
+            connection_id: connection.id,
+            capability: 'decision_log.write',
+            operation: 'UPDATE_DECISION_LOG',
+            target: requestBody.target,
+            idempotency_key: 'localmarkdownabcdef',
+            status: 'PENDING',
+            request: {
+              title: 'Architecture Review · Decision Log Draft',
+              content: '- offline migration 采用 v2 · state=AGREED',
+              payload: { execution: 'LOCAL_REVIEW_ONLY' },
+              outbound_redaction_applied: false,
+            },
+            response: {},
+            error: '',
+            created_at: 5,
+            updated_at: 5,
+            executed_at: null,
+          }
+          return execution
+        }
+        if (pathname === '/api/product/conversation/integrations/executions/cce-local-md/execute' && method === 'POST') {
+          executeCalls += 1
+          execution = {
+            ...execution,
+            status: 'SUCCEEDED',
+            response: {
+              provider_id: 'LOCAL_MARKDOWN',
+              external_id: 'local-markdown:abc123',
+              target: 'Projects/Alpha/Decisions.md',
+              deduplicated: false,
+              provider_idempotency: 'MARKER_IN_FILE',
+              reviewed_payload_unchanged: true,
+              content_sha256: 'fixture-sha256',
+            },
+            updated_at: 6,
+            executed_at: 6,
+          }
+          return execution
+        }
+        return base(pathname, method, request)
+      },
+    })
+
+    await page.goto(`/#/conversation/spaces/${SPACE.id}/prepare`)
+    const setup = page.getByTestId('local-markdown-connector-setup')
+    await expect(setup).toBeVisible()
+    await expect(setup.getByText(/reviewed Decision Log/)).toBeVisible()
+    await expect(setup.getByText(/不读取 vault、不索引本地文件/)).toBeVisible()
+    await expect(setup.getByText(/root path 不进入 product\.db/)).toBeVisible()
+    await page.getByLabel('Local Markdown root 环境变量名').fill('MY_DECISION_ROOT')
+    await page.getByRole('button', { name: '创建 Local Markdown 连接元数据' }).click()
+
+    expect(createBody.provider_id).toBe('LOCAL_MARKDOWN')
+    expect(createBody.granted_capabilities).toEqual(['decision_log.write'])
+    expect(createBody.credential_ref).toBe('provider:local-markdown:env:MY_DECISION_ROOT')
+    expect(JSON.stringify(createBody)).not.toContain('C:\\')
+    expect(JSON.stringify(createBody)).not.toContain('/Users/')
+
+    await page.getByRole('button', { name: '验证连接' }).click()
+    await expect(page.getByText('CONNECTED', { exact: true })).toBeVisible()
+    await expect(page.getByText(/Local Markdown root read\/write probe 已通过/)).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Sync read-only snapshot' })).toHaveCount(0)
+
+    await page.goto(`/#/conversation/spaces/${SPACE.id}/sessions`)
+    await page.getByRole('button', { name: 'Continue' }).click()
+    await page.getByRole('button', { name: 'Decision Log Draft' }).click()
+    await expect(page.getByText('Architecture Review · Decision Log Draft')).toBeVisible()
+    await page.getByRole('button', { name: '确认草稿' }).click()
+    await page.getByLabel('外部执行连接').selectOption('ccn-local-md')
+
+    const target = page.getByLabel('Local Markdown Decision Log 目标文件')
+    await expect(target).toBeVisible()
+    await target.fill('../escape.md')
+    await expect(page.getByRole('button', { name: '创建 Execution Request' })).toBeDisabled()
+    await target.fill('Projects/Alpha/Decisions.md')
+    await expect(page.getByRole('button', { name: '创建 Execution Request' })).toBeEnabled()
+    await page.getByRole('button', { name: '创建 Execution Request' }).click()
+
+    expect(requestBody).toEqual({ connection_id: 'ccn-local-md', target: 'Projects/Alpha/Decisions.md' })
+    await expect(page.getByText('PENDING', { exact: true })).toBeVisible()
+    expect(executeCalls).toBe(0)
+
+    await page.getByRole('button', { name: '执行外部动作' }).click()
+    await expect(page.getByText('SUCCEEDED', { exact: true })).toBeVisible()
+    await expect(page.getByText(/Projects\/Alpha\/Decisions\.md/)).toBeVisible()
+    await expect(page.getByText(/MARKER_IN_FILE/)).toBeVisible()
     expect(executeCalls).toBe(1)
   })
 

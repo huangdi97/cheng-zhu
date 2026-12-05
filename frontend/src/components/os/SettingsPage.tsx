@@ -76,7 +76,7 @@ function LayeredRow({ k, layer, goalId, onChanged }: { k: string; layer: Setting
         </select>
       </Field>
       <Field label={goalId ? '目标默认' : '目标默认（先在上方选择目标）'}>
-        <select className={inputCls} disabled={!goalId} value={layer.goal_value === null || layer.goal_value === undefined ? '' : encode(layer.goal_value)} onChange={(e) => setGoal(e.target.value)}>
+        <select aria-label={`${layer.label}（目标默认）`} className={inputCls} disabled={!goalId} value={layer.goal_value === null || layer.goal_value === undefined ? '' : encode(layer.goal_value)} onChange={(e) => setGoal(e.target.value)}>
           <option value="">沿用全局</option>
           {options.map(([v, l]) => <option key={String(v)} value={encode(v)}>{l}</option>)}
         </select>
@@ -202,11 +202,11 @@ function ValidationSummary({ data }: { data: Record<string, unknown> }) {
   const cards = [
     {
       key: 'A', title: '求职目标是否持续复用', value: rate(goal.goal_reopen_rate),
-      detail: `${metric(goal.goals, '0')} 个 Goal · 平均 ${metric(goal.sessions_per_goal, '0')} 场/Goal`,
+      detail: `${metric(goal.goals, '0')} 个求职目标 · 平均 ${metric(goal.sessions_per_goal, '0')} 场/目标`,
     },
     {
       key: 'B', title: '复盘是否改变下一步', value: rate(reflection.follow_through_rate),
-      detail: `${metric(reflection.next_focus_from_reflection, '0')} 个 Next Focus 来自复盘`,
+      detail: `${metric(reflection.next_focus_from_reflection, '0')} 个下一步重点来自复盘`,
     },
     {
       key: 'C', title: 'Fast Cue 是否有帮助', value: metric(cue.rendered, '0'),
@@ -214,15 +214,15 @@ function ValidationSummary({ data }: { data: Record<string, unknown> }) {
     },
     {
       key: 'D', title: '练习是否带来后续改善', value: metric(transfer.measured, '0'),
-      detail: `${metric(transfer.improved, '0')} 个可测链路改善；Mock 不能冒充真实面试`,
+      detail: `${metric(transfer.improved, '0')} 个可测链路改善；模拟练习不能冒充真实面试`,
     },
     {
       key: 'E', title: '待确认事实是否成负担', value: metric(inbox.backlog_size, '0'),
-      detail: `当前 backlog · 解决率 ${rate(inbox.resolution_rate)}`,
+      detail: `当前待处理 · 解决率 ${rate(inbox.resolution_rate)}`,
     },
     {
       key: 'F', title: '速记 / 标记是否有价值', value: metric(notes.selected_into_pack, '0'),
-      detail: `速记进 Pack · Pin→Next Focus ${metric(pins.next_focus_from_pin, '0')}`,
+      detail: `速记带入上场 ${metric(notes.selected_into_pack, '0')} 次 · 标记形成下一步 ${metric(pins.next_focus_from_pin, '0')} 次`,
     },
   ]
 
@@ -292,7 +292,7 @@ function DiagnosticsGroup() {
         <summary className="cursor-pointer text-text-secondary">运行诊断（v1.2 Core）</summary>
         <pre className="mt-2 max-h-72 overflow-auto rounded-xl bg-bg-tertiary/50 p-2 text-[11px]">{JSON.stringify(diag.data, null, 2)}</pre>
       </details>
-      <section aria-label="Conversation Beta 诊断" className="rounded-2xl border border-bg-hover/60 p-3">
+      <section aria-label="Conversation Beta 诊断" className="rounded-xl border border-bg-hover/60 p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-sm font-semibold text-text-primary">Conversation Beta</h3>
@@ -306,12 +306,41 @@ function DiagnosticsGroup() {
           const health = asRecord(d.health)
           const runtime = asRecord(d.runtime)
           const evidence = asRecord(d.evidence)
+          const healthRows = [
+            ['数据库', health.database],
+            ['音频采集', health.capture],
+            ['Session Pack / Context', health.session_pack_context],
+            ['检索', health.retrieval],
+            ['State Engine', health.state_engine],
+            ['Guidance Arbiter', health.guidance_arbiter],
+            ['Export / Delete', health.export_delete_integrity],
+            ['Processing Policy', health.processing_policy],
+            ['Speaker / Diarization', health.speaker_diarization],
+            ['外部连接', health.external_connectors],
+            ['Conversation Screen', health.conversation_screen_context],
+            ['Human Coach', health.conversation_human_coach],
+            ['外部写回执行', health.external_writeback_execution],
+          ] as const
+          const readableHealth = (value: unknown) => {
+            const raw = String(value ?? 'UNKNOWN')
+            if (raw === 'AVAILABLE') return { label: '可用', tone: 'ok' as const }
+            if (raw === 'NEEDS_ACTION') return { label: '需要处理', tone: 'risk' as const }
+            if (raw === 'IN_USE') return { label: '使用中', tone: 'busy' as const }
+            return { label: '受限', tone: 'warn' as const }
+          }
           return <div className="mt-3 space-y-3" data-testid="conversation-diagnostics">
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {healthRows.map(([label, value]) => {
+                const view = readableHealth(value)
+                return <div key={label} className="flex items-center justify-between gap-2 rounded-xl bg-bg-tertiary/30 px-2.5 py-2">
+                  <span className="text-[11px] text-text-secondary">{label}</span>
+                  <StatusBadge tone={view.tone}>{view.label}</StatusBadge>
+                </div>
+              })}
+            </div>
             <div className="flex flex-wrap gap-2">
-              <StatusBadge tone={health.database === 'AVAILABLE' ? 'ok' : 'risk'}>数据库：{String(health.database ?? '—')}</StatusBadge>
-              <StatusBadge tone={health.capture === 'AVAILABLE' ? 'ok' : 'busy'}>音频采集：{String(health.capture ?? '—')}</StatusBadge>
-              <StatusBadge tone={health.review_queue === 'NEEDS_ACTION' ? 'warn' : 'ok'}>审核队列：{String(health.review_queue ?? '—')}</StatusBadge>
-              <StatusBadge tone="muted">外部连接：{String(health.external_connectors ?? '—')}</StatusBadge>
+              <StatusBadge tone={health.review_queue === 'NEEDS_ACTION' ? 'warn' : 'ok'}>审核队列：{health.review_queue === 'NEEDS_ACTION' ? '需要处理' : '可用'}</StatusBadge>
+              <StatusBadge tone="muted">受限项不会伪装成已接线能力；详情见原始诊断。</StatusBadge>
             </div>
             <div className="grid gap-2 sm:grid-cols-3">
               <div className="rounded-xl bg-bg-tertiary/30 p-2.5"><div className="text-lg font-semibold text-text-primary">{metric(runtime.spaces, '0')}</div><div className="text-[10px] text-text-muted">Spaces</div></div>
@@ -324,7 +353,7 @@ function DiagnosticsGroup() {
         })() : null}
       </section>
 
-      <section aria-label="产品循环验证（v1.4）" className="rounded-2xl border border-bg-hover/60 p-3">
+      <section aria-label="产品循环验证（v1.4）" className="rounded-xl border border-bg-hover/60 p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-sm font-semibold text-text-primary">产品循环验证（v1.4）</h3>
@@ -366,8 +395,9 @@ export default function SettingsPage({ group, query }: { group: string; query: R
 
   return (
     <Page testId="settings-page" wide>
-      <PageHeader title="设置" subtitle="每个值都标明来源：全局默认 / 目标默认 / 本场覆盖。" />
-      <div className="relative mb-3">
+      <PageHeader title="设置" subtitle="先改会影响下一场的默认行为；诊断、原始指标和底层细节放在最后。" />
+
+      <div className="relative mb-5 max-w-3xl">
         <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-text-muted" aria-hidden />
         <input type="search" aria-label="搜索设置" placeholder="搜索：回答语言、浮窗、隐私、快捷键…" value={search} onChange={(e) => setSearch(e.target.value)}
           className={`${inputCls} pl-8`} data-testid="settings-search" />

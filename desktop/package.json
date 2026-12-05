@@ -36,7 +36,6 @@
       "multiScreenBatch.js",
       "sharePrivacy.js",
       "conversationReminders.js",
-      "overlayLayout.js",
       "backendLauncher.js",
       "overlayLayout.js",
       "app-title.json",
@@ -62,10 +61,6 @@
       }
     ],
     "asar": true,
-    "electronLanguages": [
-      "zh-CN",
-      "en-US"
-    ],
     "win": {
       "target": [
         {

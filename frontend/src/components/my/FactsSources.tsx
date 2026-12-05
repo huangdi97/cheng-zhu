@@ -41,10 +41,9 @@ function FactRow({ fact, evidence, onChanged }: { fact: FactItem; evidence: Fact
   const user = USER_META[fact.user_assertion_status] ?? USER_META.UNREVIEWED
   const sources = evidence.filter((e) => fact.source_ids.includes(e.id))
 
-  const run = async (fn: () => Promise<unknown>, eventName?: string) => {
+  const run = async (fn: () => Promise<unknown>) => {
     try {
       await fn()
-      if (eventName) void api.productEvent(eventName, { payload: { fact_id: fact.id } })
       onChanged()
     } catch (error) {
       pushToast(getErrorMessage(error, '操作失败'), 'error')
@@ -84,12 +83,12 @@ function FactRow({ fact, evidence, onChanged }: { fact: FactItem; evidence: Fact
         <button type="button" className="py-0.5 text-text-secondary hover:text-text-primary" onClick={() => setEditing(true)}>修改</button>
         <button type="button" className="py-0.5 text-text-secondary hover:text-text-primary" onClick={() => setLinking((v) => !v)}>补来源</button>
         <button type="button" disabled={fact.user_assertion_status === 'USER_CONFIRMED'}
-          className="rounded-full border border-status-direct/40 px-2 py-0.5 text-status-direct disabled:opacity-40"
-          onClick={() => run(() => api.intelUpdateFact(fact.id, { user_assertion_status: 'USER_CONFIRMED' }), 'fact_resolved')}>这是我的真实情况</button>
+          className="rounded-lg border border-status-direct/35 px-2.5 py-1 text-status-direct disabled:opacity-35"
+          onClick={() => run(() => api.intelUpdateFact(fact.id, { user_assertion_status: 'USER_CONFIRMED' }))}>用户确认</button>
         <button type="button" disabled={fact.user_assertion_status === 'USER_DENIED'}
-          className="rounded-full border border-status-risk/40 px-2 py-0.5 text-status-risk disabled:opacity-40"
-          onClick={() => run(() => api.intelUpdateFact(fact.id, { user_assertion_status: 'USER_DENIED' }), 'fact_dismissed')}>这不准确</button>
-        <button type="button" className="rounded-full border border-bg-hover px-2 py-0.5 text-text-secondary hover:bg-bg-hover/60"
+          className="rounded-lg border border-status-risk/35 px-2.5 py-1 text-status-risk disabled:opacity-35"
+          onClick={() => run(() => api.intelUpdateFact(fact.id, { user_assertion_status: 'USER_DENIED' }))}>用户否认</button>
+        <button type="button" className="py-0.5 text-text-secondary hover:text-text-primary"
           onClick={() => api.intelFactSessions(fact.id).then(setSessions).catch(() => setSessions([]))}>在哪些场次使用</button>
         {fact.user_assertion_status !== 'USER_CONFIRMED' && fact.source !== 'resume' && (
           <button type="button" className="py-0.5 text-text-secondary hover:text-text-primary"
@@ -129,17 +128,10 @@ export default function FactsSources() {
   const load = useCallback(() => {
     api.intelFacts().then((res) => { setData(res); setError(null) }).catch((e) => setError(getErrorMessage(e, '加载失败')))
   }, [])
-  useEffect(() => {
-    load()
-    void api.productEvent('fact_inbox_opened')
-  }, [load])
+  useEffect(() => { load() }, [load])
 
   const facts = useMemo(() => {
-    const all = [...(data?.facts ?? [])].sort((a, b) => {
-      const ap = a.user_assertion_status === 'UNREVIEWED' ? 0 : 1
-      const bp = b.user_assertion_status === 'UNREVIEWED' ? 0 : 1
-      return ap - bp
-    })
+    const all = data?.facts ?? []
     if (filter === 'all') return all
     if (filter === 'USER_CONFIRMED' || filter === 'USER_DENIED') return all.filter((f) => f.user_assertion_status === filter)
     return all.filter((f) => f.provenance_status === filter)
@@ -186,20 +178,41 @@ export default function FactsSources() {
   })
 
   return (
-    <div className="p-4 space-y-3" data-testid="facts-sources">
-      <div>
-        <h3 className="text-base font-semibold text-text-primary">需要你确认 · {data.facts.filter((f) => f.user_assertion_status === 'UNREVIEWED').length}</h3>
-        <p className="mt-1 text-xs text-text-muted">
-          成竹从你的材料中整理出这些个人陈述。先确认“这是不是你的真实情况”；来源强度会单独显示，用户确认不等于有独立证据。
-        </p>
-      </div>
-      <div className="flex flex-wrap gap-1.5" role="group" aria-label="筛选">
-        {filters.map(([key, label]) => (
-          <button key={key} type="button" aria-pressed={filter === key} onClick={() => setFilter(key)}
-            className={`rounded-full px-2.5 py-1 text-[11px] font-medium ${filter === key ? 'bg-container-primary text-container-on-primary' : 'border border-bg-hover text-text-muted hover:text-text-primary'}`}>
-            {label}
-          </button>
-        ))}
+    <div className="p-4" data-testid="facts-sources">
+      <section aria-label="事实边界摘要" className="grid gap-3 border-y border-bg-tertiary/70 py-3 sm:grid-cols-[1fr_auto_auto_auto] sm:items-center">
+        <div>
+          <p className="text-sm font-semibold text-text-primary">先处理会影响上场表述的事实边界</p>
+          <p className="mt-0.5 max-w-2xl text-xs leading-5 text-text-secondary">
+            “来源状态”回答资料是否支持这句话；“用户确认”记录你本人是否认可。两条轴独立，成竹不会把“你确认了”误写成“已有独立证据”。
+          </p>
+        </div>
+        <div className="text-left sm:text-right">
+          <p className="text-lg font-semibold tabular-nums text-text-primary">{attentionCount}</p>
+          <p className="text-[10px] text-text-muted">需要关注</p>
+        </div>
+        <div className="text-left sm:text-right">
+          <p className="text-lg font-semibold tabular-nums text-text-primary">{directCount}</p>
+          <p className="text-[10px] text-text-muted">直接证据</p>
+        </div>
+        <div className="text-left sm:text-right">
+          <p className="text-lg font-semibold tabular-nums text-text-primary">{confirmedCount}</p>
+          <p className="text-[10px] text-text-muted">你已确认</p>
+        </div>
+      </section>
+
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="text-sm font-semibold text-text-primary">{filter === 'all' ? '全部个人事实' : filters.find(([key]) => key === filter)?.[1]}</h3>
+          <p className="mt-0.5 text-[11px] text-text-muted">默认把冲突、暂无证据和未确认内容排在前面。</p>
+        </div>
+        <div className="flex flex-wrap gap-1" role="group" aria-label="筛选">
+          {filters.map(([key, label]) => (
+            <button key={key} type="button" aria-pressed={filter === key} onClick={() => setFilter(key)}
+              className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium ${filter === key ? 'border-accent-blue/45 bg-bg-tertiary/45 text-text-primary' : 'border-transparent text-text-muted hover:border-bg-hover hover:text-text-primary'}`}>
+              {label}
+            </button>
+          ))}
+        </div>
       </div>
 
       <ul className="mt-3 divide-y divide-bg-tertiary/70 border-y border-bg-tertiary/70">

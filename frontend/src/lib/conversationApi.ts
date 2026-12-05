@@ -2,7 +2,11 @@ import { apiRequest as request } from './api'
 import type {
   AssistanceMode,
   CaptureMode,
+  ConversationAskResult,
   ConversationCaptureStatus,
+  ConversationConnectorCatalogItem,
+  ConversationConnectorConnection,
+  ConversationConnectorSnapshot,
   ConversationContinue,
   ConversationDraftAction,
   ConversationExternalExecution,
@@ -10,18 +14,20 @@ import type {
   ConversationGuidance,
   ConversationHumanFeedback,
   ConversationHistoryItem,
+  ConversationReminder,
   ConversationHome,
   ConversationItem,
   ConversationItemType,
-  ConversationMissedMomentLabel,
+  ConversationOpenThread,
   ConversationPreflight,
   ConversationPrepare,
   ConversationProfile,
   ConversationSearchItem,
+  ConversationScreenAutoStatus,
   ConversationScreenContext,
   ConversationSession,
   ConversationSessionContext,
-  ConversationSessionFeedbackLabel,
+  ConversationSessionExport,
   ConversationTranscriptSegment,
   ConversationSpace,
   ConversationSpaceDetail,
@@ -41,7 +47,63 @@ function list<T>(payload: unknown): { items: T[] } {
 export const conversationApi = {
   templates: () => request<unknown>(`${B}/templates`).then((p) => list<ConversationTemplate>(p)),
   home: () => request<ConversationHome>(`${B}/home`),
+  history: (limit = 100) => request<{ items: ConversationHistoryItem[] }>(`${B}/history?limit=${limit}`),
+  reminders: (horizonDays = 30, limit = 100) =>
+    request<{ items: ConversationReminder[] }>(`${B}/reminders?horizon_days=${horizonDays}&limit=${limit}`),
+  searchItems: (query = '', itemType = '', limit = 50) => request<{ items: ConversationSearchItem[] }>(
+    `${B}/search?query=${encodeURIComponent(query)}&item_type=${encodeURIComponent(itemType)}&limit=${limit}`,
+  ),
   diagnostics: () => request<Record<string, unknown>>(`${B}/diagnostics`),
+  integrationCatalog: () => request<unknown>(`${B}/integrations/catalog`).then((p) => list<ConversationConnectorCatalogItem>(p)),
+  integrationConnections: () => request<unknown>(`${B}/integrations/connections`).then((p) => list<ConversationConnectorConnection>(p)),
+  createIntegrationConnection: (body: {
+    provider_id: string
+    display_name?: string
+    granted_capabilities: string[]
+    provider_scopes?: string[]
+    credential_ref?: string
+    account_hint?: string
+  }) => request<ConversationConnectorConnection>(`${B}/integrations/connections`, json('POST', body)),
+  verifyIntegrationConnection: (id: string) =>
+    request<ConversationConnectorConnection>(`${B}/integrations/connections/${encodeURIComponent(id)}/verify`, json('POST')),
+  disconnectIntegrationConnection: (id: string) =>
+    request<ConversationConnectorConnection>(`${B}/integrations/connections/${encodeURIComponent(id)}/disconnect`, json('POST')),
+  revokeIntegrationConnection: (id: string) =>
+    request<ConversationConnectorConnection>(`${B}/integrations/connections/${encodeURIComponent(id)}/revoke`, json('POST')),
+  syncIntegrationConnection: (id: string, body: { space_id: string; capabilities?: string[]; query?: Record<string, unknown>; limit?: number }) =>
+    request<{ connection: ConversationConnectorConnection; snapshots: ConversationConnectorSnapshot[] }>(
+      `${B}/integrations/connections/${encodeURIComponent(id)}/sync`,
+      json('POST', body),
+    ),
+  connectorSnapshots: (spaceId: string, connectionId = '', limit = 200) =>
+    request<unknown>(
+      `${B}/spaces/${encodeURIComponent(spaceId)}/connector-snapshots?connection_id=${encodeURIComponent(connectionId)}&limit=${limit}`,
+    ).then((p) => list<ConversationConnectorSnapshot>(p)),
+  scheduleCalendarSnapshot: (spaceId: string, snapshotId: string) =>
+    request<{ session: ConversationSession; snapshot_selected: boolean; created: boolean }>(
+      `${B}/spaces/${encodeURIComponent(spaceId)}/calendar-snapshots/${encodeURIComponent(snapshotId)}/schedule`,
+      json('POST'),
+    ),
+  requestExternalExecution: (draftId: string, connection_id: string, target = '') =>
+    request<ConversationExternalExecution>(
+      `${B}/draft-actions/${encodeURIComponent(draftId)}/execution`,
+      json('POST', { connection_id, target }),
+    ),
+  externalExecutions: (draftId = '', limit = 200) =>
+    request<unknown>(
+      `${B}/integrations/executions?draft_action_id=${encodeURIComponent(draftId)}&limit=${limit}`,
+    ).then((p) => list<ConversationExternalExecution>(p)),
+  executeExternalRequest: (id: string) =>
+    request<ConversationExternalExecution>(`${B}/integrations/executions/${encodeURIComponent(id)}/execute`, json('POST')),
+  reconcileExternalRequest: (
+    id: string,
+    outcome: 'CONFIRMED_SUCCEEDED' | 'CONFIRMED_NOT_APPLIED',
+    note: string,
+    provider_reference = '',
+  ) => request<ConversationExternalExecution>(
+    `${B}/integrations/executions/${encodeURIComponent(id)}/reconcile`,
+    json('POST', { outcome, note, provider_reference }),
+  ),
   demo: () => request<{
     evidence: 'SYNTHETIC_DEMO'
     scenario: string
@@ -59,11 +121,12 @@ export const conversationApi = {
     description?: string
     default_goal?: string
     default_mode?: AssistanceMode | ''
+    selected_connector_snapshot_ids?: string[]
   }) => request<ConversationSpace>(`${B}/spaces`, json('POST', body)),
   space: (id: string) => request<ConversationSpaceDetail>(`${B}/spaces/${encodeURIComponent(id)}`),
   patchSpace: (id: string, body: Partial<ConversationSpace>) =>
     request<ConversationSpace>(`${B}/spaces/${encodeURIComponent(id)}`, json('PATCH', body)),
-  deleteSpace: (id: string) => request<{ deleted: boolean }>(`${B}/spaces/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  deleteSpace: (id: string, confirm = false) => request<{ deleted: boolean }>(`${B}/spaces/${encodeURIComponent(id)}?confirm=${confirm ? 'true' : 'false'}`, { method: 'DELETE' }),
   prepare: (id: string) => request<ConversationPrepare>(`${B}/spaces/${encodeURIComponent(id)}/prepare`),
   exportSpace: (id: string) => request<Record<string, unknown>>(`${B}/spaces/${encodeURIComponent(id)}/export`),
   retentionPreview: (id: string) => request<{
@@ -87,8 +150,30 @@ export const conversationApi = {
 
   addGoal: (id: string, body: { title: string; outcome_definition?: string; priority?: number }) =>
     request(`${B}/spaces/${encodeURIComponent(id)}/goals`, json('POST', body)),
-  addParticipant: (id: string, body: { display_name?: string; role?: string; organization?: string }) =>
-    request(`${B}/spaces/${encodeURIComponent(id)}/participants`, json('POST', body)),
+  patchGoal: (id: string, body: { title?: string; outcome_definition?: string; priority?: number; status?: 'ACTIVE' | 'RESOLVED' }) =>
+    request(`${B}/goals/${encodeURIComponent(id)}`, json('PATCH', body)),
+  addParticipant: (id: string, body: {
+    display_name?: string
+    role?: string
+    organization?: string
+    explicit_priority?: string
+    explicit_concern?: string
+    stated_position?: string
+    decision_authority?: string
+    relationship_context?: string
+    source_refs?: Array<Record<string, unknown>>
+  }) => request(`${B}/spaces/${encodeURIComponent(id)}/participants`, json('POST', body)),
+  patchParticipant: (id: string, body: {
+    display_name?: string
+    role?: string
+    organization?: string
+    explicit_priority?: string
+    explicit_concern?: string
+    stated_position?: string
+    decision_authority?: string
+    relationship_context?: string
+    source_refs?: Array<Record<string, unknown>>
+  }) => request(`${B}/participants/${encodeURIComponent(id)}`, json('PATCH', body)),
   createSession: (id: string, body: {
     title?: string
     goal_ids?: string[]
@@ -97,21 +182,32 @@ export const conversationApi = {
     processing_mode: ProcessingMode
     assistance_mode: AssistanceMode
     consent_ack: boolean
+    policy?: Partial<ConversationSession['policy']>
   }) => request<ConversationSession>(`${B}/spaces/${encodeURIComponent(id)}/sessions`, json('POST', body)),
   session: (id: string) => request<ConversationSession>(`${B}/sessions/${encodeURIComponent(id)}`),
   screenContext: (id: string, limit = 20) =>
     request<unknown>(`${B}/sessions/${encodeURIComponent(id)}/screen-context?limit=${limit}`).then((p) => list<ConversationScreenContext>(p)),
   captureScreenContext: (id: string, region = 'configured') =>
     request<ConversationScreenContext>(`${B}/sessions/${encodeURIComponent(id)}/screen-context/capture`, json('POST', { region })),
+  screenAutoStatus: (id: string) =>
+    request<ConversationScreenAutoStatus>(`${B}/sessions/${encodeURIComponent(id)}/screen-context/auto`),
+  screenAutoStart: (id: string, interval_seconds = 30, region = 'configured') =>
+    request<ConversationScreenAutoStatus>(`${B}/sessions/${encodeURIComponent(id)}/screen-context/auto/start`, json('POST', { interval_seconds, region })),
+  screenAutoPause: (id: string) =>
+    request<ConversationScreenAutoStatus>(`${B}/sessions/${encodeURIComponent(id)}/screen-context/auto/pause`, json('POST')),
+  screenAutoResume: (id: string) =>
+    request<ConversationScreenAutoStatus>(`${B}/sessions/${encodeURIComponent(id)}/screen-context/auto/resume`, json('POST')),
+  screenAutoStop: (id: string) =>
+    request<ConversationScreenAutoStatus>(`${B}/sessions/${encodeURIComponent(id)}/screen-context/auto/stop`, json('POST')),
   sessionContext: (id: string) => request<ConversationSessionContext>(`${B}/sessions/${encodeURIComponent(id)}/context`),
   exportSession: (id: string) => request<ConversationSessionExport>(`${B}/sessions/${encodeURIComponent(id)}/export`),
   deleteSession: (id: string, confirmed_policy: 'BLOCK' | 'TOMBSTONE' = 'BLOCK') =>
-    request<{ deleted: boolean; session_id: string; provenance_tombstones: number }>(`${B}/sessions/${encodeURIComponent(id)}/delete`, json('POST', { confirmed_policy })),
+    request<{ deleted: boolean; session_id: string; provenance_tombstones: number; removed_open_thread_projections: number }>(`${B}/sessions/${encodeURIComponent(id)}/delete`, json('POST', { confirmed_policy })),
 
-  patchSession: (id: string, body: Partial<Pick<ConversationSession, 'assistance_mode' | 'capture_mode' | 'processing_mode' | 'consent_ack'>>) =>
+  patchSession: (id: string, body: Partial<Pick<ConversationSession, 'assistance_mode' | 'capture_mode' | 'processing_mode' | 'consent_ack' | 'policy'>>) =>
     request<ConversationSession>(`${B}/sessions/${encodeURIComponent(id)}`, json('PATCH', body)),
   ask: (id: string, question: string) =>
-    request<{ answer: string; matches: ConversationItem[]; grounded: boolean }>(`${B}/sessions/${encodeURIComponent(id)}/ask`, json('POST', { question })),
+    request<ConversationAskResult>(`${B}/sessions/${encodeURIComponent(id)}/ask`, json('POST', { question })),
   captureStatus: (id: string) =>
     request<ConversationCaptureStatus>(`${B}/sessions/${encodeURIComponent(id)}/capture`),
   captureStart: (id: string, device_id: number, candidate_mic_device_id?: number | null) =>
@@ -141,7 +237,11 @@ export const conversationApi = {
   guidanceHistory: (id: string, limit = 30) =>
     request<unknown>(`${B}/sessions/${encodeURIComponent(id)}/guidance?limit=${limit}`).then((p) => list<ConversationGuidance>(p)),
   preflight: (id: string) => request<ConversationPreflight>(`${B}/sessions/${encodeURIComponent(id)}/preflight`),
-  start: (id: string) => request<{ session: ConversationSession; pack: Record<string, unknown> }>(`${B}/sessions/${encodeURIComponent(id)}/start`, json('POST')),
+  start: (id: string, body: { share_privacy_runtime_proof?: string } = {}) =>
+    request<{ session: ConversationSession; pack: Record<string, unknown> }>(
+      `${B}/sessions/${encodeURIComponent(id)}/start`,
+      json('POST', body),
+    ),
   end: (id: string) => request<ConversationContinue>(`${B}/sessions/${encodeURIComponent(id)}/end`, json('POST')),
   continue: (id: string) => request<ConversationContinue>(`${B}/sessions/${encodeURIComponent(id)}/continue`),
   addItem: (id: string, body: {
@@ -155,12 +255,17 @@ export const conversationApi = {
     epistemic_status?: string
     review_status?: string
   }) => request<ConversationItem>(`${B}/sessions/${encodeURIComponent(id)}/items`, json('POST', body)),
-  reviewItem: (id: string, action: 'CONFIRM' | 'EDIT' | 'REJECT' | 'DONE' | 'SUPERSEDE', patch: Record<string, unknown> = {}) =>
+  reviewItem: (id: string, action: 'CONFIRM' | 'EDIT' | 'REJECT' | 'DONE' | 'RESOLVE' | 'SUPERSEDE', patch: Record<string, unknown> = {}) =>
     request<ConversationItem>(`${B}/items/${encodeURIComponent(id)}/review`, json('POST', { action, patch })),
+  resolveThread: (id: string) =>
+    request<ConversationOpenThread>(`${B}/threads/${encodeURIComponent(id)}/resolve`, json('POST')),
   evaluateGuidance: (id: string, body: {
     current_topic?: string
     direct_question?: string
     answer_cue?: string
+    critical_risk?: string
+    talking_point?: string
+    delivery_focus?: string
     candidate_text?: string
     source_refs?: SourceRef[]
     user_speaking?: boolean
@@ -176,23 +281,21 @@ export const conversationApi = {
     uncertainty?: number
     social_risk?: number
     stale_context_risk?: number
+    audience_role?: string
+    audience_priority?: string
+    audience_concern?: string
+    decision_authority?: string
+    relationship_context?: string
+    audience_participant_id?: string
   }) => request<{ guidance: ConversationGuidance | null; suppressed: string | null; event?: ConversationGuidance }>(
     `${B}/sessions/${encodeURIComponent(id)}/guidance/evaluate`, json('POST', body),
   ),
   guidanceAction: (id: string, action: string) =>
     request<ConversationGuidance>(`${B}/guidance/${encodeURIComponent(id)}/status`, json('POST', { action })),
-  guidanceFeedback: (id: string, label: ConversationGuidanceFeedbackLabel, detail = '') =>
-    request<ConversationFeedbackEvent>(`${B}/guidance/${encodeURIComponent(id)}/feedback`, json('POST', { label, detail })),
-  missedMomentFeedback: (sessionId: string, label: ConversationMissedMomentLabel, body: { detail?: string; current_topic?: string; source_refs?: SourceRef[] } = {}) =>
-    request<ConversationFeedbackEvent>(`${B}/sessions/${encodeURIComponent(sessionId)}/feedback/missed`, json('POST', { label, ...body })),
-  sessionFeedback: (sessionId: string, label: ConversationSessionFeedbackLabel, detail = '') =>
-    request<ConversationFeedbackEvent>(`${B}/sessions/${encodeURIComponent(sessionId)}/feedback/session`, json('POST', { label, detail })),
-  feedbackEvents: (sessionId: string, limit = 500) =>
-    request<{ items: ConversationFeedbackEvent[] }>(`${B}/sessions/${encodeURIComponent(sessionId)}/feedback?limit=${limit}`),
-  evaluationExport: (spaceId = '') =>
-    request<ConversationEvaluationExport>(`${B}/evaluation/export${spaceId ? `?space_id=${encodeURIComponent(spaceId)}` : ''}`),
   followupDraft: (sessionId: string) =>
     request<ConversationDraftAction>(`${B}/sessions/${encodeURIComponent(sessionId)}/followup-draft`, json('POST')),
+  derivedDraft: (sessionId: string, kind: 'CREATE_TASK_DRAFT' | 'CREATE_ISSUE_DRAFT' | 'UPDATE_DECISION_LOG_DRAFT') =>
+    request<ConversationDraftAction>(`${B}/sessions/${encodeURIComponent(sessionId)}/derived-draft`, json('POST', { kind })),
   draftActions: (spaceId: string) =>
     request<unknown>(`${B}/spaces/${encodeURIComponent(spaceId)}/draft-actions`).then((p) => list<ConversationDraftAction>(p)),
   reviewDraftAction: (id: string, action: 'APPROVE' | 'DISMISS' | 'RESET') =>

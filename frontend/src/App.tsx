@@ -16,6 +16,7 @@ import { useInterviewWS } from '@/hooks/useInterviewWS'
 import { useAppBootstrap } from '@/hooks/useAppBootstrap'
 import { useOverlayWindowSync } from '@/hooks/useOverlayWindowSync'
 import { updateConfigAndRefresh } from '@/lib/configSync'
+import { conversationApi } from '@/lib/conversationApi'
 import { hasExplicitRoute, legacyModeForRoute, navigate, paths, routeForLegacyMode, startRouterListener, useRouter, type RouteName, type ConversationTab } from '@/lib/router'
 import { useT, useUiLanguage, type StringKey } from '@/lib/i18n'
 import WorkbenchPopover from '@/components/WorkbenchPopover'
@@ -28,16 +29,13 @@ import KnowledgeDrawer from '@/components/kb/KnowledgeDrawer'
 import { AppToastStack } from '@/components/app/AppToastStack'
 import { InitErrorScreen } from '@/components/app/InitErrorScreen'
 import { ModelPriorityDropdown } from '@/components/app/ModelPriorityDropdown'
-const MyChengzhu = lazy(() => import('@/components/my/MyChengzhu'))
-const JobHub = lazy(() => import('@/components/hubs/Hubs').then((m) => ({ default: m.JobHub })))
-const RehearseHub = lazy(() => import('@/components/hubs/Hubs').then((m) => ({ default: m.RehearseHub })))
-const ReviewHub = lazy(() => import('@/components/hubs/Hubs').then((m) => ({ default: m.ReviewHub })))
-const ActionHome = lazy(() => import('@/components/v13/ActionHome'))
-const GoalWorkspace = lazy(() => import('@/components/v13/GoalWorkspace'))
-const LibraryWorkspace = lazy(() => import('@/components/v13/LibraryWorkspace'))
-const CommandPalette = lazy(() => import('@/components/v13/CommandPalette'))
-const LivePinShortcut = lazy(() => import('@/components/v13/LivePinShortcut'))
-const LiveConversationAssist = lazy(() => import('@/components/v13/LiveConversationAssist'))
+import PageErrorBoundary from '@/components/app/PageErrorBoundary'
+import LiveCockpit from '@/components/live/LiveCockpit'
+import CreateGoalDialog from '@/components/os/CreateGoalDialog'
+import GoLiveDialog from '@/components/os/GoLiveDialog'
+import CommandPalette from '@/components/os/CommandPalette'
+import PinDialog from '@/components/os/PinDialog'
+import QuickNotesDrawer from '@/components/os/QuickNotesDrawer'
 
 const HomePage = lazy(() => import('@/components/os/HomePage'))
 const GoalsPage = lazy(() => import('@/components/os/GoalsPage'))
@@ -53,6 +51,7 @@ const ConversationOnboardingPage = lazy(() => import('@/components/conversation/
 const ConversationSpacesPage = lazy(() => import('@/components/conversation/ConversationSpacesPage'))
 const ConversationSpacePage = lazy(() => import('@/components/conversation/ConversationSpacePage'))
 const ConversationLivePage = lazy(() => import('@/components/conversation/ConversationLivePage'))
+const ConversationHistoryPage = lazy(() => import('@/components/conversation/ConversationHistoryPage'))
 
 const HEADER_ICON_BTN =
   'inline-flex items-center justify-center min-h-[32px] min-w-[32px] p-1.5 rounded-xl text-text-muted hover:text-text-primary hover:bg-bg-tertiary/60 transition-all duration-200 border border-transparent hover:border-bg-hover/40 flex-shrink-0'
@@ -87,6 +86,7 @@ const CONVERSATION_NAV_ITEMS: NavItem[] = [
   { key: 'spaces', label: 'nav.spaces', Icon: MessageSquareText, path: paths.conversationSpaces(), match: ['conversations', 'conversation', 'conversation-live'] },
   { key: 'me', label: 'nav.me', Icon: FileText, path: paths.me(), match: ['me'] },
   { key: 'library', label: 'nav.library', Icon: Library, path: paths.library(), match: ['library'] },
+  { key: 'history', label: 'nav.history', Icon: ClipboardList, path: paths.history(), match: ['history'] },
 ]
 
 type ProductProfile = 'interview' | 'conversation'
@@ -178,7 +178,7 @@ export default function App() {
   // preserve the user's last choice; profile-specific routes are authoritative.
   useEffect(() => {
     const conversationRoute = ['conversation-home', 'conversation-onboarding', 'conversations', 'conversation', 'conversation-live'].includes(route.name)
-    const interviewRoute = ['home', 'goals', 'goal', 'practice', 'history', 'reflection', 'live'].includes(route.name)
+    const interviewRoute = ['home', 'goals', 'goal', 'practice', 'reflection', 'live'].includes(route.name)
     const next: ProductProfile | null = conversationRoute ? 'conversation' : interviewRoute ? 'interview' : null
     if (next && next !== productProfile) {
       setProductProfile(next)
@@ -197,6 +197,14 @@ export default function App() {
     }
     navigate(paths.home())
   }, [])
+
+  const startConversation = useCallback(() => {
+    if (route.name === 'conversation' && route.params.spaceId) {
+      navigate(paths.conversationSpace(route.params.spaceId, 'prepare'))
+      return
+    }
+    navigate(paths.conversationSpaces(undefined, { new: '1' }))
+  }, [route.name, route.params])
 
   useEffect(() => {
     document.documentElement.lang = uiLanguage
@@ -485,17 +493,6 @@ export default function App() {
               {assistTranscriptCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
             </button>
           )}
-          {appMode !== 'assist' && (
-            <button
-              type="button"
-              onClick={() => setAppMode('assist')}
-              className="app-no-drag inline-flex items-center gap-1.5 rounded-xl bg-container-primary px-3 py-1.5 text-xs font-semibold text-container-on-primary shadow-sm"
-              title="进入 Preflight / Live"
-            >
-              <Mic className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">上场</span>
-            </button>
-          )}
           <KnowledgeButton />
           <button type="button" onClick={() => setCommandPalette(true)} className={`inline-flex ${HEADER_ICON_BTN}`} title={`${t('action.commands')} (Ctrl+K)`} aria-label={t('action.commands')}>
             <CommandIcon className="w-4 h-4" aria-hidden />
@@ -537,7 +534,7 @@ export default function App() {
                 {route.name === 'me' ? <MePage tab={route.params.tab} /> : null}
                 {route.name === 'practice' ? <PracticePage practiceId={route.params.practiceId} query={route.query} /> : null}
                 {route.name === 'library' ? <LibraryPage tab={route.params.tab} /> : null}
-                {route.name === 'history' ? <HistoryPage initialGoalId={route.query.goal ?? ''} /> : null}
+                {route.name === 'history' ? (productProfile === 'conversation' ? <ConversationHistoryPage /> : <HistoryPage initialGoalId={route.query.goal ?? ''} />) : null}
                 {route.name === 'reflection' ? <ReflectionPage kind={route.params.kind} sessionRef={route.params.ref} /> : null}
                 {route.name === 'settings' ? <SettingsPage group={route.params.group} query={route.query} /> : null}
                 {route.name === 'conversation-home' ? <ConversationHome /> : null}
@@ -549,66 +546,15 @@ export default function App() {
             </PageErrorBoundary>
           )}
 
-            <QuestionBoundaryPanel />
-            <CopilotHintPanel />
-            <ControlBar />
-            </>
-          ) : (
-            <ScreenshotModePanel
-              serverScreenLoading={serverScreenLoading}
-              onAsk={handleServerScreenAsk}
-            />
-          )}
-      </>
-      )}
-
-      {/* ── 历史 / Reflection ── */}
-      {(appMode === 'history' || appMode === 'review' || appMode === 'knowledge') && (
-        <Suspense fallback={<div className="flex-1 flex items-center justify-center text-sm text-text-muted">加载历史中…</div>}>
-          <ReviewHub />
-        </Suspense>
-      )}
-
-      {/* ── 我的成竹 ── */}
-      {appMode === 'resume-opt' && (
-        <Suspense fallback={<div className="flex-1 flex items-center justify-center text-sm text-text-muted">加载我的成竹中…</div>}>
-          <MyChengzhu />
-        </Suspense>
-      )}
-
-      {/* ── Goal-centered 求职目标 ── */}
-      {(appMode === 'goals' || appMode === 'job-tracker') && (
-        <Suspense fallback={<div className="flex-1 flex items-center justify-center text-sm text-text-muted">加载求职目标中…</div>}>
-          <GoalWorkspace />
-        </Suspense>
-      )}
-
-      {/* ── 资料库：Knowledge / Quick Notes / Question Banks ── */}
-      {appMode === 'library' && (
-        <Suspense fallback={<div className="flex-1 flex items-center justify-center text-sm text-text-muted">加载资料库中…</div>}>
-          <LibraryWorkspace />
-        </Suspense>
-      )}
-
-      {/* ── 演练 ── */}
-      {appMode === 'prep' && (
-        <Suspense fallback={<div className="flex-1 flex items-center justify-center text-sm text-text-muted">加载演练中…</div>}>
-          <RehearseHub />
-        </Suspense>
-      )}
-
-      <AppToastStack
-        wsIsLeader={wsIsLeader}
-        fallbackToast={fallbackToast}
-        toasts={toasts}
-        dismissToast={dismissToast}
-      />
-
-      <SettingsDrawer />
-      <KnowledgeDrawer />
-      <OnboardingWizard />
-      <Suspense fallback={null}><CommandPalette /></Suspense>
-      <Suspense fallback={null}><LivePinShortcut /></Suspense>
+          <AppToastStack wsIsLeader={wsIsLeader} fallbackToast={fallbackToast} toasts={toasts} dismissToast={dismissToast} />
+          <SettingsDrawer />
+          <KnowledgeDrawer />
+          <OnboardingWizard />
+          <CreateGoalDialog />
+          <GoLiveDialog />
+          <CommandPalette />
+          <PinDialog />
+          <QuickNotesDrawer />
         </div>
       </div>
     </div>

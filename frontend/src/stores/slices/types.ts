@@ -197,7 +197,7 @@ export interface CoachCue {
   text: string
   voiceUrl: string
   createdAt: number
-  sessionKind?: 'practice' | 'live' | 'conversation' | string
+  sessionKind?: 'practice' | 'live' | 'conversation'
   targetSessionId?: string
 }
 

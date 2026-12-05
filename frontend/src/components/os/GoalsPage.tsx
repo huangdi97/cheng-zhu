@@ -43,16 +43,16 @@ export default function GoalsPage() {
         <EmptyState title="还没有求职目标" body="创建一个目标后，成竹会给出下一步。" action={<PrimaryButton onClick={openCreateGoal}>创建第一个求职目标</PrimaryButton>} />
       ) : null}
       {active.length ? (
-        <Section title={`Active · ${active.length}`}>
+        <Section title={`进行中 · ${active.length}`}>
           <ul className="border-y border-bg-tertiary/70">{active.map((g) => <GoalRow key={g.id} goal={g} />)}</ul>
         </Section>
       ) : null}
       {done.length ? (
-        <Section title={`Completed · ${done.length}`} action={<SecondaryButton onClick={() => setShowDone((v) => !v)}>{showDone ? '收起' : '展开'}</SecondaryButton>}>
+        <Section title={`已结束 · ${done.length}`} action={<SecondaryButton onClick={() => setShowDone((v) => !v)}>{showDone ? '收起' : '展开'}</SecondaryButton>}>
           {showDone ? <ul className="border-y border-bg-tertiary/70">{done.map((g) => <GoalRow key={g.id} goal={g} />)}</ul> : null}
         </Section>
       ) : null}
-      <p className="pt-3 text-[11px] text-text-muted">状态：{Object.values(STATUS_LABEL).join(' / ')}。旧版投递看板仍可在目标的「会话」页打开。</p>
+      <p className="pt-3 text-[11px] text-text-muted">状态：{Object.values(STATUS_LABEL).join(' / ')}</p>
     </Page>
   )
 }

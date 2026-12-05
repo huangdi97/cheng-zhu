@@ -87,12 +87,14 @@ Verify 必须真实执行：
     → find exact configured tool_name
     → validate inputSchema
 
-tool 必须接受 object properties：
+tool 必须接受并在 `required` 中声明以下 object properties：
 
 - `title: string`
 - `content: string`
 - `target: string`
 - `idempotency_key: string`
+
+`server/discover` 还必须返回非空 `supportedVersions` 且包含 `2026-07-28`，并声明 `tools` capability；否则 Verify fail-closed。
 
 前端不能：
 

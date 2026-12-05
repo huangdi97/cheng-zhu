@@ -306,6 +306,14 @@ class McpDecisionLogAdapter:
                     "MCP decision-log tool 必须接受 canonical string field："
                     + ", ".join(_REQUIRED_TOOL_FIELDS)
                 )
+        required = schema.get("required")
+        if not isinstance(required, list) or not set(_REQUIRED_TOOL_FIELDS).issubset(
+            {str(item) for item in required}
+        ):
+            raise ValueError(
+                "MCP decision-log tool 必须把 canonical fields 声明为 required："
+                + ", ".join(_REQUIRED_TOOL_FIELDS)
+            )
 
     def _discover_and_tool(self, config: dict[str, str]) -> dict[str, Any]:
         discover = self._rpc(
@@ -316,8 +324,13 @@ class McpDecisionLogAdapter:
             pre_write=True,
         )
         supported = discover.get("supportedVersions")
-        if isinstance(supported, list) and _PROTOCOL_VERSION not in [str(v) for v in supported]:
+        if not isinstance(supported, list) or not supported:
+            raise ValueError("MCP server/discover 缺少 supportedVersions；不能证明现代协议兼容性")
+        if _PROTOCOL_VERSION not in [str(v) for v in supported]:
             raise ValueError(f"MCP server 不声明支持 {_PROTOCOL_VERSION}")
+        capabilities = discover.get("capabilities")
+        if not isinstance(capabilities, dict) or not isinstance(capabilities.get("tools"), dict):
+            raise ValueError("MCP server/discover 未声明 tools capability")
 
         listed = self._rpc(
             config,

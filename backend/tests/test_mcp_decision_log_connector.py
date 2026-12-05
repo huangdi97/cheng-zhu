@@ -213,6 +213,23 @@ def test_mcp_health_fails_closed_when_exact_tool_or_schema_is_missing(mcp_env):
     assert health["ok"] is False
     assert "canonical string field" in health["error"]
 
+    missing_versions = FakeTransport()
+    bad_discover = _discover()
+    del bad_discover["result"]["supportedVersions"]
+    missing_versions.queue(200, bad_discover)
+    health = McpDecisionLogAdapter(transport=missing_versions).health(_connection())
+    assert health["ok"] is False
+    assert "supportedVersions" in health["error"]
+
+    optional_schema = _tool_schema()
+    optional_schema["inputSchema"]["required"] = ["title", "content", "target"]
+    optional = FakeTransport()
+    optional.queue(200, _discover())
+    optional.queue(200, _tools(optional_schema))
+    health = McpDecisionLogAdapter(transport=optional).health(_connection())
+    assert health["ok"] is False
+    assert "required" in health["error"]
+
 
 def test_mcp_execute_uses_only_configured_tool_and_reviewed_canonical_arguments(mcp_env):
     transport = FakeTransport()

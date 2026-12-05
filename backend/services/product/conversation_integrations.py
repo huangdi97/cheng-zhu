@@ -129,11 +129,10 @@ PROVIDER_CATALOG: dict[str, dict[str, Any]] = {
     },
     "MCP": {
         "label": "Model Context Protocol",
-        # MCP remains a generic contract surface, but the concrete adapter
-        # shipped in v2 exposes only decision_log.write. verify_and_connect()
-        # additionally requires the connection grant to be a subset of the
-        # registered adapter capabilities, so catalog metadata can never
-        # manufacture a real read/write runtime.
+        # The catalog remains protocol-generic, but the only concrete v2 adapter
+        # is deliberately narrow: reviewed decision_log.write. Runtime checks
+        # require every granted capability to be implemented by the registered
+        # adapter, so catalog metadata cannot manufacture a generic tool runner.
         "capabilities": sorted(conversation_connectors.KNOWN_CAPABILITIES),
         "external_kinds": ["DOCUMENT", "TASK", "ISSUE", "CALENDAR_EVENT", "MAIL_THREAD"],
         "provider_scopes": {

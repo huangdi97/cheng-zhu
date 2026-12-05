@@ -460,8 +460,11 @@ portable  sha256                           9d51e581196980310a9d3d7dcc70c7863209a
 
 **未执行（不得视为通过）**：真实麦克风/真人录音（无设备与授权素材）；旧版本升级到本版本的升级路径安装
 （本机无旧安装包）；**本机没有重新构建安装包**——本轮改动落在 backend（新的 pack 模块与路由）与
-frontend（设置面板），sidecar 必须重新编译后才进入安装包，§8.5 的 138.9 MB / 体积数字仍成立，
-但那份已交付的 exe 不含此功能，需要 CI 重新打包；
+frontend（设置面板），sidecar 必须重新编译后才进入安装包。已在提交 `9eecdb0` 上跑过一次 Release：
+CI run `47501128207`（windows job success）重新产出了安装包 artifact（`chengzhu-windows-release`），
+该提交的 CI run `47501128171` 为 10/10 success；发布步骤按分支策略 skipped（`Create draft GitHub Release`
+/ `Publish verified GitHub Release` 均 skipped）。§8.5 已交付的那份 138.9 MB 本地 exe 仍是改动前的，
+体积结论不变但这个功能需要取新 artifact（GitHub 下载在本机约 36 KB/s，这是上一轮就记录过的阻塞项）；
 「应用正在运行时替换组件」只按代码路径处理（会提示退出后重试），未实测文件占用场景。
 
 ## 9. 仍未执行项（不得视为通过）

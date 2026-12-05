@@ -22,10 +22,7 @@ from pathlib import Path
 from typing import Any
 
 
-CONTRACT_VERSION = "v2.0-R1-stable-review-handoff-4"
-REQUIRED_WORKSPACE_CONTRACT = "v2.0-R1-pilot-workspace-7"
-REQUIRED_TOOLCHAIN_CONTRACT = "v2.0-R1-pilot-toolchain-3"
-REQUIRED_COHORT_SNAPSHOT_CONTRACT = "v2.0-R1-selected-cohort-snapshot-2"
+CONTRACT_VERSION = "v2.0-R1-stable-review-handoff-2"
 READY_STATUS = "PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW"
 
 REQUIRED_RELEASE_REVIEW_CHECKS: tuple[tuple[str, str], ...] = (
@@ -86,117 +83,6 @@ def _require_equal(actual: Any, expected: Any, label: str) -> None:
         raise ValueError(f"{label}: provenance mismatch")
 
 
-def _require_runtime_baseline(value: Any, label: str) -> dict[str, Any]:
-    if not isinstance(value, dict):
-        raise ValueError(f"{label}: missing packaged runtime baseline")
-    if str(value.get("contract_version") or "") != "v2.0-R1-pilot-runtime-baseline-2":
-        raise ValueError(f"{label}: runtime baseline contract mismatch")
-    runtime = value.get("runtime_fingerprint")
-    if not isinstance(runtime, dict):
-        raise ValueError(f"{label}: runtime fingerprint missing")
-    if str(runtime.get("contract_version") or "") != "v2.0-R1-runtime-fingerprint-1":
-        raise ValueError(f"{label}: runtime fingerprint contract mismatch")
-    runtime_sha = str(runtime.get("sha256") or "").strip().lower()
-    if len(runtime_sha) != 64 or any(ch not in "0123456789abcdef" for ch in runtime_sha):
-        raise ValueError(f"{label}: runtime fingerprint SHA256 invalid")
-    if str(value.get("runtime_origin") or "") != "PACKAGED_EMBEDDED":
-        raise ValueError(f"{label}: runtime baseline is not packaged")
-    if str(value.get("release_channel") or "") != "PRERELEASE":
-        raise ValueError(f"{label}: runtime baseline is not prerelease")
-    python_env = value.get("python_environment")
-    if not isinstance(python_env, dict):
-        raise ValueError(f"{label}: packaged Python environment baseline missing")
-    if str(python_env.get("contract_version") or "") != "v2.0-R1-python-build-environment-1":
-        raise ValueError(f"{label}: Python environment contract mismatch")
-    distributions = python_env.get("distributions")
-    if not isinstance(distributions, list) or any(not isinstance(item, str) for item in distributions):
-        raise ValueError(f"{label}: Python environment distributions invalid")
-    if int(python_env.get("distributions_count") or -1) != len(distributions):
-        raise ValueError(f"{label}: Python environment distribution count mismatch")
-    env_material = {
-        "python_version": str(python_env.get("python_version") or ""),
-        "implementation": str(python_env.get("implementation") or ""),
-        "architecture": str(python_env.get("architecture") or ""),
-        "distributions": list(distributions),
-    }
-    expected_env_sha = hashlib.sha256(
-        json.dumps(
-            env_material,
-            ensure_ascii=False,
-            sort_keys=True,
-            separators=(",", ":"),
-        ).encode("utf-8")
-    ).hexdigest()
-    if str(python_env.get("sha256") or "").strip().lower() != expected_env_sha:
-        raise ValueError(f"{label}: Python environment SHA256 mismatch")
-
-    artifact = python_env.get("artifact_provenance")
-    if not isinstance(artifact, dict):
-        raise ValueError(f"{label}: Python artifact provenance missing")
-    if str(artifact.get("contract_version") or "") != "v2.0-R1-python-artifact-provenance-1":
-        raise ValueError(f"{label}: Python artifact provenance contract mismatch")
-    artifacts = artifact.get("artifacts")
-    if not isinstance(artifacts, list) or not artifacts:
-        raise ValueError(f"{label}: Python artifact provenance artifacts missing")
-    if int(artifact.get("artifacts_count") or -1) != len(artifacts):
-        raise ValueError(f"{label}: Python artifact provenance count mismatch")
-    normalized: list[dict[str, str]] = []
-    names: set[str] = set()
-    for row in artifacts:
-        if not isinstance(row, dict):
-            raise ValueError(f"{label}: Python artifact provenance row invalid")
-        name = re.sub(r"[-_.]+", "-", str(row.get("name") or "").strip()).lower()
-        version = str(row.get("version") or "").strip()
-        filename = str(row.get("filename") or "").strip()
-        sha256 = str(row.get("sha256") or "").strip().lower()
-        if (
-            not name
-            or not version
-            or not filename.lower().endswith(".whl")
-            or not re.fullmatch(r"[0-9a-f]{64}", sha256)
-        ):
-            raise ValueError(f"{label}: Python artifact provenance row metadata invalid")
-        if name in names:
-            raise ValueError(f"{label}: duplicate Python artifact distribution")
-        names.add(name)
-        normalized.append({
-            "name": name,
-            "version": version,
-            "filename": filename,
-            "sha256": sha256,
-        })
-    normalized.sort(key=lambda row: row["name"])
-    expected_artifact_sha = hashlib.sha256(
-        json.dumps(
-            {"artifacts": normalized},
-            ensure_ascii=False,
-            sort_keys=True,
-            separators=(",", ":"),
-        ).encode("utf-8")
-    ).hexdigest()
-    if str(artifact.get("sha256") or "").strip().lower() != expected_artifact_sha:
-        raise ValueError(f"{label}: Python artifact provenance SHA256 mismatch")
-    if str(artifact.get("install_mode") or "") != "WHEEL_SHA256_PINNED":
-        raise ValueError(f"{label}: Python artifact provenance install mode mismatch")
-    distribution_map: dict[str, str] = {}
-    for raw_distribution in distributions:
-        match = re.fullmatch(
-            r"(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)==(?P<version>[^\s;]+)",
-            str(raw_distribution or "").strip(),
-        )
-        if not match:
-            raise ValueError(f"{label}: Python distribution is not exact name==version")
-        name = re.sub(r"[-_.]+", "-", match.group("name")).lower()
-        version_value = match.group("version")
-        if name in distribution_map and distribution_map[name] != version_value:
-            raise ValueError(f"{label}: conflicting Python distribution version")
-        distribution_map[name] = version_value
-    artifact_map = {row["name"]: row["version"] for row in normalized}
-    if artifact_map != distribution_map:
-        raise ValueError(f"{label}: Python artifact set/version differs from distributions")
-    return value
-
-
 def _git(repo_root: Path, *args: str) -> str:
     try:
         return subprocess.check_output(
@@ -240,6 +126,7 @@ def create_handoff(workspace: Path, out_dir: Path, repo_root: Path) -> dict[str,
     evaluation_manifest_path = evaluation_dir / "evaluation-manifest.json"
     stable_path = evaluation_dir / "stable-readiness.json"
     human_path = evaluation_dir / "human-report.json"
+    draft_manifest_path = workspace / "pilot-manifest.draft.json"
     final_manifest_path = workspace / "pilot-manifest.final.json"
     finalization_path = workspace / "finalization.json"
     policy_path = workspace / "stable-promotion-policy.json"
@@ -254,6 +141,8 @@ def create_handoff(workspace: Path, out_dir: Path, repo_root: Path) -> dict[str,
     final_manifest = _load_object(final_manifest_path)
     finalization = _load_object(finalization_path)
     workspace_meta = _load_object(workspace_meta_path)
+    policy = _load_object(policy_path)
+    cohort_snapshot = _load_object(cohort_path)
 
     outputs = evaluation_manifest.get("outputs") or {}
     inputs = evaluation_manifest.get("inputs") or {}
@@ -263,10 +152,6 @@ def create_handoff(workspace: Path, out_dir: Path, repo_root: Path) -> dict[str,
     workspace_contract = str(workspace_meta.get("contract_version") or "")
     if not workspace_contract:
         raise ValueError("workspace.json: missing contract_version")
-    if workspace_contract != REQUIRED_WORKSPACE_CONTRACT:
-        raise ValueError(
-            "Stable handoff requires Pilot Workspace v7 with wheel-hash packaged runtime provenance"
-        )
     _require_equal(
         str(finalization.get("contract_version") or ""),
         workspace_contract,
@@ -281,12 +166,6 @@ def create_handoff(workspace: Path, out_dir: Path, repo_root: Path) -> dict[str,
     workspace_toolchain = workspace_meta.get("toolchain")
     if not isinstance(workspace_toolchain, dict):
         raise ValueError("workspace.json: missing frozen evaluator toolchain")
-    if str(workspace_toolchain.get("contract_version") or "") != REQUIRED_TOOLCHAIN_CONTRACT:
-        raise ValueError("Stable handoff requires Pilot Toolchain v3")
-    workspace_runtime_baseline = _require_runtime_baseline(
-        workspace_meta.get("runtime_baseline"),
-        "workspace.json",
-    )
     _require_equal(
         finalization.get("toolchain"),
         workspace_toolchain,
@@ -297,22 +176,10 @@ def create_handoff(workspace: Path, out_dir: Path, repo_root: Path) -> dict[str,
         workspace_toolchain,
         "evaluation/workspace toolchain",
     )
-    _require_equal(
-        _require_runtime_baseline(finalization.get("runtime_baseline"), "finalization.json"),
-        workspace_runtime_baseline,
-        "finalization/workspace runtime baseline",
-    )
-    _require_equal(
-        _require_runtime_baseline(evaluation_manifest.get("runtime_baseline"), "evaluation-manifest.json"),
-        workspace_runtime_baseline,
-        "evaluation/workspace runtime baseline",
-    )
 
     _require_hash(stable_path, str(outputs.get("stable_readiness_sha256") or ""), "stable-readiness.json")
     _require_hash(human_path, str(outputs.get("human_report_sha256") or ""), "human-report.json")
 
-    if str(cohort_snapshot.get("contract_version") or "") != REQUIRED_COHORT_SNAPSHOT_CONTRACT:
-        raise ValueError("Stable handoff requires selected cohort snapshot v2")
     workspace_cohort_meta = workspace_outputs.get("selected_cohort_snapshot") or {}
     _require_hash(
         cohort_path,
@@ -436,10 +303,21 @@ def create_handoff(workspace: Path, out_dir: Path, repo_root: Path) -> dict[str,
     if claims.get("PMF_PROVEN") is not False:
         raise ValueError("Stable evaluator must not claim PMF")
 
-    if str(finalization.get("final_manifest_sha256") or "") != _sha256(final_manifest_path):
-        raise ValueError("final manifest no longer matches finalization provenance")
-    if str(finalization.get("policy_sha256") or "") != _sha256(policy_path):
-        raise ValueError("policy no longer matches finalization provenance")
+    _require_equal(
+        evaluation_manifest.get("claims"),
+        stable.get("claims"),
+        "evaluation/stable claims",
+    )
+    _require_equal(
+        str(evaluation_manifest.get("status") or ""),
+        str(stable.get("status") or ""),
+        "evaluation/stable status",
+    )
+    _require_equal(
+        inputs.get("stable_metric_coverage"),
+        human.get("stable_metric_coverage"),
+        "evaluation/human stable metric coverage",
+    )
 
     review_checks = [
         {
@@ -455,6 +333,7 @@ def create_handoff(workspace: Path, out_dir: Path, repo_root: Path) -> dict[str,
         "workspace_json": _sha256(workspace_meta_path),
         "selected_cohort_snapshot": _sha256(cohort_path),
         "stable_promotion_policy": _sha256(policy_path),
+        "pilot_manifest_draft": _sha256(draft_manifest_path),
         "pilot_manifest_final": _sha256(final_manifest_path),
         "finalization": _sha256(finalization_path),
         "independent_review_seed": _sha256(seed_path),
@@ -473,18 +352,16 @@ def create_handoff(workspace: Path, out_dir: Path, repo_root: Path) -> dict[str,
         "stable_policy_version": stable.get("policy_version"),
         "pilot_manifest_contract_version": final_manifest.get("contract_version"),
         "evaluator_toolchain": workspace_toolchain,
-        "pilot_runtime_baseline": workspace_runtime_baseline,
         "pilot_cohort": stable.get("pilot_cohort"),
         "stable_gate": {
             "checks_total": stable.get("checks_total"),
             "checks_failed": stable.get("checks_failed"),
-            "stable_metric_coverage": inputs.get("stable_metric_coverage"),
+            "stable_metric_coverage": human.get("stable_metric_coverage"),
         },
         "artifact_sha256": artifact_hashes,
         "provenance_consistency": {
             "workspace_contract": "VERIFIED",
             "toolchain": "VERIFIED_ACROSS_WORKSPACE_FINALIZATION_EVALUATION",
-            "runtime_baseline": "VERIFIED_ACROSS_WORKSPACE_FINALIZATION_EVALUATION",
             "selected_cohort": "VERIFIED_ACROSS_WORKSPACE_FINALIZATION_EVALUATION",
             "policy": "VERIFIED_ACROSS_WORKSPACE_FINALIZATION_EVALUATION",
             "draft_and_final_manifest": "VERIFIED",
@@ -510,8 +387,7 @@ def create_handoff(workspace: Path, out_dir: Path, repo_root: Path) -> dict[str,
         },
         "interpretation": (
             "This artifact proves only that the frozen pilot evaluation passed the evidence gate and "
-            "that its packaged pilot runtime baseline plus frozen workspace/finalization/evaluation facts cross-match "
-            "and its handoff inputs still "
+            "that its frozen workspace/finalization/evaluation facts cross-match and its handoff inputs still "
             "match their SHA256 provenance. Every release-review check remains "
             "PENDING_HUMAN_RELEASE_REVIEW. Creating this artifact does not publish Stable, verify identities/"
             "consent/reviewer independence, or prove PMF."

@@ -1,8 +1,8 @@
 # Chengzhu v2 Real Pilot Operator Runbook
 
-**Status**: POST-BETA.6 REAL-PILOT OPERATOR WORKFLOW · STABLE POLICY v7  
-**Public Beta**: v2.0.0-beta.6  
-**Published source/tag SHA**: `38a70b719b2d5b0c9e8273e6a908fed9229ab706`  
+**Status**: BETA.7 PUBLISHED · REAL-PILOT OPERATOR WORKFLOW · CURRENT SOURCE STABLE POLICY v8  
+**Public Beta**: v2.0.0-beta.7  
+**Published source/tag SHA**: `dc2188cd6b796b5dca9baf0eac2372da7be5bbf2`  
 **Stable v2**: NOT CLAIMED  
 **REAL_USER_VALIDATED**: FALSE  
 **PMF_PROVEN**: FALSE
@@ -15,7 +15,7 @@ It does not change any release or evidence claim by itself.
 
 The canonical participant-facing/runtime baseline for **new Stable-readiness pilots is now `v2.0.0-beta.10`**, published from exact source/tag SHA `a6a673326f64e1b6b78e06992e1e2a196bab9076`.
 
-The participant-facing/runtime product may use the published `v2.0.0-beta.6` Windows prerelease. beta.6 itself is immutable and packages Stable Policy v6. The **current operator source** applies post-beta.6 Stable Policy v7, which keeps all beta.6 quality thresholds/floors but requires each longitudinal Space to bind to exactly one pseudonymous user_ref. This runbook represents an operator workflow, not ordinary participant-facing Conversation UI, and its availability does not turn structurally selectable Sessions into authorized real use.
+The currently published participant-facing/runtime product is `v2.0.0-beta.7`, which packages Stable Policy v7. **Post-publication audit found a material independent-review selection-bias gap in Policy v7. Therefore beta.7 remains valid for engineering/product dogfood, but it must not be the baseline for a new Stable-readiness evidence workspace.** Current source freezes Stable Policy v8, which requires complete frozen Stable metric population coverage across self-report, independent-review, and metrics that allow either source. Historical v7 workspaces remain historical evidence and must not be rewritten; create a fresh v8 workspace for Stable review. This runbook represents an operator workflow, not ordinary participant-facing Conversation UI, and its availability does not turn structurally selectable Sessions into authorized real use.
 
 Required launch profiles:
 
@@ -102,7 +102,7 @@ python scripts/v2_conversation_pilot_workspace.py init \
 
 The command creates a new directory and refuses to overwrite an existing one.
 
-Policy is frozen into each workspace. A workspace initialized under policy v6 remains historical v6 evidence; do **not** edit its frozen policy to v7. After this post-beta.6 correction, create a fresh workspace under current source so `stable-promotion-policy.json` freezes policy v7 and the same-user Space binding is auditable from initialization onward.
+Policy is frozen into each workspace. Historical v6/v7 workspaces remain historical evidence; do **not** edit their frozen policy in place. For a new Stable-readiness pilot, create a fresh workspace using current Policy v8 source (or a later prerelease that explicitly packages v8) so both same-user Space binding and complete Stable metric population coverage are frozen from initialization onward.
 
 Expected files:
 
@@ -154,9 +154,11 @@ The reviewer must **not** change or invent any frozen seed provenance. In partic
 
 At `evaluate`, Chengzhu re-verifies the byte hash of `independent-review.seed.jsonl`, binds every independent-review row to the exact frozen `(session_id, kind, event_id)` seed row, and compares every non-human field. An invented event, altered prediction, altered runtime origin, unknown extra field, changed profile/Space, or edited source provenance fails closed before aggregation.
 
+Policy v8 additionally computes the complete Stable-eligible event×metric population from that frozen seed **before** inspecting labels. Every eligible event must be covered by at least one label source already allowed for that metric. This applies to independent-review metrics, self-report-only metrics, and metrics allowing either source. Do not stop labeling when a favorable subset reaches `min_n`; omitted rows, null required fields, or disallowed sources make Stable readiness `NO_GO`.
+
 The seed is not evidence until reviewed, and a reviewer file is not accepted merely because its Session belongs to the authorized cohort.
 
-Stable Policy v7 preserves the v6 sample-unit rule:
+Stable Policy v8 preserves the v7 cohort/sample-unit rules and adds complete frozen Stable metric coverage:
 
 ```text
 min_n = unique product event × metric observations
@@ -230,7 +232,7 @@ explicit local self-report
 +
 independent human review
 → human-label report
-→ frozen Stable policy v7
+→ frozen Stable policy v8
 → stable-readiness report
 ```
 
@@ -378,8 +380,8 @@ PILOT_EVIDENCE_CAPTURE_RUNTIME = TRUE
 AUTHORIZED_PILOT_MANIFEST_BUILDER = TRUE
 PILOT_WORKSPACE_ORCHESTRATOR = AVAILABLE
 PILOT_SESSION_INVENTORY = PRIVACY_MINIMIZED
-PUBLIC_BETA_PACKAGED_STABLE_POLICY = v2.0-R1-stable-promotion-6
-CURRENT_OPERATOR_STABLE_POLICY = v2.0-R1-stable-promotion-7
+PUBLIC_BETA_PACKAGED_STABLE_POLICY = v2.0-R1-stable-promotion-7
+CURRENT_OPERATOR_STABLE_POLICY = v2.0-R1-stable-promotion-8
 PRODUCT_VALIDATION_INFRA_COMPLETE = TRUE
 PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW = FALSE
 V2_STABLE_RELEASE = FALSE

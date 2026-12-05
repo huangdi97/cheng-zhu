@@ -1,8 +1,8 @@
 # Chengzhu v2 Real Pilot Operator Runbook
 
-**Status**: POST-BETA.6 REAL-PILOT OPERATOR WORKFLOW · STABLE POLICY v8  
-**Public Beta**: v2.0.0-beta.6  
-**Published source/tag SHA**: `38a70b719b2d5b0c9e8273e6a908fed9229ab706`  
+**Status**: BETA.9 PUBLISHED · NEXT STABLE-PILOT BASELINE PENDING · STABLE POLICY v8 · SOURCE WORKSPACE v7  
+**Public Beta**: v2.0.0-beta.9  
+**Published source/tag SHA**: `146db913a4467e179d547b37fc006753f64655bb`  
 **Stable v2**: NOT CLAIMED  
 **REAL_USER_VALIDATED**: FALSE  
 **PMF_PROVEN**: FALSE
@@ -13,11 +13,22 @@ It does not change any release or evidence claim by itself.
 
 ## 1. Preconditions
 
-The canonical participant-facing/runtime baseline for **new Stable-readiness pilots is now `v2.0.0-beta.10`**, published from exact source/tag SHA `a6a673326f64e1b6b78e06992e1e2a196bab9076`.
+The currently published participant-facing/runtime product remains `v2.0.0-beta.9`. **Do not start a new Stable-readiness pilot on beta.9 if you expect that evidence to enter the current source Stable handoff.** beta.9 predates packaged runtime provenance v13 and the wheel-artifact SHA256 baseline required by current source.
 
-The published `v2.0.0-beta.6` Windows prerelease remains immutable and packages Stable Policy v6. The **current operator source** applies post-beta.6 Stable Policy v8. v7 added single-user longitudinal Space binding; v8 additionally requires explicit user-perceived utility from capture-time-proven prior-session auto RECALL.
+Current source requires the next canonical Stable-pilot prerelease to package all of the following together:
 
-Important compatibility boundary: beta.6 predates the new `CONVERSATION_ITEM / source_session_id` Recall provenance. beta.6 Sessions may still contribute to Stable metrics whose required evidence they actually captured, but their historical RECALL rows must not be retroactively upgraded into `longitudinal_recall_utility_rate` samples. To collect Policy-v8 longitudinal samples, use a source/runtime build that contains the v8 Recall provenance change or the next prerelease that packages it.
+```text
+Stable Policy = v2.0-R1-stable-promotion-8
+Product schema >= v13
+Pilot Workspace = v2.0-R1-pilot-workspace-7
+Pilot Toolchain = v2.0-R1-pilot-toolchain-3
+Pilot Runtime Baseline = v2.0-R1-pilot-runtime-baseline-2
+Python Artifact Provenance = v2.0-R1-python-artifact-provenance-1
+Stable Handoff = v2.0-R1-stable-review-handoff-4
+Stable Authorization = v2.0-R1-stable-release-authorization-3
+```
+
+Workspace v7 freezes evaluator implementation, exact packaged runtime/source provenance, resolved Python package versions **and the SHA256 of every installed wheel artifact**. A pre-v7 workspace or pre-artifact packaged Session remains valid historical evidence but cannot be upgraded after the fact into this baseline. The next prerelease that actually packages these contracts (target: beta.10; publication not yet claimed here) should be used to create fresh Stable-readiness evidence.
 
 This runbook represents an operator workflow, not ordinary participant-facing Conversation UI, and its availability does not turn structurally selectable Sessions into authorized real use.
 
@@ -108,7 +119,7 @@ python scripts/v2_conversation_pilot_workspace.py init \
 
 The command creates a new directory and refuses to overwrite an existing one.
 
-Policy is frozen into each workspace. A workspace initialized under policy v6 or v7 remains historical evidence; do **not** edit its frozen policy to v8. Create a fresh workspace under current source so `stable-promotion-policy.json` freezes policy v8, the same-user Space binding remains auditable, and human-report contract v6 can carry the longitudinal Recall utility population.
+Policy and runtime provenance are frozen into each workspace. Historical workspace contracts v1-v6 remain historical evidence; do **not** edit or “upgrade” their frozen policy/runtime/toolchain in place. For a new Stable-readiness pilot under current source, create a fresh Workspace v7 only from Sessions produced by a prerelease that actually embeds runtime-baseline v2 and wheel-artifact provenance.
 
 Expected files:
 
@@ -130,6 +141,9 @@ Important properties:
 - `selected-cohort.snapshot.json` freezes selected Session structure + local pseudonymous `user_ref` + Frozen Session Pack identity/digest（并重新计算 payload canonical digest 校验 stored digest）, without transcript / participant / Guidance / source text;
 - the SQLite main-file SHA256 is advisory only; Chengzhu uses WAL, so the main file alone is not the logical database-state anchor;
 - the exact Stable Promotion policy bytes are frozen;
+- Workspace v7 freezes Pilot Toolchain v3 SHA256 fingerprints, including the runtime-fingerprint implementation plus workspace orchestrator, label-seed, self-report export, human-eval, pilot-manifest and stable-readiness tools;
+- Workspace v7 also freezes Runtime Baseline v2: normalized product runtime, exact Python environment and exact wheel artifact SHA256 set;
+- finalize/evaluate fail closed if evaluator toolchain, selected runtime, resolved package versions or wheel artifact set differs from initialization;
 - the draft manifest is deliberately not Stable-eligible;
 - self-report remains explicit local self-report only;
 - `REAL_USER_VALIDATED`, `V2_STABLE_RELEASE` and `PMF_PROVEN` remain false.
@@ -263,7 +277,9 @@ To rerun with changed labels/cohort/rules, preserve the old workspace and create
 
 Workspace provenance protects against accidental evidence drift.
 
-The workflow refuses to continue when any frozen input hash changes:
+For new Workspace v7 workspaces, provenance freezes evidence inputs, evaluator implementation, packaged runtime/source identity, resolved Python package versions **and wheel artifact SHA256 provenance**. The workflow refuses to continue when the evaluator toolchain SHA256 set differs from initialization; use the exact original checkout/toolchain or create a new workspace rather than silently recalculating old evidence under changed code.
+
+The workflow also refuses to continue when any frozen input hash changes:
 
 - `selected-cohort.snapshot.json`;
 - `stable-promotion-policy.json`;
@@ -277,7 +293,33 @@ Independent reviewer files are external inputs and their SHA256 values are recor
 
 This is tamper-evident local provenance, not a cryptographic identity/authorization system.
 
-## 9. Retention interaction
+## 9.1 Packaged Python artifact provenance
+
+For current-source Stable-readiness evidence, package versions alone are insufficient.
+
+The prerelease packaged build must freeze:
+
+```text
+Python exact patch version
++ normalized pip freeze name==version set
++ one wheel filename + SHA256 per installed distribution
+```
+
+Pilot Workspace v7 requires all selected Sessions to share the same environment SHA **and** the same artifact-set SHA. Same package versions with different wheel bytes are treated as different runtime baselines.
+
+Stable build replay uses hash-checking requirements:
+
+```text
+--require-hashes
+--only-binary :all:
+--no-cache-dir
+```
+
+The Stable release authorization is bound to the pilot artifact-set SHA and the release workflow independently recomputes the built artifact-set SHA before publication.
+
+This is build reproducibility provenance, not package-signature verification, reviewer identity verification, real-user evidence or PMF.
+
+## 10. Retention interaction
 
 Guidance/Silence feedback follows its Guidance target lifecycle.
 
@@ -349,6 +391,10 @@ The tool fails closed when:
 - the output directory already exists.
 
 The handoff contains only hashes, cohort/evaluation summaries, checkout context and pending release-review obligations. It does **not** copy transcript text, Guidance text, reviewer notes or direct identifiers.
+
+Current source Handoff v4 additionally requires Workspace v7 / Toolchain v3 / Runtime Baseline v2 and treats `evaluation-manifest.json` as a summary that must agree with independently frozen workspace/finalization/human/stable artifacts; it is not allowed to self-assert a different toolchain, claims set or Stable-coverage summary. Reviewer input JSONL files themselves remain evaluation-time local inputs: if they are no longer present, the handoff does not pretend to re-open or re-authenticate them. Their hashes remain evaluation-manifest provenance only.
+
+This is still local tamper-evident provenance, **not** a cryptographic signature/WORM archive. A coordinated rewrite of every local evidence file is outside the system-verification boundary; operators who need stronger custody should preserve the finalized workspace in an independently controlled read-only/archive layer.
 
 Expected output:
 

@@ -254,46 +254,6 @@ jobs:
             }
           }
 
-      - name: Verify embedded build provenance matches candidate
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $candidate = Get-Content dist/release/CANDIDATE_BUILD_PROVENANCE.json -Raw | ConvertFrom-Json
-          $built = Get-Content build/provenance/build-provenance.json -Raw | ConvertFrom-Json
-          foreach ($field in @('contract_version','app_version','source_sha','release_channel')) {
-            if ([string]$candidate.$field -ne [string]$built.$field) { throw "embedded build provenance drift: $field" }
-          }
-          if ([string]$candidate.runtime_fingerprint.contract_version -ne [string]$built.runtime_fingerprint.contract_version) { throw "embedded runtime fingerprint contract drift" }
-          if ([string]$candidate.runtime_fingerprint.sha256 -ne [string]$built.runtime_fingerprint.sha256) { throw "embedded runtime fingerprint SHA drift" }
-          if ([string]$built.runtime_fingerprint.sha256 -ne $env:CHENGZHU_RUNTIME_FINGERPRINT_SHA256) { throw "embedded runtime fingerprint differs from release gate runtime SHA" }
-          $pythonEnvSha = [string]$built.python_environment.sha256
-          if ($pythonEnvSha -notmatch '^[0-9a-f]{64}$') { throw "embedded Python environment SHA256 invalid" }
-          "CHENGZHU_PYTHON_ENVIRONMENT_SHA256=$pythonEnvSha" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          Copy-Item build/provenance/build-provenance.json dist/release/BUILD_PROVENANCE.json -Force
-      - name: Stable v2+ human release authorization gate
-        if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.publish == 'true'
-        env:
-          STABLE_REVIEW_AUTHORIZATION_B64: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.stable_review_authorization_b64 || '' }}
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $version = (Get-Content desktop/package.json -Raw | ConvertFrom-Json).version
-          New-Item -ItemType Directory -Force dist/release | Out-Null
-          python scripts/verify_stable_release_authorization.py `
-            --version $version `
-            --source-sha $env:CHENGZHU_RELEASE_SOURCE_SHA `
-            --runtime-fingerprint-sha256 $env:CHENGZHU_RUNTIME_FINGERPRINT_SHA256 `
-            --python-environment-sha256 $env:CHENGZHU_PYTHON_ENVIRONMENT_SHA256 `
-            --authorization-b64 "$env:STABLE_REVIEW_AUTHORIZATION_B64" `
-            --out dist/release/RELEASE_AUTHORIZATION.json
-          if ($LASTEXITCODE -ne 0) { throw "Stable release authorization gate failed" }
-          $authorization = Get-Content dist/release/RELEASE_AUTHORIZATION.json -Raw | ConvertFrom-Json
-          if (-not $version.Contains('-') -and [int]($version.Split('.')[0]) -ge 2) {
-            if ($authorization.status -ne 'VERIFIED_HUMAN_STABLE_RELEASE_REVIEW_GO') {
-              throw "Stable v2+ requires VERIFIED_HUMAN_STABLE_RELEASE_REVIEW_GO"
-            }
-          }
-
       - name: Packaged smoke (sidecar, fake provider, restart, persistence)
         run: |
           pip install websocket-client

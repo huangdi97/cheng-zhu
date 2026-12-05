@@ -720,13 +720,128 @@ test.describe('@visual v2 Studio surfaces', () => {
     await page.goto('/#/goals')
     await expect(page.getByRole('heading', { name: '求职目标', exact: true })).toBeVisible()
     await expectInterviewStudioNav(page)
-    await page.waitForTimeout(500)
-    await expect(page).toHaveScreenshot('goals.png', {
-      fullPage: false,
-      timeout: 30_000,
-      maxDiffPixels: UI_V2_R1_DIFF_BUDGET.goals.pixels,
-      maxDiffPixelRatio: UI_V2_R1_DIFF_BUDGET.goals.ratio,
-    })
+    await page.waitForTimeout(250)
+    await expect(page).toHaveScreenshot('goals.png', SNAPSHOT)
+  })
+
+  test('Goal Room — overview', async ({ page }) => {
+    await page.goto(`/#/goals/${GOAL_ID}`)
+    await expect(page.getByTestId('goal-room')).toBeVisible()
+    const tabs = page.getByRole('tablist', { name: '目标视图' })
+    await expect(tabs.getByRole('tab', { name: '概览' })).toBeVisible()
+    await expect(tabs.getByRole('tab', { name: '准备' })).toBeVisible()
+    await expect(tabs.getByRole('tab', { name: /会话/ })).toBeVisible()
+    await expect(tabs.getByRole('tab', { name: '录用' })).toHaveCount(0)
+    await page.waitForTimeout(250)
+    await expect(page).toHaveScreenshot('goal-room-overview.png', SNAPSHOT)
+  })
+
+  test('Reflection — evidence first', async ({ page }) => {
+    await page.goto('/#/reflection/review/902')
+    await expect(page.getByTestId('reflection-page')).toBeVisible()
+    await expect(page.getByText('这场复盘的重点')).toBeVisible()
+    await expect(page.getByText('把“为什么这样设计”提前到答案第一句').first()).toBeVisible()
+    await page.waitForTimeout(250)
+    await expect(page).toHaveScreenshot('reflection.png', SNAPSHOT)
+  })
+
+
+  test('Practice setup — focused Goal', async ({ page }) => {
+    await page.goto(`/#/practice?goal=${GOAL_ID}`)
+    await expect(page.getByTestId('practice-setup')).toBeVisible()
+    await expect(page.getByText('把 AI 产品判断讲到可验证', { exact: true })).toBeVisible()
+    await expect(page.getByText('产品负责人', { exact: true })).toBeVisible()
+    await expect(page.getByTestId('practice-start')).toBeVisible()
+    await expect(page.getByTestId('practice-start')).toBeInViewport()
+    await expectInterviewStudioNav(page)
+    await page.waitForTimeout(250)
+    await expect(page).toHaveScreenshot('practice-setup.png', SNAPSHOT)
+  })
+
+  test('History — mixed real and practice sessions', async ({ page }) => {
+    await page.goto('/#/history')
+    await expect(page.getByTestId('history-page')).toBeVisible()
+    await expect(page.getByText('真实面试 · 产品 / Case · 字节跳动 · AI 产品经理')).toBeVisible()
+    await expect(page.getByText('引导练习 · 产品 / Case · 字节跳动 · AI 产品经理')).toBeVisible()
+    await expectInterviewStudioNav(page)
+    await page.waitForTimeout(250)
+    await expect(page).toHaveScreenshot('history.png', SNAPSHOT)
+  })
+
+  test('My Chengzhu — overview', async ({ page }) => {
+    await page.goto('/#/me')
+    await expect(page.getByRole('heading', { name: '我的成竹', exact: true })).toBeVisible()
+    await expect(page.getByTestId('my-overview')).toBeVisible()
+    const overview = page.getByTestId('my-overview')
+    await expect(overview.getByText('有直接证据', { exact: true })).toBeVisible()
+    await expect(overview.getByText('Stories', { exact: true })).toBeVisible()
+    await expectInterviewStudioNav(page)
+    await page.waitForTimeout(250)
+    await expect(page).toHaveScreenshot('me-overview.png', SNAPSHOT)
+  })
+
+
+  test('Library — project material boundaries', async ({ page }) => {
+    await page.goto('/#/library/materials')
+    await expect(page.getByTestId('library-page')).toBeVisible()
+    await expect(page.getByText('项目资料先决定“怎么被使用”')).toBeVisible()
+    await expect(page.getByText('WenNian 产品设计与上线记录')).toBeVisible()
+    await expect(page.getByText('Agent 评测方法与指标参考')).toBeVisible()
+    await page.waitForTimeout(250)
+    await expect(page).toHaveScreenshot('library-materials.png', SNAPSHOT)
+  })
+
+  test('Stories — reusable personal evidence', async ({ page }) => {
+    await page.goto('/#/me/stories')
+    await expect(page.getByRole('heading', { name: '我的成竹', exact: true })).toBeVisible()
+    await expect(page.getByText('2 / 10')).toBeVisible()
+    await expect(page.getByText('从错误方向切回最小可验证产品')).toBeVisible()
+    await expect(page.getByTestId('story-builder')).toBeVisible()
+    await expectInterviewStudioNav(page)
+    await page.waitForTimeout(250)
+    await expect(page).toHaveScreenshot('me-stories.png', SNAPSHOT)
+  })
+
+  test('Settings — decision-first general', async ({ page }) => {
+    await page.goto('/#/settings/general')
+    await expect(page.getByTestId('settings-page')).toBeVisible()
+    await expect(page.getByRole('heading', { name: '常用偏好', exact: true })).toBeVisible()
+    await expect(page.getByText('外观、回答呈现和常用运行偏好。')).toBeVisible()
+    await expectInterviewStudioNav(page)
+    await page.waitForTimeout(250)
+    await expect(page).toHaveScreenshot('settings-general.png', SNAPSHOT)
+  })
+
+
+  // R5 extends the frozen UI v2 acceptance set with evidence, reference, and practice-source boundaries.
+  test('My Chengzhu — reusable skill evidence', async ({ page }) => {
+    await page.goto('/#/me/skills')
+    await expect(page.getByRole('heading', { name: '我的成竹', exact: true })).toBeVisible()
+    await expect(page.getByTestId('skills-library')).toBeVisible()
+    await expect(page.getByText('确认的是“我确实做过什么”')).toBeVisible()
+    await expect(page.getByText('PDIG / DepMap')).toBeVisible()
+    await expectInterviewStudioNav(page)
+    await page.waitForTimeout(250)
+    await expect(page).toHaveScreenshot('me-skills.png', SNAPSHOT)
+  })
+
+  test('Library — knowledge reference boundary', async ({ page }) => {
+    await page.goto('/#/library/knowledge')
+    await expect(page.getByTestId('library-page')).toBeVisible()
+    await expect(page.getByText('只作为技术参考，不作为你的经历')).toBeVisible()
+    await expect(page.getByText('已启用', { exact: true })).toBeVisible()
+    await page.waitForTimeout(250)
+    await expect(page).toHaveScreenshot('library-knowledge.png', SNAPSHOT)
+  })
+
+  test('Library — question banks as practice sources', async ({ page }) => {
+    await page.goto('/#/library/banks')
+    await expect(page.getByTestId('library-page')).toBeVisible()
+    await expect(page.getByText('题库是练习来源，不是“答案库”')).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'AI 产品经理 · 常见问题' })).toBeVisible()
+    await expect(page.getByText('你会怎么判断一个 AI 功能是否真的值得上线？')).toBeVisible()
+    await page.waitForTimeout(250)
+    await expect(page).toHaveScreenshot('library-banks.png', SNAPSHOT)
   })
 
   test('Person resume workspace', async ({ page }) => {

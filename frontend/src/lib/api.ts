@@ -433,7 +433,6 @@ export type LocalAsrPackState = 'idle' | 'downloading' | 'installing' | 'ready' 
 export type LocalAsrPackPhase = 'wheels' | 'model' | null
 
 export interface LocalAsrPackStatus {
-  schema: number
   pack_version: string
   /** 组件的绝对安装路径，仅用于展示。 */
   install_dir: string
@@ -444,10 +443,9 @@ export interface LocalAsrPackStatus {
   installed: boolean
   /** 运行时此刻能否被真正 import。 */
   importable: boolean
-  installed_at: string | null
+  /** 安装完成时写入 pack.json 的文件数与字节数，展示用。 */
   installed_files: number | null
   installed_bytes: number | null
-  needs_download: boolean
   /** 需要下载的 wheel 数量。 */
   wheels: number
   /** 需要下载的总字节数。 */
@@ -455,7 +453,6 @@ export interface LocalAsrPackStatus {
   /** 当前配置的 Whisper 模型名。 */
   model: string
   model_present: boolean
-  models_cached: string[]
   state: LocalAsrPackState
   phase: LocalAsrPackPhase
   /** 当前阶段的进度，0..1。 */
@@ -465,25 +462,6 @@ export interface LocalAsrPackStatus {
   files_done: number
   files_total: number
   error: string | null
-}
-
-/** GET /api/stt/local-pack：组件是否已安装、当前进度和最近一次错误。 */
-export function getLocalAsrPack(): Promise<LocalAsrPackStatus> {
-  return request<LocalAsrPackStatus>('/api/stt/local-pack')
-}
-
-/** POST /api/stt/local-pack/install：后台开始下载安装，立即返回当前状态。 */
-export function installLocalAsrPack(model?: string): Promise<LocalAsrPackStatus> {
-  const trimmed = (model ?? '').trim()
-  return request<LocalAsrPackStatus>('/api/stt/local-pack/install', {
-    method: 'POST',
-    body: JSON.stringify(trimmed ? { model: trimmed } : {}),
-  })
-}
-
-/** POST /api/stt/local-pack/uninstall：删除已下载的组件与模型缓存。 */
-export function uninstallLocalAsrPack(): Promise<LocalAsrPackStatus> {
-  return request<LocalAsrPackStatus>('/api/stt/local-pack/uninstall', { method: 'POST', body: '{}' })
 }
 
 export const api = {
@@ -637,9 +615,17 @@ export const api = {
   askFromServerScreens: (images: string[]) =>
     request('/api/ask-from-server-screens', { method: 'POST', body: JSON.stringify({ images }) }),
   getSttStatus: () => request('/api/stt/status'),
-  getLocalAsrPack,
-  installLocalAsrPack,
-  uninstallLocalAsrPack,
+  // 本地语音识别组件：状态 / 后台安装 / 卸载，三者返回同一份状态。
+  getLocalAsrPack: () => request<LocalAsrPackStatus>('/api/stt/local-pack'),
+  installLocalAsrPack: (model?: string) => {
+    const trimmed = (model ?? '').trim()
+    return request<LocalAsrPackStatus>('/api/stt/local-pack/install', {
+      method: 'POST',
+      body: JSON.stringify(trimmed ? { model: trimmed } : {}),
+    })
+  },
+  uninstallLocalAsrPack: () =>
+    request<LocalAsrPackStatus>('/api/stt/local-pack/uninstall', { method: 'POST', body: '{}' }),
   askFromServerScreenRegion: (region: { left: number; top: number; width: number; height: number }) =>
     request('/api/ask-from-server-screen-region', { method: 'POST', body: JSON.stringify(region) }),
   checkModelsHealth: () => request('/api/models/health', { method: 'POST' }),

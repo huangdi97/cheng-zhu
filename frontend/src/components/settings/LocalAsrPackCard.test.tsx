@@ -16,22 +16,18 @@ vi.mock('@/lib/api', () => ({
 
 function makeStatus(overrides: Partial<LocalAsrPackStatus> = {}): LocalAsrPackStatus {
   return {
-    schema: 1,
     pack_version: 'v1',
     install_dir: 'C:\\Users\\demo\\AppData\\Roaming\\chengzhu\\stt-pack',
     models_dir: 'C:\\Users\\demo\\AppData\\Roaming\\chengzhu\\stt-pack\\models',
     bundled: false,
     installed: false,
     importable: false,
-    installed_at: null,
     installed_files: null,
     installed_bytes: null,
-    needs_download: true,
-    wheels: 24,
+    wheels: 17,
     pack_bytes: 91_000_000,
     model: 'base',
     model_present: false,
-    models_cached: [],
     state: 'idle',
     phase: null,
     progress: 0,
@@ -47,10 +43,8 @@ function makeStatus(overrides: Partial<LocalAsrPackStatus> = {}): LocalAsrPackSt
 const READY: LocalAsrPackStatus = makeStatus({
   installed: true,
   importable: true,
-  installed_at: '2025-01-01T00:00:00Z',
   installed_files: 24,
   installed_bytes: 120_000_000,
-  needs_download: false,
   state: 'ready',
   model: 'base',
   model_present: true,
@@ -70,7 +64,7 @@ describe('LocalAsrPackCard', () => {
 
   it('renders nothing when the installer already bundles the runtime', async () => {
     apiMock.getLocalAsrPack.mockResolvedValue(
-      makeStatus({ bundled: true, installed: true, importable: true, needs_download: false, state: 'ready' }),
+      makeStatus({ bundled: true, installed: true, importable: true, state: 'ready' }),
     )
 
     render(<LocalAsrPackCard />)
@@ -89,7 +83,7 @@ describe('LocalAsrPackCard', () => {
     render(<LocalAsrPackCard model="base" />)
 
     const primary = await screen.findByRole('button', { name: '下载并安装（约 86.8 MB）' })
-    expect(screen.getByText(/24 个组件文件/)).toBeInTheDocument()
+    expect(screen.getByText(/17 个组件文件/)).toBeInTheDocument()
     expect(screen.getByText(/需要联网下载，组件会写入应用的用户数据目录/)).toBeInTheDocument()
     expect(screen.getByTitle('C:\\Users\\demo\\AppData\\Roaming\\chengzhu\\stt-pack')).toBeInTheDocument()
 

@@ -18,8 +18,14 @@ PyAV + tokenizers/hf_xet）整块排除，sidecar 297.8 → 99.9 MB，安装包 
 
 一键下载的**不是**我们托管的某个 zip，而是 **PyPI 上固定版本的官方 wheel 清单**：
 
-- `backend/services/stt/asr_pack_manifest.py` 里写死 24 个 wheel 的 `(发行名, 版本, 文件名, URL,
-  SHA256, 字节数)`，版本与本机验证用的 `build/sidecar-venv` 完全一致（cp313 / win_amd64）；
+- `backend/services/stt/asr_pack_manifest.py` 里写死 17 个 wheel 的 `(发行名, 版本, 文件名, URL,
+  SHA256, 字节数)`（78,032,643 字节），版本与本机验证用的 `build/sidecar-venv` 完全一致（cp313 / win_amd64）；
+- 冻结运行时**已经自带**的发行包（numpy / packaging / PyYAML / anyio / click / idna /
+  typing-extensions / h11）不再放进 pack：后端启动时就把它们导入进 `sys.modules`，pack 里那份
+  只会被下载、校验、解包，然后永远不被 import（numpy 一个就 12.6 MB）。剔除前用
+  `pyi-archive_viewer -r -b <exe>` 对着真实产物核过，清单里的 `EXCLUDED_AS_ALREADY_BUNDLED`
+  与生成脚本的 `ALREADY_IN_THE_FROZEN_RUNTIME` 是同源记录；`verify_runtime()` 在装完后真实
+  import 五个原生模块，等于同时把「侧车是否仍提供这些包」验掉；
 - 清单由 `scripts/gen_asr_pack_manifest.py` 从 pip 自己的解析报告 + PyPI 元数据生成，
   不是手写，也不在运行时猜测；
 - 安装时逐个下载 → 校验大小 + SHA256 → 解包到 `<用户数据>/cache/asr-pack/v1/site-packages` →
@@ -47,13 +53,15 @@ PyAV + tokenizers/hf_xet）整块排除，sidecar 297.8 → 99.9 MB，安装包 
   没有重试就等于「一键安装看运气」）；
 - **zip 路径逃逸拒绝**（`../` 与绝对路径），wheel 的 `.data/purelib|platlib` 归位到 site-packages 根；
 - **卸载只在没人占用时成功**，否则明确提示「退出成竹后重试」，不静默半删。
+- **装完就真 import 一遍**（`verify_runtime()`）：numpy/ctranslate2/onnxruntime/av/faster_whisper
+  任一失败即报错，不把「下载完成」当成「可用」。
 
 ## 验证
 
 见 `reports/CHENGZHU_V2_RUNTIME_ACCEPTANCE.md` §8.6：
 
-- 单元测试 `backend/tests/test_asr_pack.py`（16 项，本地 HTTP 服务器喂假 wheel，不联网）；
-- 真实端到端：从 PyPI 下载 91.3 MB / 24 个 wheel，安装后 `faster_whisper.__file__` 落在 pack 目录内，
+- 单元测试 `backend/tests/test_asr_pack.py`（19 项，本地 HTTP 服务器喂假 wheel，不联网）；
+- 真实端到端：从 PyPI 下载 78.0 MB / 17 个 wheel，安装后 `faster_whisper.__file__` 落在 pack 目录内，
   用 pack 里的 ctranslate2 真实解码一段音频；
 - 前端 `LocalAsrPackCard.test.tsx`（6 项）+ `tsc -b` 通过。
 

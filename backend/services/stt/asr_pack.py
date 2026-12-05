@@ -88,12 +88,6 @@ def models_dir() -> str:
     return os.path.join(pack_root(), _MODELS)
 
 
-def _ensure_models_dir() -> str:
-    path = models_dir()
-    os.makedirs(path, exist_ok=True)
-    return path
-
-
 def _marker_path() -> str:
     return os.path.join(pack_root(), _MARKER)
 
@@ -143,6 +137,23 @@ def bundled() -> bool:
             origin = os.path.abspath(spec.origin) if spec and spec.origin else ""
         _bundled_probe = bool(origin) and not origin.startswith(site)
     return _bundled_probe
+
+
+#: Imported for real right after installing. ``numpy`` comes from the frozen
+#: bundle (see ``EXCLUDED_AS_ALREADY_BUNDLED``), so this doubles as a check that
+#: the sidecar still provides what the pack relies on.
+REQUIRED_MODULES = ("numpy", "ctranslate2", "onnxruntime", "av", "faster_whisper")
+
+
+def verify_runtime() -> list[str]:
+    """Import the runtime for real and report what failed (empty list = usable)."""
+    failures = []
+    for name in REQUIRED_MODULES:
+        try:
+            importlib.import_module(name)
+        except Exception as exc:  # noqa: BLE001 - reported, never raised here
+            failures.append(f"{name}: {exc.__class__.__name__}")
+    return failures
 
 
 def installed() -> bool:
@@ -218,10 +229,6 @@ def model_present(model: str = "") -> bool:
     return False
 
 
-def cached_models() -> list[str]:
-    return [name for name in manifest.MODELS if model_present(name)]
-
-
 def _default_model() -> str:
     try:
         from core.config import get_config
@@ -238,22 +245,18 @@ def status() -> dict[str, Any]:
     has_bundled = bundled()
     model = _default_model()
     return {
-        "schema": manifest.SCHEMA,
         "pack_version": manifest.PACK_VERSION,
         "install_dir": pack_root(),
         "models_dir": models_dir(),
         "bundled": has_bundled,
         "installed": is_installed,
         "importable": importable() if (is_installed or has_bundled) else False,
-        "installed_at": marker.get("installed_at"),
         "installed_files": marker.get("files"),
         "installed_bytes": marker.get("bytes"),
-        "needs_download": not (has_bundled or is_installed),
         "wheels": len(manifest.FILES),
         "pack_bytes": manifest.TOTAL_BYTES,
         "model": model,
         "model_present": model_present(model),
-        "models_cached": cached_models(),
         "state": snapshot["state"],
         "phase": snapshot["phase"],
         "progress": round(float(snapshot["progress"]), 4),
@@ -414,7 +417,7 @@ def download_model(model: str = "") -> str:
     path = huggingface_hub.snapshot_download(
         repo,
         allow_patterns=manifest.MODEL_FILES,
-        cache_dir=_ensure_models_dir(),
+        cache_dir=models_dir(),
         tqdm_class=_progress_tqdm(report),
     )
     return str(path)
@@ -468,6 +471,10 @@ def _install_sync(model: str = "") -> dict[str, Any]:
         }
         with open(_marker_path(), "w", encoding="utf-8") as handle:
             json.dump(marker, handle, ensure_ascii=False, indent=2)
+
+        failures = verify_runtime()
+        if failures:
+            raise RuntimeError("组件已下载，但无法加载：" + "；".join(failures))
 
         target = (model or _default_model() or "base").strip() or "base"
         if not model_present(target):

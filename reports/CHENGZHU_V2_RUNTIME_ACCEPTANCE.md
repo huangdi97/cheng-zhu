@@ -408,8 +408,8 @@ portable  sha256                           9d51e581196980310a9d3d7dcc70c7863209a
 
 **需求**：安装包继续精简（不带本地 ASR），但用户能在设置里一键把本地语音识别下载安装到合适位置。
 
-**做法**：一键下载的不是我们托管的压缩包，而是 **PyPI 上固定版本的官方 wheel 清单**（24 个，
-91,268,293 字节 = 91.3 MB），版本与本机验证用的 `build/sidecar-venv` 一致（cp313/win_amd64）。
+**做法**：一键下载的不是我们托管的压缩包，而是 **PyPI 上固定版本的官方 wheel 清单**（17 个，
+78,032,643 字节 = 78.0 MB），版本与本机验证用的 `build/sidecar-venv` 一致（cp313/win_amd64）。
 清单在 `backend/services/stt/asr_pack_manifest.py`，由 `scripts/gen_asr_pack_manifest.py` 从 pip 的
 解析报告生成（URL/大小/SHA256 全部来自 PyPI 元数据，不手写、不在运行时猜）。
 安装落到 `<用户数据>/cache/asr-pack/v1/site-packages`（即 `%APPDATA%\Chengzhu\cache\...`），
@@ -417,20 +417,20 @@ portable  sha256                           9d51e581196980310a9d3d7dcc70c7863209a
 `os.add_dll_directory`。决策与取舍见 `docs/architecture/LOCAL_ASR_PACK_DECISION.md`。
 
 **入口**：设置 → 语音 →（本地 whisper）`LocalAsrPackCard.tsx`：显示大小 → 一键安装 → 按阶段显示进度
-（`正在下载组件 x/24`、`正在下载 base 语音模型`）→ 完成显示已安装 + 卸载按钮；失败显示后端错误 + 重试。
+（`正在下载组件 x/17`、`正在下载 base 语音模型`）→ 完成显示已安装 + 卸载按钮；失败显示后端错误 + 重试。
 后端三个路由：`GET /api/stt/local-pack`、`POST /api/stt/local-pack/install`、`POST .../uninstall`。
 
 **本机真实验证（不是模拟）**：
 
 ```
 下载安装（scripts/verify_asr_pack.py --stage install）
-  24 wheels / 91.3 MB 全部下载并逐个校验 size+SHA256      最终 state=ready
-  整包耗时 295.0 s（其中 tiny 模型 75 MB 从 HF 拉取约 52 s，1.55 MB/s）
-  installed=True importable=True files=24 bytes=91268293
+  17 wheels / 78.0 MB 全部下载并逐个校验 size+SHA256      最终 state=ready
+  整包耗时 256.1 s（含 HF 侧 tiny 模型 78 MB，hf-xet 下载+重建两段进度）
+  installed=True importable=True files=17 bytes=78032643
   faster_whisper -> ...\cache\asr-pack\v1\site-packages\faster_whisper\__init__.py   （确实来自 pack）
-包内自足性（干净 sys.path，scripts/verify_asr_pack.py --stage imports）
-  ok faster_whisper 1.2.1      ok ctranslate2 4.9.2    ok onnxruntime 1.32.0
-  ok tokenizers 0.23.3         ok av 19.0.2            ok numpy 2.5.5
+模块来源与版本（scripts/verify_asr_pack.py --stage imports）
+  ok faster_whisper 1.2.1   ok ctranslate2 4.9.2   ok onnxruntime 1.32.0   ok tokenizers 0.23.3
+  ok av 19.0.2  [pack]      ok numpy 2.2.4  [host]（侧车固定 2.5.5，见 §8.7）
   真实解码 1.00 s 音频（含 VAD/onnxruntime）成功，models 目录为 HF 标准 cache 布局
 路由接线（FastAPI TestClient，真实 lifespan）
   GET /api/stt/local-pack -> 200，字段齐全；bundled 构建下 install/uninstall -> 400 且文案明确
@@ -453,10 +453,10 @@ portable  sha256                           9d51e581196980310a9d3d7dcc70c7863209a
 **有 N 卡的用户会加载失败**。已改为「构造失败且属于 CUDA 类错误 → 回退 CPU int8」，
 并补 `test_whisper_cuda_load_failure_falls_back_to_cpu` / `test_whisper_load_error_is_not_hidden`。
 
-**测试**：`backend/tests/test_asr_pack.py` 17 项（本地 HTTP 服务器喂假 wheel，不联网；覆盖 SHA256/大小
+**测试**：`backend/tests/test_asr_pack.py` 19 项（本地 HTTP 服务器喂假 wheel，不联网；覆盖 SHA256/大小
 不符拒绝、zip 逃逸拒绝、`.data/purelib` 归位、失败保留旧包、staging 清理、幂等、卸载、进度上报、
 断线重试），`backend/tests/test_stt_whisper_cpu_fallback.py` +2；
-前端 `LocalAsrPackCard.test.tsx` 6 项。全量：backend **1558 passed**（0 failed），前端 `tsc -b` 通过、vitest **437 passed**。
+前端 `LocalAsrPackCard.test.tsx` 6 项。全量：backend **1560 passed**（0 failed），前端 `tsc -b` 通过、vitest **437 passed**。
 
 **未执行（不得视为通过）**：真实麦克风/真人录音（无设备与授权素材）；旧版本升级到本版本的升级路径安装
 （本机无旧安装包）；**本机没有重新构建安装包**——本轮改动落在 backend（新的 pack 模块与路由）与
@@ -466,6 +466,26 @@ CI run `47501128207`（windows job success）重新产出了安装包 artifact�
 / `Publish verified GitHub Release` 均 skipped）。§8.5 已交付的那份 138.9 MB 本地 exe 仍是改动前的，
 体积结论不变但这个功能需要取新 artifact（GitHub 下载在本机约 36 KB/s，这是上一轮就记录过的阻塞项）；
 「应用正在运行时替换组件」只按代码路径处理（会提示退出后重试），未实测文件占用场景。
+
+### 8.7 冗余清理（本轮复查，逐项有据）
+
+把「有没有冗余」当成一个具体问题查了一遍，四类都改了，且都不是凭感觉裁：
+
+| 位置 | 冗余 | 证据 | 处理 |
+| --- | --- | --- | --- |
+| pack 清单 | 8 个 wheel 是冻结运行时**本来就带**的：numpy / packaging / PyYAML / anyio / click / idna / typing-extensions / h11，共 **13.2 MB**（numpy 12.57 MB） | `pyi-archive_viewer -r -b build/sidecar/chengzhu-backend/chengzhu-backend.exe` 列出的模块表，加上 PyInstaller 6 的 `sys.path_hooks` 机制：pack 的 `sys.path[0]` 虽优先，但后端启动时这些模块**已经进 `sys.modules`**，pack 里那份永远不会被 import | 生成器加 `ALREADY_IN_THE_FROZEN_RUNTIME` 白名单，**91.3 MB → 78.0 MB（−14.5%）**；清单里留 `EXCLUDED_AS_ALREADY_BUNDLED` 便于复核，并有单测守住「两边不许重复」 |
+| 后端 API | `status()` 里的 `models_cached`（每次轮询做 9 次目录扫描、前端从未使用）、`schema`、`installed_at`、`needs_download`、以及只用一次的 `_ensure_models_dir()` 包装 | 前端卡片实际读取的字段清单 | 全部删除；换成**更有用**的一条：安装结束后 `verify_runtime()` 真 import numpy/ctranslate2/onnxruntime/av/faster_whisper，任一失败即报错，不再把「下载完」当「能用」 |
+| 前端 | `api.ts` 里三个函数**同时**以 `export function` 和 `api` 对象条目存在，而全仓只有卡片在用（且走 `api.*`），文件本身的惯例也是 `api` 内联箭头 | `grep` 显示无其它引用 | 删掉独立导出，统一成 `api.*` 内联，和 `getConfig` 一个风格 |
+| 工作区 | `dist/asr/` 下与 `scripts/` 重复的一次性 harness（`gen_manifest.py`、`e2e_local_asr.py`、`check_pack_imports.py`、`check_routes.py`、`probe_cuda.py`、清单副本、pip 报告） | `git check-ignore dist/` | 删除；可复现的只保留仓库内 `scripts/gen_asr_pack_manifest.py` 与 `scripts/verify_asr_pack.py` |
+
+顺带记录一个查证结果（不是冗余，但影响判断）：**VAD 不是冗余**——`engines.py` 的正式转写路径确实用
+`vad_filter=True`，所以 onnxruntime（16.7 MB）必须留着；`av`（28.2 MB）被 `faster_whisper.audio`
+模块级 import，也无法省。
+
+精简后的真实复测（同一台机器，删除旧目录重来）：install 阶段 **17 wheels / 78.0 MB / 256.1 s /
+state=ready / files=17 / bytes=78032643**；imports 阶段 5 个 ASR 模块全部来自 pack 且版本与清单一致，
+`numpy 2.2.4` 来自宿主（侧车固定 2.5.5，见下），**真实解码仍成功**——这也顺带证明 pack 里的
+ctranslate2/onnxruntime 与 2.2.x 的 numpy 运行时兼容（不依赖侧车版本的巧合）。
 
 ## 9. 仍未执行项（不得视为通过）
 

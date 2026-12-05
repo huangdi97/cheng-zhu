@@ -5,14 +5,16 @@ Two stages, both real:
     python scripts/verify_asr_pack.py --stage install   # PyPI -> install -> import
     python scripts/verify_asr_pack.py --stage imports   # pack-only imports + decode
 
-``--stage install`` downloads all 24 wheels from PyPI into ``--home`` (a scratch
-CHENGZHU_HOME), verifies them, prefetches the Whisper weights and proves that
-``faster_whisper`` then resolves *inside* the pack.
+``--stage install`` downloads every wheel in the manifest from PyPI into
+``--home`` (a scratch CHENGZHU_HOME), verifies them, prefetches the Whisper
+weights and proves that ``faster_whisper`` then resolves *inside* the pack.
 
-``--stage imports`` re-runs in a clean ``sys.path``: every ASR module (and a real
-decode) must come from the pack directory, at the versions the manifest pins.
-Run it in a fresh process, otherwise an already-imported module from the dev
-interpreter would be reused and prove nothing.
+``--stage imports`` runs in a clean ``sys.path``: the ASR modules that the pack
+ships must all be imported from the pack directory at the versions the manifest
+pins. ``numpy`` is deliberately not in the pack (the frozen sidecar already
+carries it), so it only has to be importable. Run this stage in a fresh process,
+otherwise modules already imported by the dev interpreter would be reused and
+prove nothing.
 
 Neither stage is part of the test suite (the suite never touches the network);
 they are the evidence trail behind ``reports/CHENGZHU_V2_RUNTIME_ACCEPTANCE.md``.
@@ -28,6 +30,19 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 BACKEND = ROOT / "backend"
 
+#: Shipped by the pack: has to be imported from the pack directory.
+FROM_PACK = {
+    "faster_whisper": "1.2.1",
+    "ctranslate2": "4.9.2",
+    "onnxruntime": "1.32.0",
+    "tokenizers": "0.23.3",
+    "av": "19.0.2",
+}
+#: Provided by the frozen sidecar (EXCLUDED_AS_ALREADY_BUNDLED, pinned there at
+#: 2.5.5). A dev interpreter ships whatever it ships, so only importability is
+#: checked here; the shipped version is guaranteed by the sidecar build itself.
+FROM_HOST = {"numpy": None}
+
 
 def _prepare(home: str) -> None:
     os.environ["CHENGZHU_HOME"] = home
@@ -36,20 +51,24 @@ def _prepare(home: str) -> None:
         sys.path.insert(0, str(BACKEND))
 
 
+def _pack_root(home: str) -> str:
+    return os.path.join(home, "cache", "asr-pack", "v1")
+
+
 def _site(home: str) -> str:
-    return os.path.join(home, "cache", "asr-pack", "v1", "site-packages")
+    return os.path.join(_pack_root(home), "site-packages")
 
 
 def _models(home: str) -> str:
-    return os.path.join(home, "cache", "asr-pack", "v1", "models")
+    return os.path.join(_pack_root(home), "models")
 
 
 def stage_install(home: str, model: str, timeout: float) -> int:
     _prepare(home)
     from services.stt import asr_pack
 
-    print(f"pack_root      = {asr_pack.pack_root()}")
-    print(f"pack_bytes     = {asr_pack.manifest.TOTAL_BYTES} in {len(asr_pack.manifest.FILES)} wheels")
+    print(f"pack_root        = {asr_pack.pack_root()}")
+    print(f"pack_bytes       = {asr_pack.manifest.TOTAL_BYTES} in {len(asr_pack.manifest.FILES)} wheels")
     print(f"installed before = {asr_pack.installed()}")
 
     # This dev interpreter has the runtime installed globally; the shipped
@@ -82,6 +101,7 @@ def stage_install(home: str, model: str, timeout: float) -> int:
         return 1
     print(f"installed={status['installed']} importable={status['importable']}")
     print(f"files={status['installed_files']} bytes={status['installed_bytes']}")
+    print(f"model={status['model']} model_present={asr_pack.model_present(model)}")
 
     import faster_whisper
 
@@ -97,19 +117,12 @@ def stage_imports(home: str, model: str) -> int:
     if not os.path.isdir(site):
         print(f"no pack at {site}")
         return 2
-    expected = {
-        "faster_whisper": "1.2.1",
-        "ctranslate2": "4.9.2",
-        "onnxruntime": "1.32.0",
-        "tokenizers": "0.23.3",
-        "av": "19.0.2",
-        "numpy": "2.5.5",
-    }
+
     for name in list(sys.modules):
-        if name.split(".")[0] in set(expected) | {"huggingface_hub", "hf_xet"}:
+        if name.split(".")[0] in set(FROM_PACK) | set(FROM_HOST) | {"huggingface_hub", "hf_xet"}:
             del sys.modules[name]
-    # The interpreter's own site-packages must not be able to satisfy the import.
-    sys.path[:] = [entry for entry in sys.path if "site-packages" not in entry.lower()]
+    # Keep the host path (the frozen sidecar provides numpy and friends) but make the
+    # pack win for everything it ships; the origin check below proves provenance.
     sys.path.insert(0, site)
     for root, _dirs, files in os.walk(site):
         if any(name.lower().endswith((".dll", ".pyd")) for name in files):
@@ -134,13 +147,19 @@ def stage_imports(home: str, model: str) -> int:
     for name, module in modules.items():
         origin = os.path.abspath(getattr(module, "__file__", "") or "")
         version = getattr(module, "__version__", "?")
+        pinned = FROM_PACK.get(name) or FROM_HOST.get(name)
         inside = origin.startswith(os.path.abspath(site))
-        ok = inside and version == expected[name]
-        print(f"{'ok' if ok else 'MISMATCH':>8}  {name} {version}  <- {origin}")
-        if not inside:
+        must_be_in_pack = name in FROM_PACK
+        version_ok = pinned is None or version == pinned
+        ok = (inside or not must_be_in_pack) and version_ok
+        where = "pack" if inside else "host"
+        print(f"{'ok' if ok else 'MISMATCH':>8}  {name} {version}  <- {origin}  [{where}]")
+        if must_be_in_pack and not inside:
             failures.append(f"{name} not imported from the pack")
-        elif version != expected[name]:
-            failures.append(f"{name} version {version} != manifest {expected[name]}")
+        elif not version_ok:
+            failures.append(f"{name} version {version} != manifest {pinned}")
+        elif not must_be_in_pack:
+            print(f"          ({name} comes from the sidecar/host by design; the sidecar pins 2.5.5)")
 
     print(f"ctranslate2 cuda devices: {ctranslate2.get_cuda_device_count()}")
 
@@ -154,7 +173,10 @@ def stage_imports(home: str, model: str) -> int:
 
     for failure in failures:
         print("FAIL:", failure)
-    print("RESULT:", "PASS (all ASR modules loaded from the pack, real decode succeeded)" if not failures else "FAIL")
+    print(
+        "RESULT:",
+        "PASS (ASR modules loaded from the pack, real decode succeeded)" if not failures else "FAIL",
+    )
     return 0 if not failures else 1
 
 

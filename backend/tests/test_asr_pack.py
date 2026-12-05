@@ -20,6 +20,7 @@ from typing import Iterator
 import pytest
 
 from services.stt import asr_pack
+from services.stt import asr_pack_manifest as pack_manifest
 
 
 def _wheel(files: dict[str, str]) -> bytes:
@@ -94,6 +95,8 @@ def pack(tmp_path, monkeypatch) -> Iterator[type]:
     monkeypatch.setattr(asr_pack, "cache_dir", lambda: str(home))
     monkeypatch.setattr(asr_pack, "_default_model", lambda: "base")
     monkeypatch.setattr(asr_pack, "download_model", lambda model="": str(home / "model-stub"))
+    # The real check imports five native modules; the dedicated test below covers it.
+    monkeypatch.setattr(asr_pack, "verify_runtime", lambda: [])
     # The shipped build has no runtime: pretend this dev machine is the same, so
     # the download path is what gets tested (not a pre-installed faster_whisper).
     monkeypatch.setattr(asr_pack, "bundled", lambda: False)
@@ -141,7 +144,7 @@ FAKE_MODULE = "packdemo/__init__.py"
 def test_status_reports_missing_pack(pack):
     status = pack.status()
     assert status["installed"] is False
-    assert status["needs_download"] is True
+    assert status["bundled"] is False
     assert status["state"] == "idle"
     assert status["wheels"] == len(pack.manifest.FILES) > 0
 
@@ -309,7 +312,7 @@ def test_bundled_build_skips_the_download(pack, monkeypatch):
     monkeypatch.setattr(pack, "bundled", lambda: True)
     status = pack.status()
     assert status["bundled"] is True
-    assert status["needs_download"] is False
+
     assert pack.start_install("base")["state"] == "idle"
 
 
@@ -364,5 +367,31 @@ def test_installed_pack_is_installable_not_bundled(pack, server, monkeypatch):
     status = pack.status()
     assert status["installed"] is True
     assert status["bundled"] is False
-    assert status["needs_download"] is False
+
     monkeypatch.delitem(sys.modules, "faster_whisper", raising=False)
+
+
+def test_runtime_verification_failure_is_reported(pack, server, monkeypatch):
+    """A pack that cannot import must say so instead of claiming success."""
+    wheels = [("packdemo-1.0-py3-none-any.whl", _wheel({FAKE_MODULE: "VALUE = 1\n"}))]
+    _use_manifest(monkeypatch, server, wheels)
+    monkeypatch.setattr(pack, "verify_runtime", lambda: ["av: ImportError"])
+
+    with pytest.raises(RuntimeError, match="无法加载"):
+        pack._install_sync("base")
+
+    status = pack.status()
+    assert status["state"] == "error"
+    assert "av: ImportError" in (status["error"] or "")
+    # The files stay on disk so a retry does not download everything again.
+    assert os.path.isdir(pack.site_packages_dir()) is True
+
+
+def test_manifest_does_not_duplicate_what_the_sidecar_ships():
+    """The pack must not carry a second copy of a bundled distribution."""
+    bundled = {name.lower() for name in pack_manifest.EXCLUDED_AS_ALREADY_BUNDLED}
+    shipped = {entry[0].lower() for entry in pack_manifest.FILES}
+    assert bundled, "the exclusion list must not be empty"
+    assert bundled & shipped == set()
+    assert pack_manifest.TOTAL_BYTES == sum(entry[5] for entry in pack_manifest.FILES)
+    assert pack_manifest.TOTAL_BYTES < 85_000_000, "the pack grew back past 85 MB"

@@ -625,45 +625,42 @@ MANUAL 已实现为 Conversation-owned capability：每次由用户主动抓取�
 ## Conversation Private Overlay / Share Privacy
 已实现桌面 runtime：Conversation Session Policy 可请求 `PRIVATE_OVERLAY`；Preflight 只声明“Start 时验证”，点击开始前前端通过 Electron bridge 临时启用 `setContentProtection` 并再次读取状态，随后把 runtime proof 交给 backend。proof 缺失/无效时 Start fail-closed。verified state 冻结进 Session Pack，Live 显示保护状态；会话正常结束后恢复开始前的全局 Share Privacy 默认。Web fallback 没有 Electron bridge 时不得开始该 policy。该能力只降低受支持捕获路径中的意外暴露，不是安全、隐身或“不可检测”保证。
 
-## Integration Boundary
-schema v8 已完成纯仓库 integration boundary：
+## External connectors
+当前已经有 concrete opt-in providers，但“代码存在”仍不等于任意真实账号已经连接：
 
-- provider capability catalog；
-- least-privilege read/write scopes；
-- opaque credential refs only；
-- CONNECTED 状态必须有真实 adapter + credential ref；
-- external data 先形成 immutable Connector Snapshot；
-- snapshot 只有经 Space 显式选择才进入下一场 Pack；
-- Connector Snapshot = source，不是 Conversation truth；
-- requested connector permission 必须由真实 connected adapter/scope 覆盖，否则 Preflight fail-closed。
+- GitHub：`project.read` + reviewed `issue.create`；2026-10-11 专用私有测试仓库 real-account replay PASS；
+- Google Calendar：read-only `calendar.read`；真实 Google account evidence 仍 pending；
+- Google Drive / Docs：read-only `docs.read`；真实 Google account evidence 仍 pending；
+- Gmail：reviewed `email.send` only，不读取 inbox；真实账号 evidence 与 Google sensitive-scope publication/verification 仍是 external gate；
+- Microsoft To Do：reviewed `task.create` only；真实 Microsoft account evidence 仍 pending；
+- Local Markdown / Obsidian：reviewed `decision_log.write`，本机 root 只通过 opaque env reference 解析；
+- MCP：只有 capability contract，没有 concrete adapter/auth/account runtime。
 
-当前默认没有 Google / Microsoft / GitHub / MCP concrete adapter 与 OAuth provisioning，因此：
+所有 read permission 必须满足 real adapter + CONNECTED account + exact grant + current health；否则 Preflight fail-closed。Write capability 不能继承为 Session read permission，必须进入独立 reviewed execution flow。
 
-```text
-INTEGRATION_BOUNDARY_AVAILABLE = TRUE
-PROVIDER_ADAPTERS_CONFIGURED = FALSE
-```
-
-## Reviewed external execution boundary
-当前 pure-repo 流程：
+## Actual external write-back
+当前真实语义：
 
 ```text
-local Draft
-→ user review
+Conversation truth
+→ local DraftAction
+→ explicit review
 → APPROVED
-→ explicit Execution Request
-→ connection/scope/adapter recheck
+→ exact CONNECTED account + target
+→ Execution Request
 → second explicit Execute
-→ provider result/failure audit
+→ provider outcome
 ```
 
-只有 `SUCCEEDED + provider response` 才代表真实外部成功。
+因此：
 
-仍不能默认声称：
-- email 已发送；
-- task 已创建；
-- issue 已写入；
-- decision log 已同步。
+- `APPROVED` 仍只表示本地审核完成；
+- `Execution Request` 仍不等于外部副作用已经发生；
+- 只有 provider 明确返回成功，或用户完成 provider-side reconciliation，才允许进入 `SUCCEEDED`；
+- timeout / transport exception / missing explicit outcome 必须进入 `UNKNOWN_OUTCOME`，不得自动重试可能已发生的副作用；
+- GitHub issue.create 已有真实测试账号 replay；
+- Gmail / Microsoft To Do 的真实 success 仍需要各自真实账号 evidence；
+- Local Markdown decision_log.write 为本机 reviewed external execution，不代表云端同步。
 
 因为 concrete provider adapter / OAuth credential provisioning 仍是 external gate。
 
@@ -823,7 +820,7 @@ PACKAGED_CONVERSATION_EVIDENCE_PROVEN = PENDING
 
 ## Public Conversation Beta Prerelease Gate
 
-`v2.0.0-beta.2` 只允许在以下条件同时成立时发布：
+`v2.0.0-beta.2` 已按以下门禁公开发布；`v2.0.0-beta.3` 必须复用完全相同的 exact-SHA / clean-install / download-back / provenance 门禁，不能因为是后续 Beta 降级：
 
 - exact green main SHA；
 - Windows installer + portable；
@@ -839,16 +836,17 @@ PACKAGED_CONVERSATION_EVIDENCE_PROVEN = PENDING
 - `latest=false`；
 - GitHub Stable Latest 仍不是该 Beta tag。
 
-当前公开 release truth：
+截至 beta.3 candidate 合并前，公开 release truth 仍是：
 
 ```text
 V2_BETA_PRERELEASE_PUBLISHED = TRUE
-PUBLISHED_BETA_TAG = v2.0.0-beta.3
-PUBLISHED_BETA_SOURCE_SHA = b0cbfb628a5fc224c571288b92576992fa25dc77
+PUBLISHED_BETA_TAG = v2.0.0-beta.2
+PUBLISHED_BETA_SOURCE_SHA = cac605edf413ec248babf02ea9f73da708d156f8
+NEXT_BETA_CANDIDATE = v2.0.0-beta.3
 STABLE_LATEST = v1.4.2
 ```
 
-beta.3 的发布路径已完成 exact green main SHA、Windows build、clean-install、draft download-back、downloaded installer packaged smoke、prerelease channel 与 tag/source invariant，并于 2026-10-11 公开。原 Release run #300 在 **publish 完成后** 因 verification JSON 向 PSCustomObject 追加不存在字段的 PowerShell 缺陷被标记为 failure；该失败不发生在二进制、download-back、tag/source 或 release-channel gate。公开 Release 与 tag/source 已独立复核，workflow 修复另加 PR-stage regression。详见 `docs/releases/V2_0_0_BETA_3_PUBLICATION_PROVENANCE.md`。
+只有 beta.3 的 main CI、Windows release workflow、draft download-back、downloaded installer replay、tag/source invariant 与最终 publish 全部成功后，才允许把 published Beta truth 更新为 beta.3。
 
 仍不允许：
 

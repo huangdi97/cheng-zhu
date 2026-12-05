@@ -1516,8 +1516,8 @@ def test_profile_playbook_is_frozen_in_session_pack(product_env, monkeypatch):
     assert context["profile_playbook"]["closing_objective"] == original_objective
     assert context["profile_playbook"]["closing_objective"] != "NEW TEMPLATE OBJECTIVE"
 
-    # Post-session review must use the same frozen criteria as Prepare/Live;
-    # a later template edit cannot retroactively change what counts as output.
+    # Reviewing the ended Session is judged against its frozen Playbook,
+    # even if the current Space template has changed its priorities.
     outcome = conversations.end_session(session["id"])["profile_outcome"]
     assert outcome["closing_objective"] == original_objective
     assert outcome["priority_truth_types"] == frozen["priority_truth_types"]

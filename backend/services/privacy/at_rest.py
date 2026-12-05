@@ -185,71 +185,27 @@ def unprotect(data: bytes, purpose: str = "resume") -> bytes:
     return _call(ctypes.windll.crypt32.CryptUnprotectData, blob, _entropy(purpose))
 
 
-def protect_text_outcome(value: str, purpose: str = "resume") -> TextProtection:
-    """Protect one text column and keep the outcome visible to the caller."""
-    if not value:
-        return TextProtection(EMPTY, value)
-    outcome = protect_outcome(value.encode("utf-8"), purpose)
-    if outcome.status != PROTECTED or outcome.data is None:
-        return TextProtection(outcome.status, value, outcome.error)
-    return TextProtection(PROTECTED, base64.b64encode(outcome.data).decode("ascii"))
-
-
 def protect_text(value: str, purpose: str = "resume") -> str:
     """Protect a SQLite text column. Returns the value unchanged when it cannot."""
-    return protect_text_outcome(value, purpose).text
+    if not value:
+        return value
+    blob = protect(value.encode("utf-8"), purpose)
+    if blob is None:
+        return value
+    return base64.b64encode(blob).decode("ascii")
 
 
 def unprotect_text(value: str, purpose: str = "resume") -> str:
     """Inverse of protect_text; tolerates plaintext written by an older build."""
     if not value:
         return value
-    raw = envelope_bytes(value)
-    if raw is None or not is_protected(raw):
+    try:
+        raw = base64.b64decode(value, validate=True)
+    except Exception:  # noqa: BLE001 - not our envelope, treat as plaintext
+        return value
+    if not is_protected(raw):
         return value
     return unprotect(raw, purpose).decode("utf-8")
-
-
-def envelope_bytes(value: Any) -> Optional[bytes]:
-    """Decoded payload for one stored column, or None when it is not base64."""
-    if not isinstance(value, str) or not value:
-        return None
-    try:
-        return base64.b64decode(value, validate=True)
-    except Exception:  # noqa: BLE001 - not our envelope
-        return None
-
-
-def looks_protected_text(value: Any) -> bool:
-    """True when this single stored column carries our marker."""
-    return is_protected(envelope_bytes(value) or b"")
-
-
-def looks_damaged_text(value: Any) -> bool:
-    """True when a column was clearly meant to be an envelope but no longer is."""
-    return (
-        isinstance(value, str)
-        and bool(value)
-        and not looks_protected_text(value)
-        and value.startswith(ENVELOPE_PREFIX)
-    )
-
-
-def verify_text(value: Any, purpose: str = "resume") -> str:
-    """Can this stored envelope actually be opened here, right now?
-
-    A marker is a claim; this is the check behind it.
-    """
-    raw = envelope_bytes(value)
-    if raw is None or not is_protected(raw):
-        return VERIFY_FAILED
-    if not available():
-        return VERIFY_UNSUPPORTED
-    try:
-        unprotect(raw, purpose)
-    except Exception:  # noqa: BLE001 - an unopenable envelope is a finding, not a crash
-        return VERIFY_FAILED
-    return VERIFY_OK
 
 
 def status() -> dict[str, Any]:
@@ -258,8 +214,6 @@ def status() -> dict[str, Any]:
         "scheme": "windows-dpapi" if available() else "none",
         "magic": base64.b64encode(MAGIC).decode("ascii"),
         "covers": ["resume uploads", "resume text columns"],
-        "asset_policy": dict(ASSET_POLICY),
-        "failures": failures(),
         "does_not_cover": [
             "knowledge base and other stores",
             "a process already running as this user",

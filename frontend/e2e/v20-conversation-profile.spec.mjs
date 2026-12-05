@@ -517,6 +517,25 @@ test.describe('v2.0 Conversation Profile', () => {
   })
 
 
+  test('global Start follows Conversation Profile into the create/preflight flow', async ({ context, page }) => {
+    await installMocks(context, {
+      messages: COMMON_WS_BOOTSTRAP,
+      localStorage: {
+        'ia-color-scheme': 'vscode-light-plus',
+        'chengzhu-product-profile': 'conversation',
+        'chengzhu-conversation-optin': '1',
+      },
+      apiOverrides: mocks(),
+    })
+    await page.goto('/#/conversation')
+    await page.getByTestId('start-conversation').click()
+    await expect(page).toHaveURL(/#\/conversation\/spaces\?new=1/)
+    await expect(page.getByLabel('空间名称')).toBeVisible()
+    await expect(page.getByText('希望持续达成什么（可选）')).toBeVisible()
+    await expect(page.getByText(/默认帮助方式：/)).toBeVisible()
+  })
+
+
   test('profile switcher opens a real Conversation Home and Space', async ({ context, page }, testInfo) => {
     await installMocks(context, {
       messages: COMMON_WS_BOOTSTRAP,
@@ -1156,7 +1175,7 @@ test.describe('v2.0 Conversation Profile', () => {
     })
     await page.goto('/#/conversation/spaces?find=Decision')
     await expect(page.getByTestId('conversation-search')).toBeVisible()
-    await expect(page.getByText('查找长期对话事实')).toBeVisible()
+    await expect(page.getByText('查找承诺、决策和开放问题')).toBeVisible()
     await expect(page.getByText('offline migration 采用 v2')).toBeVisible()
     await expect(page.getByText(/PDIG · Android Architecture · Architecture Review/)).toBeVisible()
     await expect(page.getByText(/来源：TRANSCRIPT_SEGMENT/)).toBeVisible()

@@ -79,8 +79,10 @@ export default function GoalRoom({ goalId, tab }: { goalId: string; tab: GoalTab
           ]} />
         </div>
       </header>
-      <Tabs<GoalTab> label="目标视图" value={tab} onChange={(t) => navigate(paths.goal(goal.id, t), { replace: true })}
-        tabs={[['overview', '概览'], ['prepare', '准备'], ['interviews', '面试', goal.interviews.filter((i) => i.status === 'UPCOMING').length], ['offer', '录用']]} />
+      <div className="pt-1">
+        <Tabs<GoalTab> label="目标视图" value={tab} onChange={(t) => navigate(paths.goal(goal.id, t), { replace: true })}
+          tabs={[['overview', '概览'], ['prepare', '准备'], ['interviews', '会话', goal.interviews.filter((i) => i.status === 'UPCOMING').length]]} />
+      </div>
       <div className="pt-3">
         {tab === 'overview' ? <Overview goal={goal} reload={reload} /> : null}
         {tab === 'prepare' ? <GoalPrepare goal={goal} reload={reload} /> : null}
@@ -98,9 +100,9 @@ function Overview({ goal, reload }: { goal: GoalDetail; reload: () => void }) {
   const jdLines = goal.jd.split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 4)
   const upcoming = goal.interviews.filter((i) => i.status === 'UPCOMING')
   return (
-    <div className="grid gap-x-6 md:grid-cols-[1.4fr_1fr]">
-      <div>
-        <Section title="下一步重点">
+    <div className="grid gap-x-10 lg:grid-cols-[minmax(0,1.55fr)_minmax(260px,0.7fr)]">
+      <div className="min-w-0">
+        <Section title="接下来最值得准备">
           <NextFocusList goalId={goal.id} items={goal.next_focus} onChanged={reload} />
         </Section>
         <Section title="最近的会话" action={<SecondaryButton onClick={() => navigate(paths.goal(goal.id, 'interviews'))}>全部</SecondaryButton>}>
@@ -123,7 +125,7 @@ function Overview({ goal, reload }: { goal: GoalDetail; reload: () => void }) {
             <SecondaryButton onClick={() => navigate(paths.goal(goal.id, 'interviews'))}>安排下一轮</SecondaryButton>
           )}
         </Section>
-        <Section title="已知信息">
+        <Section title="目标简介">
           <dl className="space-y-1.5 text-xs">
             <div><dt className="inline text-text-muted">岗位：</dt><dd className="inline text-text-primary">{goal.role || '未填写'}</dd></div>
             <div><dt className="inline text-text-muted">阶段：</dt><dd className="inline text-text-primary">{goal.stage || '未记录'}</dd></div>

@@ -1187,91 +1187,31 @@ authorized Project Sync / Design Review pilot
 
 ---
 
-## Stable evidence cohort-binding closure · 2026-10-12
+## Post-beta.4 dependency security hardening candidate · 2026-10-12
 
-继续审计 policy-v3 evaluator 后发现：旧 pilot manifest 只保存手填的 `distinct_users / sessions / cross_session_spaces` 数字，而 human-report 没有可供 Stable Gate 交叉验证的 Session cohort；同时 metrics 总分可包含首发目标之外的 Conversation Profile。两份各自“看起来有效”的证据理论上可以被错误拼接。
-
-当前源码 evaluator 收口为：
-
-```text
-STABLE_PROMOTION_POLICY = v2.0-R1-stable-promotion-4
-NUMERICAL_THRESHOLDS_CHANGED_FROM_V3 = FALSE
-
-HUMAN_REPORT_CONTRACT = v2.0-R1-human-eval-4
-PILOT_MANIFEST_CONTRACT = v2.0-R1-pilot-cohort-2
-
-HAND_ENTERED_PROFILE_COUNTS = FORBIDDEN
-PROFILE_COUNTS = DERIVED_FROM_ENUMERATED_SESSIONS
-LOCAL_PSEUDONYMOUS_USER_REF = REQUIRED
-TIMEZONE_AWARE_PILOT_PERIOD = REQUIRED
-
-HUMAN_LABEL_SESSION_MEMBERSHIP =
-  exact session_id + profile + space_id match
-
-STABLE_METRIC_PROFILES =
-  PROJECT_SYNC + DESIGN_REVIEW
-EACH_STABLE_METRIC_REQUIRES_BOTH_LAUNCH_PROFILES = TRUE
-
-OUT_OF_SCOPE_PROFILE_SCORE_INFLATION = FORBIDDEN
-REAL_USER_IDENTITY_SYSTEM_VERIFIED = FALSE
-REAL_USER_VALIDATED = FALSE
-PMF_PROVEN = FALSE
-```
-
-manifest 的 `user_ref` 只是本地匿名代号；这条链提高的是 evidence consistency / auditability，不把 Chengzhu 变成身份认证系统，也不替代 `AUTHORIZED_REAL_USE` attestation。
-
-公开 `v2.0.0-beta.4` 的 publication provenance 仍然正确记录其发布时的 Stable Promotion Policy v3。policy v4 是 **post-beta.4 evaluator hardening**：可以用于评估 beta.4 采出的本地 pilot 数据，但不得倒写成 beta.4 binary/source 已包含的能力。
-
-因此成熟度仍保持：
-
-```text
-V2_PUBLIC_BETA = v2.0.0-beta.4
-PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW = FALSE
-V2_STABLE_RELEASE = FALSE
-REAL_USER_VALIDATED = FALSE
-PMF_PROVEN = FALSE
-```
-
-
----
-
-## Beta.5 pre-pilot hardening candidate · 2026-10-12
-
-公开 beta.4 已经把 schema v10–v12、Pilot Feedback Bridge、runtime-faithful Guidance/SILENT provenance、retention integrity 与 Stable Promotion Policy v3 带入 Windows packaged prerelease。
-
-beta.4 之后继续审计得到两组 **pre-pilot hardening**，当前冻结为全新的 beta.5 candidate：
+beta.4 已经把 Pilot Evidence Bridge / schema v10–v12 / retention integrity / Stable Promotion Policy v3 带入公开 packaged prerelease。其后的 main 变更不再扩大 Conversation 功能，而是收口 build/release dependency security：
 
 ```text
 PUBLISHED_BETA = v2.0.0-beta.4
 PUBLISHED_BETA_SOURCE = 0e1d89ad381a93c1dcd9725418d9cbd5b3c71fcc
 
 NEXT_BETA_CANDIDATE = v2.0.0-beta.5
-CANDIDATE_PURPOSE = PRE_PILOT_SECURITY_AND_EVIDENCE_HARDENING
+CANDIDATE_PURPOSE = SECURITY_HARDENING_ONLY
 
-SECURITY:
-  FRONTEND_PRODUCTION_HIGH_CRITICAL = 0
-  DESKTOP_FULL_HIGH_CRITICAL = 0
-  ELECTRON_RUNTIME_BLOCKING = 0
-  ELECTRON_BUILDER = 26.17.0
-  VITE = 6.4.4
+FRONTEND_PRODUCTION_HIGH_CRITICAL = 0
+DESKTOP_FULL_HIGH_CRITICAL = 0
+ELECTRON_RUNTIME_BLOCKING = 0
 
-EVIDENCE:
-  STABLE_PROMOTION_POLICY = v2.0-R1-stable-promotion-4
-  NUMERICAL_THRESHOLDS_CHANGED_FROM_V3 = FALSE
-  HUMAN_REPORT_CONTRACT = v2.0-R1-human-eval-4
-  PILOT_MANIFEST_CONTRACT = v2.0-R1-pilot-cohort-2
-  HAND_ENTERED_PROFILE_COUNTS = FORBIDDEN
-  AUTHORIZED_COHORT_SESSION_BINDING = REQUIRED
-  STABLE_METRIC_PROFILES = PROJECT_SYNC + DESIGN_REVIEW
-  BOTH_LAUNCH_PROFILES_REQUIRED_PER_METRIC = TRUE
+ELECTRON_BUILDER = 26.17.0
+VITE = 6.4.4
 
+TAILWIND3_DEV_BUILD_FINDINGS = TRACKED_NOT_RECLASSIFIED_AS_RUNTIME
 PRODUCT_FEATURE_SCOPE_CHANGE = NONE
-PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW = FALSE
 STABLE_V2 = FALSE
 REAL_USER_VALIDATED = FALSE
 PMF_PROVEN = FALSE
 ```
 
-beta.5 的目标不是继续增加产品功能，而是让下一阶段真实 pilot 使用一个同时包含 **hardened dependency/release surface + cohort-bound Stable evaluator** 的统一基线。
+beta.5 的作用是让后续真实 Project Sync / Design Review pilot 使用与 hardened main 一致的 Windows 二进制。它不是通过增加功能来替代真实验证。
 
-在 beta.5 真正完成新的 exact-SHA release cycle 之前，公开 Beta truth 继续保持 beta.4。
+在 beta.5 真正完成 exact-SHA release 之前，公开 Beta truth 仍保持 beta.4。

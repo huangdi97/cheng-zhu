@@ -1,13 +1,10 @@
 # 成竹 Chengzhu v2.0.0-beta.5
 
-## 版本定位
+## 这是什么版本
 
-v2.0.0-beta.5 是 **Personal Conversation Intelligence** 的 pre-pilot hardening Windows Beta。
+v2.0.0-beta.5 是 **Personal Conversation Intelligence** 的安全硬化 Windows Beta 候选。
 
-它不继续扩大 Conversation 功能面。相对已发布 beta.4，本版本只把两类已经在 main 完成并经过独立工程验证的收口带进新的可下载安装包：
-
-1. **dependency / build-release security hardening**；
-2. **Stable evidence cohort-binding hardening（policy v4）**。
+它不继续扩大 Conversation 功能面，也不修改 beta.4 已冻结的 Pilot Evidence / Stable Promotion 语义；它把 beta.4 发布后完成的 **依赖安全分层审计、Desktop builder toolchain 修复和 Frontend Vite patch** 带进新的可下载安装包。
 
 发布后仍必须保持：
 
@@ -16,20 +13,19 @@ prerelease = true
 latest = false
 Stable Latest = v1.4.2
 V2_STABLE_RELEASE = FALSE
-PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW = FALSE
 REAL_USER_VALIDATED = FALSE
 PMF_PROVEN = FALSE
 ```
 
-beta.5 的目标是成为下一阶段授权真实 Project Sync / Design Review pilot 的统一二进制与评测工具基线，而不是用更多 Beta 功能替代真实验证。
+beta.5 的目的，是让下一阶段真实 Project Sync / Design Review pilot 使用与当前 hardened main 一致的二进制，而不是继续用 beta.4 的旧 build-tool surface。
 
 ---
 
-## 相比 beta.4 的变化
+## 相比 beta.4 的主要变化
 
-### 1. Scope-aware npm dependency security gate
+### 1. npm security gate 从“总数”改为执行面分层
 
-CI 不再把 `npm audit` 总数直接描述成 packaged-runtime 风险，而是分别审计：
+CI 新增 scope-aware npm dependency security gate，分别审计：
 
 ```text
 frontend production graph
@@ -37,6 +33,8 @@ frontend full dev/build graph
 desktop full graph
 Electron shipped runtime exception
 ```
+
+这避免把开发/构建工具链的 advisory 总数错误描述成“用户安装包中存在同等数量的 runtime 高危漏洞”。
 
 当前冻结结果：
 
@@ -56,21 +54,24 @@ Desktop full:
   high = 0
   critical = 0
 
-Electron runtime blocking = 0
-Desktop build/toolchain high = 0
+Electron runtime blocking:
+  0
+
+Desktop build/toolchain high:
+  0
 ```
 
-Frontend full 中剩余 high findings 位于 Tailwind 3 dev/build graph。它们不会被伪装为用户安装包中的同等 runtime 漏洞；本版本也不会为了把审计计数变成 0 就强行做 Tailwind 4 大版本 UI/build 迁移。
+Frontend full 中剩余 findings 位于 Tailwind 3 dev/build graph。它们不会被伪装为 packaged-runtime 漏洞；也不会为了把 audit 计数变成 0 就在本版本强行迁移 Tailwind 4。
 
 ### 2. electron-builder 25.1.8 → 26.17.0
 
-Desktop build/release toolchain 升级至：
+Desktop builder toolchain 升级到 maintained v26 line：
 
 ```text
 electron-builder = 26.17.0
 ```
 
-升级前的 desktop full audit 为：
+升级前的 desktop full audit：
 
 ```text
 12 high
@@ -85,11 +86,13 @@ electron-builder = 26.17.0
 8 moderate
 ```
 
-这是 build/release supply-chain hardening，不改变 Chengzhu Conversation 的业务真值、权限边界或外部执行语义。
+Electron runtime 本身没有新增 blocking high/critical finding。
+
+这是一项 build/release supply-chain hardening；它不意味着成竹的业务逻辑或用户数据权限发生变化。
 
 ### 3. Vite 6.4.3 → 6.4.4
 
-Frontend 升级：
+Frontend build/dev server 升级：
 
 ```text
 vite 6.4.3
@@ -97,150 +100,23 @@ vite 6.4.3
 vite 6.4.4
 ```
 
-使用 npm 实际解析生成的 exact lockfile，不手工改 integrity/hash。
+使用 npm 真实解析生成的 lockfile，不手工编辑 integrity/hash。
 
-Vite 6.4.4 是 6.4 line 对 6.4.3 及更早版本近期 dev-server 安全问题的修复版本；该 patch 不改变生产 runtime architecture。
+该 patch 关闭当前 6.4.x line 中 beta.4 之后识别出的 dev-server advisory exposure，同时保持现有 React/Vite architecture，不进行大版本框架迁移。
 
-### 4. Third-party notices 与真实 lockfile 对齐
+### 4. License / notices 与真实 lockfile 同步
 
-`THIRD_PARTY_NOTICES.md` 与当前：
+`THIRD_PARTY_NOTICES.md` 重新与：
 
 - Frontend Vite 6.4.4 exact lock；
 - Desktop electron-builder 26.17.0 exact lock；
 - Backend Python dependency truth；
 
-保持一致。
+对齐。
 
-Release license gate 仍然是硬门禁。
+Release license gate 仍然保留，不因为 security upgrade 放松许可检查。
 
----
-
-## Stable evidence policy v4：绑定真实授权 pilot cohort
-
-beta.4 发布时冻结的是 Stable Promotion Policy v3。beta.5 收入其后的 evaluator hardening：
-
-```text
-STABLE_PROMOTION_POLICY = v2.0-R1-stable-promotion-4
-NUMERICAL_THRESHOLDS_CHANGED_FROM_V3 = FALSE
-
-HUMAN_REPORT_CONTRACT = v2.0-R1-human-eval-4
-PILOT_MANIFEST_CONTRACT = v2.0-R1-pilot-cohort-2
-```
-
-### 5. 不再信任手填的聚合 pilot 数字
-
-旧 manifest 可手填：
-
-```text
-distinct_users
-sessions
-cross_session_spaces
-```
-
-policy v4 改为逐场枚举：
-
-```json
-{
-  "session_id": "cv_...",
-  "space_id": "cs_...",
-  "user_ref": "local-pseudonym-01"
-}
-```
-
-Evaluator 从逐场 row 自动推导：
-
-- distinct users；
-- sessions；
-- cross-session spaces。
-
-`user_ref` 只能是本地稳定匿名代号，不应填写姓名、邮箱；它不是身份认证，也不把 Chengzhu 变成 identity-verification system。
-
-### 6. Human labels 必须属于 authorized pilot cohort
-
-Stable readiness 不再接受“两份各自好看的证据”被错误拼接。
-
-每一个 human-report Session 必须与 pilot manifest 精确匹配：
-
-```text
-session_id
-+
-profile
-+
-space_id
-```
-
-否则 fail closed。
-
-`AUTHORIZED_REAL_USE` attestation 仍然必须存在；cohort binding 提高的是 consistency / auditability，不是密码学身份认证。
-
-### 7. 只允许首发目标 Profile 进入 Stable 指标
-
-Stable metric population 固定为：
-
-```text
-PROJECT_SYNC
-DESIGN_REVIEW
-```
-
-Presentation/Q&A、1:1、Client Call、Negotiation 或其它 Profile 的高分不能抬高首发 Stable Gate。
-
-### 8. 每个 Stable 指标必须覆盖两个 launch profile
-
-不是“总 n 足够”就可以。
-
-每一个 Stable metric 都必须在：
-
-```text
-Project Sync
-+
-Design Review
-```
-
-两边都有 policy-allowed sample。
-
-因此，一个已充分评测的 Project Sync 不能替代完全没测的 Design Review，反之亦然。
-
-### 9. Pilot period 必须是 timezone-aware ISO-8601
-
-manifest 的：
-
-```text
-started_at
-ended_at
-```
-
-必须带时区，并满足 started_at <= ended_at。
-
-旧 count-only manifest 在 policy v4 下 fail closed。
-
-### 10. 数值阈值没有降低
-
-policy v4 不修改 beta.4 / policy v3 已冻结的数值阈值，也不在看到真实 pilot 结果后扩宽样本人口。
-
-它是 **real-pilot 之前的 evidence-design correction**，不是 post-hoc 调参。
-
----
-
-## beta.4 已有产品能力保持不变
-
-beta.5 继承 beta.4 已发布的：
-
-- schema v10 immutable AI prediction snapshot；
-- local explicit Pilot Feedback Bridge；
-- schema v11 Direct Question capture-time prediction provenance；
-- schema v12 auto-runtime Guidance/SILENT provenance；
-- feedback retention integrity；
-- reviewed Draft 与 explicit second-step external execution 分离；
-- GitHub / Google Calendar / Google Drive / Gmail / Microsoft To Do / Local Markdown provider runtime；
-- Manual + explicit-start AUTO Screen Context；
-- Conversation Human Coach；
-- desktop Share Privacy / Private Overlay runtime boundary。
-
-本版本不扩展这些产品能力。
-
----
-
-## beta.4 provenance 保持不可变
+### 5. beta.4 provenance 保持不可变
 
 已发布 beta.4：
 
@@ -250,9 +126,29 @@ source/tag =
 0e1d89ad381a93c1dcd9725418d9cbd5b3c71fcc
 ```
 
-不得把 beta.5 的 security / policy-v4 hardening 倒写成 beta.4 已包含能力。
+不会被改写成“已经包含 beta.5 security hardening”。
 
-beta.5 必须从全新的 exact green main SHA 重建、重新安装、download-back、reinstall、packaged-smoke，并使用全新的 tag。
+beta.5 必须从新的 exact green main SHA 重新 build、clean-install、download-back、reinstall、packaged-smoke，并使用新的 tag。
+
+---
+
+## beta.4 已有的 Conversation 能力保持不变
+
+beta.5 继承 beta.4 已发布的：
+
+- schema v10 immutable AI prediction snapshot；
+- local explicit Pilot Feedback Bridge；
+- schema v11 Direct Question capture-time prediction provenance；
+- schema v12 auto-runtime Guidance/SILENT provenance；
+- feedback retention integrity；
+- Stable Promotion Policy v3；
+- reviewed Draft 与 explicit second-step external execution 分离；
+- GitHub / Google Calendar / Google Drive / Gmail / Microsoft To Do / Local Markdown provider runtime；
+- Manual + explicit-start AUTO Screen Context；
+- Conversation Human Coach；
+- desktop Share Privacy / Private Overlay runtime boundary。
+
+本版本没有因为安全 hardening 修改这些产品 truth。
 
 ---
 
@@ -284,27 +180,26 @@ Microsoft To Do = BLOCKED_ACCOUNT
 
 ## beta.5 后的正确下一步
 
-beta.5 之后停止继续通过新的产品功能替代真实验证。
+beta.5 之后停止继续通过“更多 Beta 功能”替代真实验证。
 
-优先进入授权真实：
+优先进入：
 
-1. Project Sync pilot；
-2. Design Review pilot；
-3. 逐场 cohort manifest（local pseudonym）；
-4. in-product explicit self-report；
-5. independent human review；
-6. policy v4 stable-readiness；
-7. Google / Microsoft real-account replay（有账号/凭据时）；
-8. critical privacy / data-loss incident = 0；
-9. 只有 evidence thresholds 全部通过后才进入 stable review。
+1. 授权真实 Project Sync pilot；
+2. 授权真实 Design Review pilot；
+3. in-product explicit self-report；
+4. independent human review；
+5. frozen Stable Promotion Policy v3；
+6. real-account connector replay（有账号/凭据时）；
+7. critical privacy / data-loss incident = 0；
+8. Stable review only after evidence thresholds pass。
 
-即使 Stable Gate PASS，也只是允许 **stable release review**，不会自动发布 stable，也不证明 PMF。
+仍然没有足够真实用户证据时，继续保持 prerelease，不升级 stable。
 
 ---
 
 ## Release gate
 
-beta.5 必须完整复用 exact-SHA Windows release path：
+beta.5 必须完整复用现有 exact-SHA Windows release path：
 
 ```text
 green main SHA
@@ -316,7 +211,7 @@ installer / portable source SHA
 public tag SHA
 ```
 
-并通过：
+同时必须通过：
 
 - Backend / Frontend / Desktop；
 - dependency-security；

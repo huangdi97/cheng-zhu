@@ -86,6 +86,21 @@ const SCREEN_RUNTIME_OFF = {
   blockers: [],
 }
 
+function expressionPlan(event, target = '') {
+  const silent = event.status !== 'SHOWN' || event.expression_action === 'SILENT'
+  return {
+    action: event.expression_action,
+    guidance_kind: event.kind || null,
+    target_participant_id: target,
+    text: event.text || '',
+    source_refs: event.source_refs || [],
+    warnings: silent && event.reason ? [`Suppressed: ${event.reason}`] : [],
+    max_length: silent ? 0 : 1200,
+    render_as: silent ? 'SILENCE' : 'PRIMARY_CARD',
+    suppression_reasons: silent && event.reason ? [event.reason] : [],
+  }
+}
+
 const DECISION = {
   id: 'ci-decision',
   space_id: SPACE.id,

@@ -229,6 +229,12 @@ backend/tests/test_at_rest.py            （10 例 → 22 例：保护结果状�
 | 1 | `47380259159` | 58b6bb4 | **failure** — 环境漂移：Playwright 不支持 `ubuntu26.04-x64`；backend 死在 pytest 收集期（PortAudio 无音频服务器） |
 | 2 | `47391691707` | 15730d6 | 修 CI runner 后：`frontend` / `desktop` / `dependency-security` / `hva` / `e2e-visual` / `e2e-playwright` **success**；`backend` **failure**（2 个新测试写成了 Windows 断言，见下） |
 | 3 | `47395043919` | 26d3a58 | **10/10 job success**：`backend`、`frontend`、`desktop`、`hva`、`e2e-visual`、`e2e-playwright`、`e2e-smoke`、`packaged-smoke`、`dependency-security`、`ci-gate` |
+| 4 | `47476099937` | 46c5b5f | 首次 `hva` **红**（单点：`onboarding-goal sizes=4 ink=0.635`）、`ci-gate` 连带红，其余全绿；`gh run rerun --failed` 后 **hva success / ci-gate success / CI success** |
+
+第 4 轮必须写清：该提交只改文档，前端字节与第 3 轮完全相同，所以这**不是**改出来的红，
+而是 **HVA 在 `onboarding-goal` 这个面上的测量抖动**（同一份代码两次运行一红一绿）。
+这不能被「重跑过了」掩盖：它意味着自动 HVA 在该面上不是确定性的，产品所有者签收前应当知道。
+本轮**没有**调整阈值、没有删掉该面、也没有更新任何基线。
 
 第 3 轮的含义：
 

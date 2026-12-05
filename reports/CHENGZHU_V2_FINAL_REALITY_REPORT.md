@@ -74,6 +74,7 @@
 | 1 | `47380259159` | failure：Playwright 不支持 `ubuntu26.04-x64`；backend 死在 pytest 收集期（PortAudio 无音频服务器）—— **环境漂移，diff 无关** |
 | 2 | `47391691707` | 固定 runner 后：`frontend`/`desktop`/`dependency-security`/`hva`/`e2e-visual`/`e2e-playwright` 绿；`backend` 红（2 个新测试写成 Windows 断言 —— 我的测试缺陷） |
 | 3 | `47395043919` | **10/10 success**：backend、frontend、desktop、hva、e2e-visual、e2e-playwright、e2e-smoke、packaged-smoke、dependency-security、ci-gate |
+| 4 | `47476099937` | `hva` 单点 flake（`onboarding-goal`），`ci-gate` 连带红；`--failed` 重跑后 **全绿**（见 Runtime Acceptance §7 对 flake 的说明） |
 
 ### C.2 本机（Windows）
 

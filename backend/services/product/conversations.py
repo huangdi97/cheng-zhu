@@ -1433,6 +1433,9 @@ def evaluate_guidance(session_id: str, body: dict[str, Any]) -> dict[str, Any]:
 DIRECT_QUESTION_DETECTOR_VERSION = "heuristic-v1"
 
 
+DIRECT_QUESTION_DETECTOR_VERSION = "heuristic-v1"
+
+
 def _looks_like_direct_question(text: str) -> bool:
     normalized = str(text or "").strip().lower()
     if not normalized:
@@ -1482,69 +1485,12 @@ def direct_question_prediction(
     }
 
 
-def _transcript_auto_origin(
-    *,
-    transcript_segment_id: str,
-    channel: str,
-    session: dict[str, Any],
-    decision_class: str = "SHOWN",
-) -> dict[str, Any]:
-    """Immutable provenance for Stable-eligible automatic Guidance evidence."""
-    segment_id = str(transcript_segment_id or "").strip()
-    if not segment_id:
-        return {}
-    policy = _normalize_session_policy(session.get("policy"))
-    return {
-        "kind": "TRANSCRIPT_AUTO",
-        "runtime": "AUTOMATIC_TRANSCRIPT_GUIDANCE",
-        "transcript_segment_id": segment_id,
-        "channel": str(channel or "PRIMARY_AUDIO").upper(),
-        "ai_assistance": str(policy.get("ai_assistance") or ""),
-        "assistance_mode": str(session.get("assistance_mode") or "BALANCED").upper(),
-        "decision_class": str(decision_class or "SHOWN").upper(),
-    }
-
-
-def _persist_transcript_silence(
-    session_id: str,
-    *,
-    session: dict[str, Any],
-    transcript_segment_id: str,
-    channel: str,
-    reason: str,
-    decision_class: str,
-    kind: str = "RECALL",
-    source_refs: Optional[list[dict[str, Any]]] = None,
-) -> None:
-    # Direct unit/dogfood calls that are not attached to a persisted transcript
-    # remain engineering-only and do not manufacture Stable evidence.
-    origin = _transcript_auto_origin(
-        transcript_segment_id=transcript_segment_id,
-        channel=channel,
-        session=session,
-        decision_class=decision_class,
-    )
-    if not origin:
-        return
-    _persist_guidance(
-        session_id,
-        kind=kind,
-        action=ExpressionAction.SILENT.value,
-        text="",
-        source_refs=list(source_refs or []),
-        status="SUPPRESSED",
-        reason=reason,
-        origin=origin,
-    )
-
-
 def guidance_from_transcript(
     session_id: str,
     text: str,
     *,
     channel: str = "PRIMARY_AUDIO",
     frozen_direct_question: Optional[dict[str, Any]] = None,
-    transcript_segment_id: str = "",
 ) -> Optional[dict[str, Any]]:
     """Conservative automatic guidance from a final Conversation ASR segment.
 
@@ -1558,7 +1504,29 @@ def guidance_from_transcript(
     state = dict(session.get("state") or {})
     state["current_topic"] = str(text or "").strip()[:500]
     store.update("conversation_session", session_id, {"state": state, "updated_at": store.now()})
-    if str(session.get("assistance_mode") or "BALANCED").upper() == "QUIET":
+
+    normalized_channel = str(channel or "PRIMARY_AUDIO").upper()
+    if frozen_direct_question is None:
+        direct_question = direct_question_prediction(
+            cleaned,
+            channel=normalized_channel,
+            ai_assistance=policy["ai_assistance"],
+        )
+    else:
+        direct_question = dict(frozen_direct_question)
+        frozen_valid = (
+            isinstance(direct_question.get("eligible"), bool)
+            and isinstance(direct_question.get("predicted"), bool)
+            and bool(str(direct_question.get("detector_version") or "").strip())
+            and str(direct_question.get("channel") or "").upper() == normalized_channel
+            and str(direct_question.get("ai_assistance") or "").upper() == policy["ai_assistance"]
+        )
+        if not frozen_valid:
+            # A capture path that cannot prove the exact detector decision must
+            # not silently recompute and then claim the new result was the one
+            # frozen with the transcript.
+            return None
+    if not direct_question["eligible"]:
         return None
 
     # Direct questions are first-class and remain allowed in Quiet mode. Use
@@ -2584,6 +2552,28 @@ def diagnostics() -> dict[str, Any]:
     active_sessions = int(store.scalar("SELECT COUNT(*) FROM conversation_session WHERE status = 'ACTIVE'") or 0)
     ended_sessions = int(store.scalar("SELECT COUNT(*) FROM conversation_session WHERE status = 'ENDED'") or 0)
     transcripts = int(store.scalar("SELECT COUNT(*) FROM conversation_transcript_segment") or 0)
+    transcript_eval_rows = store.rows(
+        "SELECT analysis_json FROM conversation_transcript_segment "
+        "WHERE is_final = 1 AND UPPER(channel) != 'SELF_MIC' ORDER BY created_at ASC"
+    )
+    direct_question_prediction_available = 0
+    direct_question_prediction_ineligible = 0
+    direct_question_prediction_unavailable = 0
+    for transcript_row in transcript_eval_rows:
+        analysis = transcript_row.get("analysis")
+        direct = analysis.get("direct_question") if isinstance(analysis, dict) else None
+        versioned = (
+            isinstance(direct, dict)
+            and isinstance(direct.get("eligible"), bool)
+            and isinstance(direct.get("predicted"), bool)
+            and bool(str(direct.get("detector_version") or "").strip())
+        )
+        if not versioned:
+            direct_question_prediction_unavailable += 1
+        elif direct.get("eligible") is True:
+            direct_question_prediction_available += 1
+        else:
+            direct_question_prediction_ineligible += 1
     screen_observations = int(store.scalar("SELECT COUNT(*) FROM conversation_screen_context") or 0)
     confirmed_items = int(store.scalar(
         "SELECT COUNT(*) FROM conversation_item WHERE review_status IN ('USER_CONFIRMED','USER_EDITED','SOURCE_CONFIRMED')"
@@ -2730,16 +2720,8 @@ def diagnostics() -> dict[str, Any]:
                 "prediction_unavailable": direct_question_prediction_unavailable,
                 "historical_reclassification": "FORBIDDEN",
             },
-            "auto_runtime_guidance_provenance": {
-                "auto_shown": auto_guidance_shown,
-                "auto_arbiter_silent": auto_arbiter_silent,
-                "auto_forced_silent": auto_forced_silent,
-                "manual_or_pre_v12_unclassified": guidance_without_auto_origin,
-                "stable_live_population": "TRANSCRIPT_AUTO_ONLY",
-                "useful_silence_population": "TRANSCRIPT_AUTO_DECISION_CLASS_ARBITER_ONLY",
-            },
             "explicit_feedback_boundary": "LOCAL_EXPLICIT_SELF_REPORT; reviewer identity and authorized real-use status are not system-verified.",
-            "interpretation": "Observed proxies are not precision/quality/PMF claims. Direct-question precision/recall uses only capture-time frozen predictions plus independent human actual labels. Stable live-guidance metrics use only v12 TRANSCRIPT_AUTO origin; Useful Silence counts only ARBITER silence, while manual/pre-v12 and forced silence remain audit history outside that denominator. Local self-report rows are evidence inputs only; they are not real-user identity proof or release evidence until independently labeled and paired with an authorized pilot manifest.",
+            "interpretation": "Observed proxies are not precision/quality/PMF claims. Direct-question precision/recall uses only capture-time frozen predictions plus independent human actual labels; historical rows without frozen predictions stay unavailable. Local self-report rows are evidence inputs only; they are not real-user identity proof or release evidence until independently labeled and paired with an authorized pilot manifest.",
         },
         "health": {
             "database": "AVAILABLE" if store.schema_version() == LATEST_SCHEMA_VERSION else "NEEDS_ACTION",

@@ -10,7 +10,7 @@ from services.storage import product as store
 
 
 def test_v2_schema_is_additive_and_keeps_v1_tables(product_env):
-    assert store.schema_version() == 12
+    assert store.schema_version() == 11
     conn = sqlite3.connect(store.DB_PATH)
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     conn.close()
@@ -1092,6 +1092,887 @@ def test_guidance_arbiter_prefers_direct_question_and_can_stay_silent(product_en
     assert silent["event"]["expression_action"] == "SILENT"
 
 
+
+
+
+
+def test_reviewed_open_question_projects_to_longitudinal_thread_and_resolve_closes_it(product_env):
+    space = conversations.create_space("Thread Continuity", "PROJECT_SYNC")
+    session = conversations.create_session(space["id"], consent_ack=True)
+    conversations.start_session(session["id"])
+
+    candidate = conversations.add_item(
+        session["id"],
+        item_type="OpenQuestion",
+        title="谁负责 rollback drill？",
+        source_refs=[{"kind": "TRANSCRIPT_SEGMENT", "id": "seg-1", "excerpt": "rollback drill owner 还没定"}],
+        epistemic_status="OBSERVED",
+        review_status="AI_EXTRACTED",
+    )
+    # Review-only extraction must not create persistent continuity by itself.
+    assert conversations.space_detail(space["id"])["threads"] == []
+
+    confirmed = conversations.review_item(candidate["id"], "CONFIRM")
+    assert confirmed["review_status"] == "USER_CONFIRMED"
+    threads = conversations.space_detail(space["id"])["threads"]
+    assert len(threads) == 1
+    assert threads[0]["kind"] == "OpenQuestion"
+    assert threads[0]["text"] == "谁负责 rollback drill？"
+    assert threads[0]["status"] == "OPEN"
+    assert any(ref["kind"] == "CONVERSATION_ITEM" and ref["id"] == candidate["id"] for ref in threads[0]["source_refs"])
+
+    prepared = conversations.prepare_space(space["id"])
+    assert prepared["open_threads"][0]["id"] == threads[0]["id"]
+    assert "谁负责 rollback drill？" in prepared["agenda"]
+
+    resolved = conversations.review_item(candidate["id"], "RESOLVE")
+    assert resolved["state"] == "DONE"
+    assert conversations.space_detail(space["id"])["threads"] == []
+
+
+def test_rejected_open_thread_candidate_never_enters_long_term_continuity(product_env):
+    space = conversations.create_space("Rejected Thread", "DESIGN_REVIEW")
+    session = conversations.create_session(space["id"], consent_ack=True)
+    conversations.start_session(session["id"])
+    candidate = conversations.add_item(
+        session["id"],
+        item_type="Risk",
+        title="可能破坏 rollback window",
+        source_refs=[{"kind": "TRANSCRIPT_SEGMENT", "id": "seg-2", "excerpt": "只是猜测"}],
+        review_status="AI_EXTRACTED",
+    )
+    rejected = conversations.review_item(candidate["id"], "REJECT")
+    assert rejected["state"] == "UNKNOWN"
+    assert rejected["review_status"] == "USER_REJECTED"
+    assert conversations.space_detail(space["id"])["threads"] == []
+
+
+def test_conversation_item_review_statuses_gate_confirmed_truth_by_real_contract(product_env):
+    space = conversations.create_space("Review Set", "DESIGN_REVIEW")
+    session = conversations.create_session(space["id"], consent_ack=True)
+    conversations.start_session(session["id"])
+    refs = [{"kind": "TRANSCRIPT_SEGMENT", "id": "seg-review", "excerpt": "我们决定采用 v9"}]
+
+    # AI_EXTRACTED is the extraction boundary: a candidate is never agreement.
+    candidate = conversations.add_item(
+        session["id"],
+        item_type="Decision",
+        title="我们决定采用 v9",
+        source_refs=refs,
+        source_excerpt="我们决定采用 v9",
+    )
+    assert candidate["review_status"] == "AI_EXTRACTED"
+    assert candidate["state"] == "PROPOSED"
+    with pytest.raises(ValueError, match="明确确认"):
+        conversations.add_item(
+            session["id"],
+            item_type="Decision",
+            title="我们决定采用 v9b",
+            state="AGREED",
+            review_status="AI_EXTRACTED",
+            source_refs=refs,
+        )
+
+    # The review set is closed: an invented status is not a product state.
+    with pytest.raises(ValueError, match="审核状态"):
+        conversations.add_item(
+            session["id"],
+            item_type="Risk",
+            title="invented review state",
+            review_status="MODEL_CONFIRMED",
+            source_refs=refs,
+        )
+
+    risk = conversations.add_item(
+        session["id"],
+        item_type="Risk",
+        title="可能破坏 rollback window",
+        source_refs=refs,
+        source_excerpt="只是猜测",
+    )
+    rejected = conversations.review_item(risk["id"], "REJECT")
+    assert rejected["review_status"] == "USER_REJECTED"
+    assert rejected["state"] == "UNKNOWN"
+
+    decision = conversations.add_item(
+        session["id"],
+        item_type="Decision",
+        title="我们决定采用 v10",
+        source_refs=refs,
+        source_excerpt="我们决定采用 v10",
+    )
+    conversations.review_item(decision["id"], "CONFIRM")
+    edited = conversations.review_item(
+        decision["id"], "EDIT", {"title": "我们决定采用 v10 并冻结发布窗口"},
+    )
+    assert edited["review_status"] == "USER_EDITED"
+    assert edited["state"] == "AGREED"
+
+    # SOURCE_CONFIRMED: no review action and no extraction path produces this
+    # state -- the explicit add_item contract is its only producer -- and the rest
+    # of the truth model treats it exactly like USER_CONFIRMED / USER_EDITED.
+    source_confirmed = conversations.add_item(
+        session["id"],
+        item_type="Decision",
+        title="我们决定采用 v11",
+        state="AGREED",
+        review_status="SOURCE_CONFIRMED",
+        epistemic_status="SOURCE_CONFIRMED",
+        source_refs=refs,
+        source_excerpt="来源本身写明了 v11",
+    )
+    assert source_confirmed["review_status"] == "SOURCE_CONFIRMED"
+    assert source_confirmed["state"] == "AGREED"
+
+    confirmed_thread = conversations.add_item(
+        session["id"],
+        item_type="OpenQuestion",
+        title="谁负责 v12 的 rollback drill？",
+        review_status="SOURCE_CONFIRMED",
+        epistemic_status="SOURCE_CONFIRMED",
+        source_refs=refs,
+    )
+
+    assert {item["id"] for item in conversations._confirmed_context_items(space["id"])} == {
+        edited["id"],
+        source_confirmed["id"],
+        confirmed_thread["id"],
+    }
+
+    prepared = conversations.prepare_space(space["id"])
+    assert {item["id"] for item in prepared["related_decisions"]} == {edited["id"], source_confirmed["id"]}
+    assert {item["id"] for item in prepared["open_questions"]} == {confirmed_thread["id"]}
+
+    thread_item_ids = {
+        ref["id"]
+        for thread in conversations.space_detail(space["id"])["threads"]
+        for ref in thread["source_refs"]
+        if str(ref.get("kind") or "") == "CONVERSATION_ITEM"
+    }
+    assert thread_item_ids == {confirmed_thread["id"]}
+    assert rejected["id"] not in thread_item_ids
+    assert candidate["id"] not in thread_item_ids
+
+
+def test_deadline_requires_provenance(product_env):
+    space = conversations.create_space("Deadline Truth", "PROJECT_SYNC")
+    session = conversations.create_session(space["id"], consent_ack=True)
+    conversations.start_session(session["id"])
+
+    with pytest.raises(ValueError, match="Deadline 必须带来源"):
+        conversations.add_item(
+            session["id"],
+            item_type="Deadline",
+            title="周五前上线",
+        )
+
+    deadline = conversations.add_item(
+        session["id"],
+        item_type="Deadline",
+        title="周五前上线",
+        source_refs=[{"kind": "USER_NOTE", "excerpt": "明确说周五前"}],
+    )
+    assert deadline["type"] == "Deadline"
+    assert deadline["source_refs"]
+
+
+
+
+
+def test_deadline_time_semantics_stay_review_only_until_datetime_and_timezone_are_explicit(product_env):
+    space = conversations.create_space("Temporal Truth", "PROJECT_SYNC")
+    session = conversations.create_session(space["id"], consent_ack=True)
+    conversations.start_session(session["id"])
+    deadline = conversations.add_item(
+        session["id"],
+        item_type="Deadline",
+        title="下周五前上线",
+        source_refs=[{"kind": "USER_NOTE", "excerpt": "下周五前上线"}],
+        time_semantics={
+            "original_text": "下周五前上线",
+            "normalized_datetime": "",
+            "timezone": "",
+            "ambiguity": "AMBIGUOUS",
+        },
+    )
+    assert deadline["time_semantics"]["original_text"] == "下周五前上线"
+    assert deadline["time_semantics"]["ambiguity"] == "AMBIGUOUS"
+    assert deadline["state"] == "PROPOSED"
+    assert deadline["review_status"] == "AI_EXTRACTED"
+
+    with pytest.raises(ValueError, match="时间仍有歧义"):
+        conversations.review_item(deadline["id"], "CONFIRM")
+
+    confirmed = conversations.review_item(deadline["id"], "CONFIRM", {
+        "due_at": "2026-10-16T18:00",
+        "time_semantics": {
+            "original_text": "下周五前上线",
+            "normalized_datetime": "2026-10-16T18:00",
+            "timezone": "Asia/Shanghai",
+            "ambiguity": "EXACT",
+        },
+    })
+    assert confirmed["state"] == "COMMITTED"
+    assert confirmed["review_status"] == "USER_CONFIRMED"
+    assert confirmed["due_at"] == "2026-10-16T18:00"
+    assert confirmed["time_semantics"] == {
+        "original_text": "下周五前上线",
+        "normalized_datetime": "2026-10-16T18:00",
+        "timezone": "Asia/Shanghai",
+        "ambiguity": "EXACT",
+    }
+
+
+def test_transcript_deadline_candidate_preserves_original_time_text_as_ambiguous(product_env):
+    space = conversations.create_space("Transcript Temporal", "PROJECT_SYNC")
+    session = conversations.create_session(space["id"], capture_mode="TRANSCRIPT", consent_ack=True)
+    conversations.start_session(session["id"])
+    store.insert("conversation_transcript_segment", {
+        "id": "cts_deadline_time",
+        "space_id": space["id"],
+        "session_id": session["id"],
+        "channel": "PRIMARY_AUDIO",
+        "text": "我们周五前完成 rollout。",
+        "provider": "test",
+        "source": "TEST",
+        "is_final": True,
+        "created_at": store.now(),
+    })
+    candidates = conversations.extract_transcript_candidates(session["id"])
+    deadline = next(item for item in candidates if item["type"] == "Deadline")
+    assert deadline["time_semantics"]["original_text"] == "我们周五前完成 rollout"
+    assert deadline["time_semantics"]["normalized_datetime"] == ""
+    assert deadline["time_semantics"]["timezone"] == ""
+    assert deadline["time_semantics"]["ambiguity"] == "AMBIGUOUS"
+    with pytest.raises(ValueError, match="时间仍有歧义"):
+        conversations.review_item(deadline["id"], "CONFIRM")
+
+
+def test_session_delete_removes_projected_open_thread_but_keeps_tombstone(product_env):
+    space = conversations.create_space("Thread Delete Boundary", "PROJECT_SYNC")
+    session = conversations.create_session(space["id"], consent_ack=True)
+    conversations.start_session(session["id"])
+    item = conversations.add_item(
+        session["id"],
+        item_type="OpenQuestion",
+        title="谁负责 rollback drill？",
+        source_refs=[{"kind": "TRANSCRIPT_SEGMENT", "id": "seg-thread-delete", "excerpt": "owner 还没定"}],
+        epistemic_status="OBSERVED",
+    )
+    conversations.review_item(item["id"], "CONFIRM")
+    threads = conversations.space_detail(space["id"])["threads"]
+    assert len(threads) == 1
+    thread_id = threads[0]["id"]
+
+    conversations.end_session(session["id"])
+    result = conversations.delete_session(session["id"], confirmed_policy="TOMBSTONE")
+    assert result["provenance_tombstones"] == 1
+    assert result["removed_open_thread_projections"] == 1
+    assert store.get("conversation_open_thread", thread_id) is None
+    assert conversations.space_detail(space["id"])["threads"] == []
+    tomb = store.select(
+        "conversation_provenance_tombstone",
+        where="original_item_id = ?",
+        params=(item["id"],),
+    )
+    assert tomb and tomb[0]["title"] == "谁负责 rollback drill？"
+
+
+def test_started_session_keeps_frozen_open_thread_after_space_thread_is_resolved(product_env):
+    space = conversations.create_space("Frozen Thread Pack", "DESIGN_REVIEW")
+    prior = conversations.create_session(space["id"], title="Prior review", consent_ack=True)
+    conversations.start_session(prior["id"])
+    item = conversations.add_item(
+        prior["id"],
+        item_type="Risk",
+        title="rollback drill 还没有 owner",
+        source_refs=[{"kind": "TRANSCRIPT_SEGMENT", "id": "seg-thread-pack", "excerpt": "owner unresolved"}],
+        epistemic_status="OBSERVED",
+    )
+    conversations.review_item(item["id"], "CONFIRM")
+    conversations.end_session(prior["id"])
+
+    current = conversations.create_session(space["id"], title="Current review", consent_ack=True)
+    started = conversations.start_session(current["id"])
+    frozen_threads = started["pack"]["payload"]["session_brief"]["open_threads"]
+    assert len(frozen_threads) == 1
+    assert frozen_threads[0]["text"] == "rollback drill 还没有 owner"
+    assert frozen_threads[0]["source_refs"]
+    assert started["session"]["state"]["open_threads"] == [frozen_threads[0]["id"]]
+
+    context_before = conversations.session_context(current["id"])
+    assert context_before["brief"]["open_threads"][0]["id"] == frozen_threads[0]["id"]
+
+    conversations.review_item(item["id"], "RESOLVE")
+    assert conversations.space_detail(space["id"])["threads"] == []
+
+    # The active Session remains a historical snapshot of what was known/open
+    # when it started; resolving the Space thread cannot rewrite this Pack.
+    context_after = conversations.session_context(current["id"])
+    assert context_after["brief"]["open_threads"] == frozen_threads
+
+
+
+
+
+def test_expression_plan_is_derived_from_guidance_and_explicit_audience_only(product_env):
+    space = conversations.create_space("Plan", "DESIGN_REVIEW")
+    session = conversations.create_session(space["id"], consent_ack=True)
+    conversations.start_session(session["id"])
+
+    shown = conversations.evaluate_guidance(session["id"], {
+        "talking_point": "只补一条有来源的 benchmark",
+        "source_refs": [{"kind": "DOCUMENT", "id": "bench", "visibility": "PRIVATE"}],
+        "audience_participant_id": "cp_explicit",
+        "audience_role": "CTO",
+        "audience_concern": "回滚风险",
+    })["guidance"]
+    plan = shown["expression_plan"]
+    assert plan["action"] == shown["expression_action"]
+    assert plan["guidance_kind"] == "TALKING_POINT"
+    assert plan["target_participant_id"] == "cp_explicit"
+    assert plan["render_as"] == "PRIMARY_CARD"
+    assert plan["source_refs"] == shown["source_refs"]
+    assert plan["suppression_reasons"] == []
+    assert any("explicitly stated concern" in x for x in plan["warnings"])
+
+    silent = conversations.evaluate_guidance(session["id"], {
+        "candidate_text": "先别打断",
+        "user_speaking": True,
+        "source_refs": [{"kind": "DOCUMENT", "id": "bench", "visibility": "PRIVATE"}],
+        "audience_participant_id": "cp_explicit",
+    })
+    assert silent["guidance"] is None
+    silent_plan = silent["event"]["expression_plan"]
+    assert silent_plan["action"] == "SILENT"
+    assert silent_plan["render_as"] == "SILENCE"
+    assert silent_plan["target_participant_id"] == "cp_explicit"
+    assert silent_plan["suppression_reasons"] == ["USER_SPEAKING"]
+
+    # The DB row remains the existing Guidance event schema: Expression Plan is
+    # a service-boundary read model, not a second mutable truth store.
+    raw = store.get("conversation_guidance_event", shown["id"])
+    assert raw is not None
+    assert "expression_plan" not in raw
+
+    history = conversations.guidance_history(session["id"], 10)
+    from_history = next(x for x in history if x["id"] == shown["id"])
+    assert from_history["expression_plan"] == plan
+
+    cleared = conversations.evaluate_guidance(session["id"], {
+        "direct_question": "还有什么？",
+        "audience_participant_id": "",
+    })["guidance"]
+    assert cleared["expression_plan"]["target_participant_id"] == ""
+
+
+def test_guidance_arbiter_critical_risk_visibility_duplicate_social_and_budget(product_env):
+    space = conversations.create_space("Arbiter", "DESIGN_REVIEW")
+
+    # Critical risk outranks user-speaking suppression when it has allowed provenance.
+    risk_session = conversations.create_session(space["id"], consent_ack=True)
+    conversations.start_session(risk_session["id"])
+    risk = conversations.evaluate_guidance(risk_session["id"], {
+        "critical_risk": "当前承诺会破坏 rollback window",
+        "candidate_text": "普通补充",
+        "user_speaking": True,
+        "source_refs": [{"kind": "DOCUMENT", "id": "risk", "visibility": "PRIVATE"}],
+    })
+    assert risk["guidance"]["kind"] == "RISK"
+    assert risk["guidance"]["reason"] == "CRITICAL_RISK"
+
+    blocked_session = conversations.create_session(space["id"], consent_ack=True)
+    conversations.start_session(blocked_session["id"])
+    blocked = conversations.evaluate_guidance(blocked_session["id"], {
+        "candidate_text": "只在隐藏来源里的信息",
+        "source_refs": [{"kind": "DOCUMENT", "id": "hidden", "visibility": "NO_GUIDANCE"}],
+        "relevance": 1, "novelty": 1, "provenance_strength": 1,
+    })
+    assert blocked["suppressed"] == "SOURCE_VISIBILITY_BLOCKED"
+
+    social_session = conversations.create_session(space["id"], consent_ack=True)
+    conversations.start_session(social_session["id"])
+    social = conversations.evaluate_guidance(social_session["id"], {
+        "candidate_text": "此刻不适合主动打断",
+        "source_refs": [{"kind": "USER_NOTE", "excerpt": "context"}],
+        "relevance": 1, "novelty": 1, "provenance_strength": 1,
+        "social_risk": 2,
+    })
+    assert social["suppressed"] == "SOCIAL_RISK"
+
+    dup_session = conversations.create_session(space["id"], consent_ack=True)
+    conversations.start_session(dup_session["id"])
+    body = {
+        "candidate_text": "Q4 benchmark 证明 10x scale",
+        "source_refs": [{"kind": "DOCUMENT", "id": "bench"}],
+        "relevance": 1, "novelty": 1, "provenance_strength": 1,
+    }
+    first = conversations.evaluate_guidance(dup_session["id"], body)
+    assert first["guidance"] is not None
+    duplicate = conversations.evaluate_guidance(dup_session["id"], body)
+    assert duplicate["suppressed"] == "DUPLICATE_GUIDANCE"
+
+    budget_session = conversations.create_session(space["id"], consent_ack=True, assistance_mode="BALANCED")
+    conversations.start_session(budget_session["id"])
+    for index in range(3):
+        shown = conversations.evaluate_guidance(budget_session["id"], {
+            "candidate_text": f"独立建议 {index}",
+            "source_refs": [{"kind": "DOCUMENT", "id": f"src-{index}"}],
+            "relevance": 1, "novelty": 1, "provenance_strength": 1,
+        })
+        assert shown["guidance"] is not None
+    exhausted = conversations.evaluate_guidance(budget_session["id"], {
+        "candidate_text": "第四条独立建议",
+        "source_refs": [{"kind": "DOCUMENT", "id": "src-4"}],
+        "relevance": 1, "novelty": 1, "provenance_strength": 1,
+    })
+    assert exhausted["suppressed"] == "SUGGESTION_BUDGET"
+
+
+def test_direct_question_cancels_stale_opportunity(product_env):
+    space = conversations.create_space("Priority", "PROJECT_SYNC")
+    session = conversations.create_session(space["id"], consent_ack=True)
+    conversations.start_session(session["id"])
+    opportunity = conversations.evaluate_guidance(session["id"], {
+        "candidate_text": "先补充 benchmark",
+        "source_refs": [{"kind": "DOCUMENT", "id": "bench"}],
+        "relevance": 1, "novelty": 1, "provenance_strength": 1,
+    })["guidance"]
+    assert opportunity
+
+    direct = conversations.evaluate_guidance(session["id"], {"direct_question": "为什么？"})
+    assert direct["guidance"]["kind"] == "ANSWER_CUE"
+    stored = conversations.guidance_history(session["id"], 10)
+    old = next(x for x in stored if x["id"] == opportunity["id"])
+    assert old["user_action"] == "CANCELLED_BY_DIRECT_QUESTION"
+
+
+
+
+def test_proactive_recall_and_open_question_require_allowed_source_visibility(product_env):
+    space = conversations.create_space("Visibility", "PROJECT_SYNC")
+
+    prior = conversations.create_session(space["id"], consent_ack=True)
+    conversations.start_session(prior["id"])
+    hidden = conversations.add_item(
+        prior["id"],
+        item_type="Decision",
+        title="hidden migration fact",
+        source_refs=[{"kind": "DOCUMENT", "id": "secret", "visibility": "NO_GUIDANCE"}],
+    )
+    conversations.review_item(hidden["id"], "CONFIRM")
+    conversations.end_session(prior["id"])
+
+    live = conversations.create_session(space["id"], consent_ack=True)
+    conversations.start_session(live["id"])
+    result = conversations.evaluate_guidance(live["id"], {"current_topic": "hidden migration"})
+    assert result["guidance"] is None
+
+    open_item = conversations.add_item(
+        live["id"],
+        item_type="OpenQuestion",
+        title="hidden owner question",
+        source_refs=[{"kind": "DOCUMENT", "id": "secret-q", "visibility": "HIDDEN"}],
+    )
+    assert open_item["review_status"] == "AI_EXTRACTED"
+    result2 = conversations.evaluate_guidance(live["id"], {"current_topic": "unrelated"})
+    assert result2["guidance"] is None
+
+
+
+
+def test_transcript_direct_question_is_first_class_even_in_quiet_and_self_mic_never_interrupts(product_env):
+    space = conversations.create_space("Quiet Questions", "PROJECT_SYNC")
+    prior = conversations.create_session(space["id"], consent_ack=True)
+    conversations.start_session(prior["id"])
+    decision = conversations.add_item(
+        prior["id"],
+        item_type="Decision",
+        title="offline migration 采用 v2",
+        source_refs=[{"kind": "USER_NOTE", "excerpt": "明确采用 v2", "visibility": "PRIVATE"}],
+    )
+    conversations.review_item(decision["id"], "CONFIRM")
+    conversations.end_session(prior["id"])
+
+    live = conversations.create_session(space["id"], consent_ack=True, assistance_mode="QUIET")
+    conversations.start_session(live["id"])
+    cue = conversations.guidance_from_transcript(
+        live["id"],
+        "为什么之前选择 offline migration v2？",
+        channel="PRIMARY_AUDIO",
+    )
+    assert cue is not None
+    assert cue["kind"] == "ANSWER_CUE"
+    assert cue["reason"] == "TRANSCRIPT_DIRECT_QUESTION"
+    assert "已确认历史" in cue["text"]
+    assert cue["source_refs"]
+
+    self_mic = conversations.guidance_from_transcript(
+        live["id"],
+        "为什么之前选择 offline migration v2？",
+        channel="SELF_MIC",
+    )
+    assert self_mic is None
+
+
+def test_transcript_guidance_consumes_frozen_direct_question_decision_without_reclassification(product_env, monkeypatch):
+    space = conversations.create_space("Frozen DQ Runtime", "PROJECT_SYNC")
+    live = conversations.create_session(space["id"], consent_ack=True, assistance_mode="QUIET")
+    conversations.start_session(live["id"])
+
+    frozen = {
+        "eligible": True,
+        "predicted": True,
+        "detector_version": "heuristic-v1",
+        "channel": "PRIMARY_AUDIO",
+        "ai_assistance": "AI_ALLOWED",
+    }
+
+    def must_not_reclassify(_text):
+        raise AssertionError("capture-time frozen prediction must be reused")
+
+    monkeypatch.setattr(conversations, "_looks_like_direct_question", must_not_reclassify)
+    cue = conversations.guidance_from_transcript(
+        live["id"],
+        "这段文本即使 detector 实现后来变化，也必须使用冻结结果",
+        channel="PRIMARY_AUDIO",
+        frozen_direct_question=frozen,
+    )
+    assert cue is not None
+    assert cue["kind"] == "ANSWER_CUE"
+    assert cue["reason"] == "TRANSCRIPT_DIRECT_QUESTION"
+
+    # A malformed/mismatched snapshot fails closed instead of being
+    # reclassified with whatever detector happens to ship now.
+    assert conversations.guidance_from_transcript(
+        live["id"],
+        "为什么？",
+        channel="PRIMARY_AUDIO",
+        frozen_direct_question={**frozen, "channel": "SELF_MIC"},
+    ) is None
+
+
+def test_transcript_can_surface_frozen_source_as_contribution_opportunity_without_promoting_notes(product_env):
+    material = materials.create_material(
+        "Q4 Benchmark",
+        kind="PROJECT",
+        usage="FACTS",
+        text=("Q4 benchmark validated offline migration at 10x data scale with repeatable results. " * 3),
+    )
+    from services.product import quick_notes
+    note = quick_notes.create_note("Q4 benchmark 只是提醒，不是证据。", title="Private reminder")
+    space = conversations.create_space(
+        "Source Opportunity",
+        "DESIGN_REVIEW",
+        selected_source_ids=[material["id"]],
+        selected_quick_note_ids=[note["id"]],
+    )
+    live = conversations.create_session(space["id"], consent_ack=True, assistance_mode="BALANCED")
+    conversations.start_session(live["id"])
+
+    opportunity = conversations.guidance_from_transcript(
+        live["id"],
+        "现在讨论 Q4 benchmark data scale",
+        channel="PRIMARY_AUDIO",
+    )
+    assert opportunity is not None
+    assert opportunity["kind"] == "CONTRIBUTION_OPPORTUNITY"
+    assert opportunity["reason"] == "TRANSCRIPT_SOURCE_OPPORTUNITY"
+    assert opportunity["source_refs"][0]["version_id"]
+
+    # A Quick Note remains queryable manually but is not eligible for automatic
+    # proactive promotion.
+    note_only_space = conversations.create_space(
+        "Notes Only",
+        "DESIGN_REVIEW",
+        selected_quick_note_ids=[note["id"]],
+    )
+    note_session = conversations.create_session(note_only_space["id"], consent_ack=True)
+    conversations.start_session(note_session["id"])
+    assert conversations.guidance_from_transcript(
+        note_session["id"],
+        "Q4 benchmark 只是提醒",
+        channel="PRIMARY_AUDIO",
+    ) is None
+
+
+def test_transcript_recall_obeys_visibility_and_suggestion_budget(product_env):
+    space = conversations.create_space("Transcript Guard", "PROJECT_SYNC")
+    prior = conversations.create_session(space["id"], consent_ack=True)
+    conversations.start_session(prior["id"])
+
+    allowed = conversations.add_item(
+        prior["id"],
+        item_type="Decision",
+        title="allowed architecture decision",
+        source_refs=[{"kind": "USER_NOTE", "excerpt": "明确决定", "visibility": "PRIVATE"}],
+    )
+    conversations.review_item(allowed["id"], "CONFIRM")
+    hidden = conversations.add_item(
+        prior["id"],
+        item_type="Decision",
+        title="hidden pricing decision",
+        source_refs=[{"kind": "DOCUMENT", "id": "hidden", "visibility": "NO_GUIDANCE"}],
+    )
+    conversations.review_item(hidden["id"], "CONFIRM")
+    conversations.end_session(prior["id"])
+
+    live = conversations.create_session(space["id"], consent_ack=True, assistance_mode="BALANCED")
+    conversations.start_session(live["id"])
+    assert conversations.guidance_from_transcript(live["id"], "hidden pricing") is None
+
+    # Fill the Balanced proactive budget with three distinct manual opportunities.
+    for i in range(3):
+        shown = conversations.evaluate_guidance(live["id"], {
+            "candidate_text": f"budget item {i}",
+            "source_refs": [{"kind": "DOCUMENT", "id": f"b-{i}", "visibility": "PRIVATE"}],
+            "relevance": 1, "novelty": 1, "provenance_strength": 1,
+        })
+        assert shown["guidance"] is not None
+    assert conversations.guidance_from_transcript(live["id"], "allowed architecture") is None
+
+
+def test_frozen_pack_records_resolved_processing_route(product_env, monkeypatch):
+    from core import config as core_config
+
+    class Cfg:
+        stt_provider = "whisper"
+        doubao_stt_api_key = ""
+        doubao_stt_access_token = ""
+        candidate_stt_provider = "whisper"
+        candidate_remote_stt_enabled = False
+
+    monkeypatch.setattr(core_config, "get_config", lambda: Cfg())
+    space = conversations.create_space("Pack Privacy", "PROJECT_SYNC")
+    session = conversations.create_session(
+        space["id"],
+        capture_mode="TRANSCRIPT",
+        processing_mode="LOCAL",
+        consent_ack=True,
+    )
+    started = conversations.start_session(session["id"])
+    runtime = started["pack"]["payload"]["processing_runtime"]
+    assert runtime["mode"] == "LOCAL"
+    assert runtime["configured_stt_provider"] == "whisper"
+    assert runtime["main_audio_remote_possible"] is False
+    assert runtime["data_path"] == {
+        "capture": "LOCAL_DEVICE_CAPTURE",
+        "stt": "LOCAL_ONLY",
+        "inference": "LOCAL_DETERMINISTIC",
+        "retention": "LOCAL_PRODUCT_DB",
+        "writeback": "LOCAL_REVIEWED_DRAFT",
+        "external_execution": "EXPLICIT_SECOND_STEP_PROVIDER",
+        "audio_retention": "OFF",
+        "transcript_retention": "SPACE_POLICY",
+    }
+    assert runtime["blockers"] == []
+
+
+
+
+
+
+def test_resolved_data_path_distinguishes_no_capture_and_writeback_off(product_env, monkeypatch):
+    from core import config as core_config
+
+    class Cfg:
+        stt_provider = "doubao"
+        doubao_stt_api_key = "configured"
+        doubao_stt_access_token = ""
+        candidate_stt_provider = "doubao"
+        candidate_remote_stt_enabled = True
+
+    monkeypatch.setattr(core_config, "get_config", lambda: Cfg())
+    space = conversations.create_space("No Capture", "PROJECT_SYNC")
+    session = conversations.create_session(
+        space["id"],
+        capture_mode="NO_CAPTURE",
+        processing_mode="LOCAL",
+        consent_ack=True,
+        policy={"external_writeback": "OFF"},
+    )
+    runtime = conversations.processing_runtime_status(session)
+    assert runtime["blockers"] == []
+    assert runtime["data_path"]["capture"] == "NO_CAPTURE"
+    assert runtime["data_path"]["stt"] == "NOT_USED"
+    assert runtime["data_path"]["inference"] == "LOCAL_DETERMINISTIC"
+    assert runtime["data_path"]["retention"] == "LOCAL_PRODUCT_DB"
+    assert runtime["data_path"]["writeback"] == "DISABLED"
+    assert runtime["data_path"]["external_execution"] == "DISABLED"
+
+
+def test_profile_aware_guidance_taxonomy_and_expression_delivery(product_env, monkeypatch):
+    monkeypatch.setattr(
+        conversations.intelligence_store,
+        "get_voice_profile",
+        lambda owner: {
+            "profile": {
+                "explicit_preferences": {
+                    "conclusion_first": True,
+                    "target_seconds": 45,
+                    "shape": "bullet",
+                }
+            }
+        },
+    )
+    src = [{"kind": "DOCUMENT", "id": "bench", "visibility": "PRIVATE"}]
+
+    presentation_space = conversations.create_space("Demo", "PRESENTATION_QA")
+    presentation = conversations.create_session(
+        presentation_space["id"],
+        consent_ack=True,
+        assistance_mode="PRESENTATION",
+    )
+    conversations.start_session(presentation["id"])
+
+    blocked = conversations.evaluate_guidance(presentation["id"], {
+        "candidate_text": "主动补充一个销售式机会点",
+        "source_refs": src,
+        "relevance": 1, "novelty": 1, "provenance_strength": 1,
+        "goal_relevance": 1, "decision_impact": 1,
+    })
+    assert blocked["guidance"] is None
+    assert blocked["suppressed"] == "PROFILE_GUIDANCE_NOT_ALLOWED"
+
+    delivery = conversations.evaluate_guidance(presentation["id"], {
+        "delivery_focus": "回答 CTO 的 rollback concern",
+        "audience_role": "CTO",
+        "audience_concern": "rollback 风险",
+    })
+    assert delivery["guidance"]["kind"] == "DELIVERY"
+    assert delivery["guidance"]["reason"] == "EXPRESSION_PLANNER"
+    assert "先给结论" in delivery["guidance"]["text"]
+    assert "45 秒" in delivery["guidance"]["text"]
+    assert "CTO" in delivery["guidance"]["text"]
+    assert "rollback 风险" in delivery["guidance"]["text"]
+    assert delivery["guidance"]["source_refs"] == []
+
+    one_on_one_space = conversations.create_space("1:1", "ONE_ON_ONE")
+    one_on_one = conversations.create_session(
+        one_on_one_space["id"],
+        consent_ack=True,
+        assistance_mode="ONE_ON_ONE",
+    )
+    conversations.start_session(one_on_one["id"])
+    tp = conversations.evaluate_guidance(one_on_one["id"], {
+        "candidate_text": "补充已经确认的下周行动项",
+        "source_refs": src,
+        "relevance": 1, "novelty": 1, "provenance_strength": 1,
+        "goal_relevance": 1, "decision_impact": 1,
+    })
+    assert tp["guidance"]["kind"] == "TALKING_POINT"
+    assert tp["guidance"]["reason"] == "HIGH_VALUE_TALKING_POINT"
+
+    direct = conversations.evaluate_guidance(presentation["id"], {
+        "direct_question": "为什么？",
+    })
+    assert direct["guidance"]["kind"] == "ANSWER_CUE"
+
+
+def test_explicit_talking_point_requires_profile_permission_and_source(product_env):
+    presentation_space = conversations.create_space("Demo", "PRESENTATION_QA")
+    presentation = conversations.create_session(presentation_space["id"], consent_ack=True)
+    conversations.start_session(presentation["id"])
+    blocked = conversations.evaluate_guidance(presentation["id"], {
+        "talking_point": "这里补充一个未经允许的 talking point",
+        "source_refs": [{"kind": "DOCUMENT", "id": "src", "visibility": "PRIVATE"}],
+    })
+    assert blocked["suppressed"] == "PROFILE_GUIDANCE_NOT_ALLOWED"
+
+    review_space = conversations.create_space("Review", "DESIGN_REVIEW")
+    review = conversations.create_session(review_space["id"], consent_ack=True)
+    conversations.start_session(review["id"])
+    no_source = conversations.evaluate_guidance(review["id"], {
+        "talking_point": "这个要点没有来源",
+    })
+    assert no_source["suppressed"] == "TALKING_POINT_WITHOUT_ALLOWED_SOURCE"
+
+    shown = conversations.evaluate_guidance(review["id"], {
+        "talking_point": "Q4 benchmark 已证明 10x data scale",
+        "source_refs": [{"kind": "DOCUMENT", "id": "bench", "visibility": "PRIVATE"}],
+    })
+    assert shown["guidance"]["kind"] == "TALKING_POINT"
+    assert shown["guidance"]["expression_action"] == "ADD_TALKING_POINT"
+
+
+def test_direct_question_cancels_stale_proactive_talking_point(product_env):
+    space = conversations.create_space("1:1", "ONE_ON_ONE")
+    session = conversations.create_session(space["id"], consent_ack=True, assistance_mode="ONE_ON_ONE")
+    conversations.start_session(session["id"])
+    shown = conversations.evaluate_guidance(session["id"], {
+        "candidate_text": "补充明确行动项",
+        "source_refs": [{"kind": "DOCUMENT", "id": "task", "visibility": "PRIVATE"}],
+        "relevance": 1, "novelty": 1, "provenance_strength": 1,
+        "goal_relevance": 1, "decision_impact": 1,
+    })["guidance"]
+    assert shown["kind"] == "TALKING_POINT"
+
+    direct = conversations.evaluate_guidance(session["id"], {"direct_question": "下一步是什么？"})
+    assert direct["guidance"]["kind"] == "ANSWER_CUE"
+    history = conversations.guidance_history(session["id"], 20)
+    old = next(x for x in history if x["id"] == shown["id"])
+    assert old["user_action"] == "CANCELLED_BY_DIRECT_QUESTION"
+
+
+
+
+def test_unreviewed_open_question_never_becomes_proactive_cross_session_guidance(product_env):
+    space = conversations.create_space("Review Boundary", "PROJECT_SYNC")
+    prior = conversations.create_session(space["id"], consent_ack=True)
+    conversations.start_session(prior["id"])
+    candidate = conversations.add_item(
+        prior["id"],
+        item_type="OpenQuestion",
+        title="AI 只是猜测 rollback owner 未明确",
+        source_refs=[{"kind": "TRANSCRIPT_SEGMENT", "id": "seg-unreviewed", "excerpt": "可能还没定"}],
+        epistemic_status="INFERRED",
+        review_status="AI_EXTRACTED",
+    )
+    conversations.end_session(prior["id"])
+
+    current = conversations.create_session(space["id"], consent_ack=True)
+    conversations.start_session(current["id"])
+    result = conversations.evaluate_guidance(current["id"], {})
+    assert result["guidance"] is None
+    assert result["suppressed"] == "NO_HIGH_VALUE_GUIDANCE"
+
+    # The candidate still exists for review/history of the source session, but
+    # it did not become long-term proactive truth.
+    assert conversations.require_item(candidate["id"])["review_status"] == "AI_EXTRACTED"
+    assert conversations.space_detail(space["id"])["threads"] == []
+
+
+def test_client_call_does_not_enable_unlisted_talking_point_or_delivery_lanes(product_env):
+    space = conversations.create_space("Client", "CLIENT_CALL")
+    session = conversations.create_session(space["id"], consent_ack=True)
+    conversations.start_session(session["id"])
+    src = [{"kind": "DOCUMENT", "id": "client-brief", "visibility": "PRIVATE"}]
+
+    talking = conversations.evaluate_guidance(session["id"], {
+        "talking_point": "主动销售式 talking point",
+        "source_refs": src,
+    })
+    assert talking["guidance"] is None
+    assert talking["suppressed"] == "PROFILE_GUIDANCE_NOT_ALLOWED"
+
+    delivery = conversations.evaluate_guidance(session["id"], {
+        "delivery_focus": "把回答改成演示模式",
+    })
+    assert delivery["guidance"] is None
+    assert delivery["suppressed"] == "PROFILE_GUIDANCE_NOT_ALLOWED"
+
+    opportunity = conversations.evaluate_guidance(session["id"], {
+        "candidate_text": "客户明确 concern 与 benchmark 之间有一个可补充事实",
+        "source_refs": src,
+        "relevance": 1,
+        "novelty": 1,
+        "provenance_strength": 1,
+        "goal_relevance": 1,
+        "decision_impact": 1,
+    })
+    assert opportunity["guidance"]["kind"] == "CONTRIBUTION_OPPORTUNITY"
+
+
 def test_opportunity_needs_source_and_threshold(product_env):
     space = conversations.create_space("Sync", "PROJECT_SYNC")
     session = conversations.create_session(space["id"], consent_ack=True, assistance_mode="BALANCED")
@@ -1326,7 +2207,36 @@ def test_conversation_capture_isolated_transcription_only_bridge(product_env, mo
         source="SYSTEM_LOOPBACK",
     )
     assert row and row["session_id"] == session["id"] and row["channel"] == "PRIMARY_AUDIO"
-    assert conversation_capture.transcript(session["id"])[0]["text"] == "offline migration 继续使用 v2"
+    assert row["analysis"]["direct_question"] == {
+        "eligible": True,
+        "predicted": False,
+        "detector_version": "heuristic-v1",
+        "channel": "PRIMARY_AUDIO",
+        "ai_assistance": "AI_ALLOWED",
+    }
+
+    question = conversation_capture.record_transcription(
+        "为什么之前选择 offline migration v2？",
+        channel="PRIMARY_AUDIO",
+        provider="whisper",
+        source="SYSTEM_LOOPBACK",
+    )
+    assert question and question["analysis"]["direct_question"]["predicted"] is True
+    assert question["analysis"]["direct_question"]["detector_version"] == "heuristic-v1"
+    blocked_prediction = conversations.direct_question_prediction(
+        "为什么之前选择 offline migration v2？",
+        channel="PRIMARY_AUDIO",
+        ai_assistance="AI_FORBIDDEN",
+    )
+    assert blocked_prediction["eligible"] is False
+    assert blocked_prediction["predicted"] is False
+    assert blocked_prediction["ai_assistance"] == "AI_FORBIDDEN"
+
+    transcript = conversation_capture.transcript(session["id"])
+    assert [segment["text"] for segment in transcript] == [
+        "offline migration 继续使用 v2",
+        "为什么之前选择 offline migration v2？",
+    ]
 
     history = conversations.guidance_history(session["id"], limit=10)
     auto_events = [
@@ -1663,11 +2573,69 @@ def test_conversation_diagnostics_reports_local_engineering_not_pmf(product_env)
         session["id"], item_type="OpenQuestion", title="owner?",
         source_refs=[{"kind": "USER_NOTE", "excerpt": "待确认"}],
     )
+    store.insert("conversation_transcript_segment", {
+        "id": "cts-diag-frozen",
+        "space_id": space["id"],
+        "session_id": session["id"],
+        "channel": "PRIMARY_AUDIO",
+        "text": "为什么采用 v2？",
+        "provider": "whisper",
+        "source": "SYSTEM_LOOPBACK",
+        "is_final": True,
+        "analysis": {
+            "direct_question": {
+                "eligible": True,
+                "predicted": True,
+                "detector_version": "heuristic-v1",
+                "channel": "PRIMARY_AUDIO",
+            },
+        },
+        "created_at": 1.0,
+    })
+    store.insert("conversation_transcript_segment", {
+        "id": "cts-diag-disabled",
+        "space_id": space["id"],
+        "session_id": session["id"],
+        "channel": "PRIMARY_AUDIO",
+        "text": "AI assistance disabled for this session row",
+        "provider": "whisper",
+        "source": "SYSTEM_LOOPBACK",
+        "is_final": True,
+        "analysis": {
+            "direct_question": {
+                "eligible": False,
+                "predicted": False,
+                "detector_version": "heuristic-v1",
+                "channel": "PRIMARY_AUDIO",
+                "ai_assistance": "AI_FORBIDDEN",
+            },
+        },
+        "created_at": 2.0,
+    })
+    store.insert("conversation_transcript_segment", {
+        "id": "cts-diag-legacy",
+        "space_id": space["id"],
+        "session_id": session["id"],
+        "channel": "PRIMARY_AUDIO",
+        "text": "历史 transcript 无冻结 prediction",
+        "provider": "whisper",
+        "source": "SYSTEM_LOOPBACK",
+        "is_final": True,
+        "analysis": {},
+        "created_at": 3.0,
+    })
     diag = conversations.diagnostics()
-    assert diag["schema_version"] == 12
+    assert diag["schema_version"] == 11
     assert diag["runtime"]["spaces"] == 1
     assert diag["runtime"]["sessions"] == 1
     assert diag["runtime"]["pending_review_items"] == 1
+    dq = diag["evaluation"]["direct_question_prediction_provenance"]
+    assert dq["detector_version"] == "heuristic-v1"
+    assert dq["final_non_self_transcript_rows"] == 3
+    assert dq["evaluation_eligible"] == 1
+    assert dq["explicitly_ineligible"] == 1
+    assert dq["prediction_unavailable"] == 1
+    assert dq["historical_reclassification"] == "FORBIDDEN"
     assert diag["evidence"]["real_conversation_user_evidence"] == "REAL_CONVERSATION_USER_EVIDENCE_PENDING"
     assert diag["evidence"]["pmf"] == "PMF_PROVEN_FALSE"
     assert diag["privacy"]["auto_external_writeback"] == "OFF"

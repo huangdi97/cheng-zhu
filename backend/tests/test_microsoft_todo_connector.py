@@ -1,19 +1,20 @@
 import json
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 
 from services.product import conversation_integrations, conversations
 from services.product.microsoft_todo_connector import (
-    MicrosoftGraphProviderError,
-    MicrosoftTodoTaskAdapter,
+    MicrosoftTodoGraphAdapter,
+    MicrosoftTodoProviderError,
     register_microsoft_todo_adapter_from_env,
 )
 
 
 class FakeTransport:
     def __init__(self):
-        self.calls = []
         self.responses = []
+        self.calls = []
 
     def queue(self, status, payload, headers=None):
         self.responses.append((status, headers or {}, payload))
@@ -34,101 +35,147 @@ class FakeTransport:
         return status, response_headers, payload
 
 
-def _connection(ref="provider:microsoft-graph:env:CHENGZHU_MICROSOFT_GRAPH_ACCESS_TOKEN"):
+def _connection(
+    *,
+    capabilities=None,
+    scopes=None,
+    ref="provider:microsoft-graph:env:CHENGZHU_MICROSOFT_GRAPH_ACCESS_TOKEN",
+):
+    capabilities = capabilities or ["project.read", "task.create"]
+    scopes = scopes or ["Tasks.ReadWrite", "User.Read"]
     return {
-        "id": "ccn_ms_test",
+        "id": "ccn_ms_todo",
         "provider_id": "MICROSOFT_GRAPH",
         "credential_ref": ref,
-        "granted_capabilities": ["task.create"],
-        "provider_scopes": ["Tasks.ReadWrite"],
+        "granted_capabilities": capabilities,
+        "provider_scopes": scopes,
         "status": "CONNECTED",
-        "account_hint": "Microsoft To Do",
+        "account_hint": "user@example.com",
     }
 
 
-@pytest.fixture(autouse=True)
-def _clean_adapters():
-    conversation_integrations.clear_adapters_for_tests()
-    yield
-    conversation_integrations.clear_adapters_for_tests()
+def _queue_health(transport, *, identity="user@example.com"):
+    transport.queue(200, {
+        "id": "user-1",
+        "displayName": "Test User",
+        "mail": identity,
+        "userPrincipalName": identity,
+    })
+    transport.queue(200, {"value": [{"id": "list-default"}]})
 
 
-def _lists_payload():
-    return {
-        "value": [
-            {
-                "id": "AQMk-default-list",
-                "displayName": "Tasks",
-                "isOwner": True,
-                "isShared": False,
-                "wellknownListName": "defaultList",
-            },
-            {
-                "id": "AQMk-work-list",
-                "displayName": "Work",
-                "isOwner": True,
-                "isShared": False,
-                "wellknownListName": "none",
-            },
-        ]
-    }
+def _queue_explicit_list(transport, list_id="list-1", name="Architecture"):
+    transport.queue(200, {
+        "id": list_id,
+        "displayName": name,
+        "isOwner": True,
+        "isShared": False,
+        "wellknownListName": "none",
+    })
 
 
-def test_microsoft_todo_adapter_requires_https_api_base():
+def test_microsoft_todo_adapter_requires_https():
     with pytest.raises(ValueError, match="HTTPS"):
-        MicrosoftTodoTaskAdapter(
-            api_base="http://graph.microsoft.test/v1.0",
-            transport=FakeTransport(),
-        )
+        MicrosoftTodoGraphAdapter(api_base="http://graph.example", transport=FakeTransport())
 
 
-def test_microsoft_todo_scope_model_is_task_create_only_and_least_privilege(product_env):
-    connection = conversation_integrations.create_connection(
+def test_microsoft_todo_catalog_is_exact_subset_and_scopes_are_minimal(product_env):
+    row = next(x for x in conversation_integrations.catalog() if x["provider_id"] == "MICROSOFT_GRAPH")
+    assert row["label"] == "Microsoft To Do (Graph)"
+    assert row["capabilities"] == ["project.read", "task.create"]
+    assert row["read_capabilities"] == ["project.read"]
+    assert row["write_capabilities"] == ["task.create"]
+    assert row["external_kinds"] == ["TASK"]
+    assert row["identity_scopes"] == ["User.Read"]
+    assert row["adapter_available"] is False
+    assert row["adapter_capabilities"] == []
+    dumped = json.dumps(row)
+    assert "Mail.Read" not in dumped
+    assert "Mail.Send" not in dumped
+    assert "Calendars.Read" not in dumped
+    assert "Files.Read" not in dumped
+
+    read_only = conversation_integrations.create_connection(
+        "MICROSOFT_GRAPH",
+        granted_capabilities=["project.read"],
+        credential_ref="provider:microsoft-graph:env:MS_TOKEN",
+    )
+    assert read_only["provider_scopes"] == ["Tasks.Read", "User.Read"]
+
+    read_write = conversation_integrations.create_connection(
+        "MICROSOFT_GRAPH",
+        granted_capabilities=["project.read", "task.create"],
+        credential_ref="provider:microsoft-graph:env:MS_TOKEN",
+    )
+    assert read_write["provider_scopes"] == ["Tasks.ReadWrite", "User.Read"]
+
+    write_only = conversation_integrations.create_connection(
         "MICROSOFT_GRAPH",
         granted_capabilities=["task.create"],
         credential_ref="provider:microsoft-graph:env:MS_TOKEN",
     )
-    assert connection["provider_scopes"] == ["Tasks.ReadWrite"]
+    assert write_only["provider_scopes"] == ["Tasks.ReadWrite", "User.Read"]
 
     with pytest.raises(ValueError, match="provider 不支持 capability"):
         conversation_integrations.create_connection(
             "MICROSOFT_GRAPH",
-            granted_capabilities=["calendar.read"],
+            granted_capabilities=["mail.read"],
             credential_ref="provider:microsoft-graph:env:MS_TOKEN",
         )
 
-    with pytest.raises(ValueError, match="最小权限集合"):
+
+def test_catalog_reports_registered_adapter_capabilities_and_create_rejects_runtime_gap(product_env):
+    class ReadOnlyMicrosoftAdapter:
+        provider_id = "MICROSOFT_GRAPH"
+        capabilities = {"project.read"}
+
+        def health(self, connection=None):
+            return {"ok": True, "label": "read only"}
+
+        def read_context(self, **kwargs):
+            return {"items": [], "next_cursor": ""}
+
+        def execute(self, **kwargs):
+            return {"ok": False, "error": "read only", "retry_safe": False}
+
+    conversation_integrations.register_adapter(ReadOnlyMicrosoftAdapter())
+    row = next(x for x in conversation_integrations.catalog() if x["provider_id"] == "MICROSOFT_GRAPH")
+    assert row["adapter_available"] is True
+    assert row["adapter_capabilities"] == ["project.read"]
+
+    with pytest.raises(ValueError, match="当前 adapter 不支持 capability"):
         conversation_integrations.create_connection(
             "MICROSOFT_GRAPH",
             granted_capabilities=["task.create"],
-            provider_scopes=["Tasks.ReadWrite", "Mail.Send"],
             credential_ref="provider:microsoft-graph:env:MS_TOKEN",
         )
 
 
-def test_microsoft_todo_health_uses_external_env_token_and_todo_list_probe(monkeypatch):
-    monkeypatch.setenv("CHENGZHU_MICROSOFT_GRAPH_ACCESS_TOKEN", "ms-test-token")
+def test_microsoft_todo_health_verifies_identity_and_task_permission(monkeypatch):
+    monkeypatch.setenv("CHENGZHU_MICROSOFT_GRAPH_ACCESS_TOKEN", "ms-secret-token")
     transport = FakeTransport()
-    transport.queue(200, _lists_payload())
-    adapter = MicrosoftTodoTaskAdapter(transport=transport)
+    _queue_health(transport)
+    adapter = MicrosoftTodoGraphAdapter(transport=transport)
 
-    assert adapter.health(None)["ok"] is True
+    assert adapter.health(None)["runtime"] == "OPT_IN_REAL_PROVIDER"
     health = adapter.health(_connection())
     assert health["ok"] is True
-    assert health["verify"] == "TASKS_READWRITE_TODO_LIST_PROBE"
-    assert health["default_list_present"] is True
-    assert health["default_list_name"] == "Tasks"
+    assert health["account_hint"] == "user@example.com"
+    assert health["provider_user_id"] == "user-1"
+    assert health["verify"] == "USER_READ_PLUS_TODO_READ_PROBE"
 
-    call = transport.calls[0]
-    assert call["method"] == "GET"
-    assert call["url"].startswith("https://graph.microsoft.com/v1.0/me/todo/lists?")
-    assert call["headers"]["Authorization"] == "Bearer ms-test-token"
+    assert [urlparse(call["url"]).path for call in transport.calls] == [
+        "/v1.0/me",
+        "/v1.0/me/todo/lists",
+    ]
+    assert all(call["headers"]["Authorization"] == "Bearer ms-secret-token" for call in transport.calls)
 
 
-def test_microsoft_todo_rejects_nonopaque_or_missing_env_reference(monkeypatch):
-    adapter = MicrosoftTodoTaskAdapter(transport=FakeTransport())
+def test_microsoft_todo_rejects_raw_or_missing_credential(monkeypatch):
+    adapter = MicrosoftTodoGraphAdapter(transport=FakeTransport())
     with pytest.raises(ValueError, match="credential_ref"):
-        adapter.health({**_connection(), "credential_ref": "raw-token"})
+        adapter.health({**_connection(), "credential_ref": "secret-token"})
+
     monkeypatch.delenv("MISSING_MS_TOKEN", raising=False)
     with pytest.raises(ValueError, match="未设置"):
         adapter.health({
@@ -137,232 +184,274 @@ def test_microsoft_todo_rejects_nonopaque_or_missing_env_reference(monkeypatch):
         })
 
 
-def test_microsoft_todo_default_target_resolves_builtin_tasks_list_and_creates_reviewed_task(monkeypatch):
-    monkeypatch.setenv("CHENGZHU_MICROSOFT_GRAPH_ACCESS_TOKEN", "ms-test-token")
+def test_default_list_resolution_and_full_refresh_snapshot(monkeypatch):
+    monkeypatch.setenv("CHENGZHU_MICROSOFT_GRAPH_ACCESS_TOKEN", "ms-secret-token")
     transport = FakeTransport()
-    transport.queue(200, _lists_payload())
-    transport.queue(201, {"id": "task-123", "title": "Publish rollout plan"})
-    adapter = MicrosoftTodoTaskAdapter(transport=transport)
-
-    result = adapter.execute(
-        connection=_connection(),
-        capability="task.create",
-        operation="CREATE_TASK",
-        target="default",
-        payload={
-            "title": "Publish rollout plan",
-            "content": "Owner: me\nDue: Friday",
-            "outbound_redaction_applied": False,
+    transport.queue(200, {"value": [
+        {
+            "id": "list-other",
+            "displayName": "Someday",
+            "wellknownListName": "none",
+            "isOwner": True,
+            "isShared": False,
         },
-        idempotency_key="audit-only-not-provider-idempotency",
+        {
+            "id": "list-default",
+            "displayName": "Tasks",
+            "wellknownListName": "defaultList",
+            "isOwner": True,
+            "isShared": False,
+        },
+    ]})
+    transport.queue(200, {"value": [{
+        "id": "task-1",
+        "title": "Review rollback plan",
+        "body": {"content": "Confirm owner before Friday.", "contentType": "text"},
+        "status": "notStarted",
+        "importance": "high",
+        "createdDateTime": "2026-10-09T10:00:00Z",
+        "lastModifiedDateTime": "2026-10-10T10:00:00Z",
+        "dueDateTime": {"dateTime": "2026-10-12T17:00:00.0000000", "timeZone": "UTC"},
+        "categories": ["Architecture"],
+        "isReminderOn": False,
+    }]})
+    adapter = MicrosoftTodoGraphAdapter(transport=transport)
+
+    result = adapter.read_context(
+        connection=_connection(capabilities=["project.read"], scopes=["Tasks.Read", "User.Read"]),
+        capability="project.read",
+        query={"todo_list_id": "defaultList"},
+        cursor="ignored",
+        limit=500,
     )
-
-    assert result["ok"] is True
-    assert result["task_id"] == "task-123"
-    assert result["task_list_id"] == "AQMk-default-list"
-    assert result["task_list_name"] == "Tasks"
-    assert result["provider_idempotency"] == "NONE"
-
-    assert transport.calls[0]["method"] == "GET"
-    create = transport.calls[1]
-    assert create["method"] == "POST"
-    assert create["url"].endswith("/me/todo/lists/AQMk-default-list/tasks")
-    body = json.loads(create["body"].decode("utf-8"))
-    assert body == {
-        "title": "Publish rollout plan",
-        "body": {"contentType": "text", "content": "Owner: me\nDue: Friday"},
-    }
+    assert result["full_refresh"] is True
+    assert result["next_cursor"] == ""
+    assert result["todo_list_id"] == "list-default"
+    assert result["todo_list_name"] == "Tasks"
+    item = result["items"][0]
+    assert item["external_kind"] == "TASK"
+    assert item["external_id"] == "list-default:task-1"
+    assert item["title"] == "Review rollback plan"
+    assert item["excerpt"] == "Confirm owner before Friday."
+    assert item["metadata"]["status"] == "notStarted"
+    assert item["metadata"]["todo_list_id"] == "list-default"
+    assert item["occurred_at"] is not None
 
 
-def test_microsoft_todo_explicit_list_target_is_probed_before_create(monkeypatch):
-    monkeypatch.setenv("CHENGZHU_MICROSOFT_GRAPH_ACCESS_TOKEN", "ms-test-token")
+def test_explicit_list_target_is_url_encoded_and_pagination_is_complete(monkeypatch):
+    monkeypatch.setenv("CHENGZHU_MICROSOFT_GRAPH_ACCESS_TOKEN", "ms-secret-token")
     transport = FakeTransport()
+    _queue_explicit_list(transport, "AQMk list/with+chars", "Shared")
     transport.queue(200, {
-        "id": "AQMk-work-list",
-        "displayName": "Work",
-        "isOwner": True,
-        "isShared": False,
-        "wellknownListName": "none",
+        "value": [{"id": "task-1", "title": "One"}],
+        "@odata.nextLink": "https://graph.microsoft.com/v1.0/me/todo/lists/AQMk/tasks?$skiptoken=next",
     })
-    transport.queue(201, {"id": "task-work-1", "title": "Rollback drill"})
-    adapter = MicrosoftTodoTaskAdapter(transport=transport)
+    transport.queue(200, {"value": [{"id": "task-2", "title": "Two"}]})
+    adapter = MicrosoftTodoGraphAdapter(transport=transport)
 
-    result = adapter.execute(
-        connection=_connection(),
-        capability="task.create",
-        operation="CREATE_TASK",
-        target="AQMk-work-list",
-        payload={
-            "title": "Rollback drill",
-            "content": "Schedule rollback drill.",
-            "outbound_redaction_applied": False,
-        },
-        idempotency_key="abc",
+    result = adapter.read_context(
+        connection=_connection(capabilities=["project.read"], scopes=["Tasks.Read", "User.Read"]),
+        capability="project.read",
+        query={"todo_list_id": "AQMk list/with+chars"},
+        cursor="",
+        limit=500,
     )
-
-    assert result["ok"] is True
-    assert result["task_list_name"] == "Work"
-    assert transport.calls[0]["method"] == "GET"
-    assert "/me/todo/lists/AQMk-work-list?" in transport.calls[0]["url"]
-    assert transport.calls[1]["method"] == "POST"
+    assert [item["title"] for item in result["items"]] == ["One", "Two"]
+    assert "%2F" in transport.calls[0]["url"]
+    assert transport.calls[-1]["url"].startswith("https://graph.microsoft.com/v1.0/")
 
 
-
-
-def test_microsoft_todo_target_probe_failure_is_retry_safe_before_any_write(monkeypatch):
-    monkeypatch.setenv("CHENGZHU_MICROSOFT_GRAPH_ACCESS_TOKEN", "ms-test-token")
+def test_untrusted_next_link_is_rejected_before_bearer_forward(monkeypatch):
+    monkeypatch.setenv("CHENGZHU_MICROSOFT_GRAPH_ACCESS_TOKEN", "ms-secret-token")
     transport = FakeTransport()
-    transport.queue(503, MicrosoftGraphProviderError(503, "Microsoft Graph HTTP 503 during list probe"))
-    adapter = MicrosoftTodoTaskAdapter(transport=transport)
+    _queue_explicit_list(transport)
+    transport.queue(200, {
+        "value": [{"id": "task-1", "title": "One"}],
+        "@odata.nextLink": "https://evil.example/steal",
+    })
+    adapter = MicrosoftTodoGraphAdapter(transport=transport)
+
+    with pytest.raises(RuntimeError, match="nextLink"):
+        adapter.read_context(
+            connection=_connection(capabilities=["project.read"], scopes=["Tasks.Read", "User.Read"]),
+            capability="project.read",
+            query={"todo_list_id": "list-1"},
+            cursor="",
+            limit=500,
+        )
+    assert all(urlparse(call["url"]).netloc != "evil.example" for call in transport.calls)
+
+
+def test_full_refresh_refuses_partial_snapshot_set(monkeypatch):
+    monkeypatch.setenv("CHENGZHU_MICROSOFT_GRAPH_ACCESS_TOKEN", "ms-secret-token")
+    transport = FakeTransport()
+    _queue_explicit_list(transport)
+    transport.queue(200, {"value": [
+        {"id": f"task-{i}", "title": f"Task {i}"}
+        for i in range(3)
+    ]})
+    adapter = MicrosoftTodoGraphAdapter(transport=transport)
+    with pytest.raises(ValueError, match="拒绝半同步"):
+        adapter.read_context(
+            connection=_connection(capabilities=["project.read"], scopes=["Tasks.Read", "User.Read"]),
+            capability="project.read",
+            query={"todo_list_id": "list-1"},
+            cursor="",
+            limit=2,
+        )
+
+
+def test_target_lookup_failure_is_safe_failed_before_write(monkeypatch):
+    monkeypatch.setenv("CHENGZHU_MICROSOFT_GRAPH_ACCESS_TOKEN", "ms-secret-token")
+    transport = FakeTransport()
+    transport.queue(404, MicrosoftTodoProviderError(404, "Microsoft Graph HTTP 404: list not found"))
+    adapter = MicrosoftTodoGraphAdapter(transport=transport)
 
     result = adapter.execute(
         connection=_connection(),
         capability="task.create",
         operation="CREATE_TASK",
-        target="default",
-        payload={
-            "title": "Task not yet sent",
-            "content": "body",
-            "outbound_redaction_applied": False,
-        },
-        idempotency_key="pre-write-failure",
+        target="missing-list",
+        payload={"title": "Task", "content": "Body"},
+        idempotency_key="x",
     )
-
     assert result["ok"] is False
     assert result["retry_safe"] is True
-    assert result["phase"] == "TARGET_RESOLUTION_PRE_WRITE"
+    assert result["stage"] == "TARGET_RESOLUTION"
+    assert result["http_status"] == 404
     assert len(transport.calls) == 1
     assert transport.calls[0]["method"] == "GET"
 
 
-def test_microsoft_todo_never_silently_mutates_reviewed_payload(monkeypatch):
-    monkeypatch.setenv("CHENGZHU_MICROSOFT_GRAPH_ACCESS_TOKEN", "ms-test-token")
-    adapter = MicrosoftTodoTaskAdapter(transport=FakeTransport())
-
-    changed = adapter.execute(
+def test_create_task_uses_reviewed_title_body_without_silent_truncation(monkeypatch):
+    monkeypatch.setenv("CHENGZHU_MICROSOFT_GRAPH_ACCESS_TOKEN", "ms-secret-token")
+    transport = FakeTransport()
+    _queue_explicit_list(transport)
+    transport.queue(201, {
+        "id": "task-created",
+        "title": "Ship rollout plan",
+        "status": "notStarted",
+    })
+    adapter = MicrosoftTodoGraphAdapter(transport=transport)
+    result = adapter.execute(
         connection=_connection(),
         capability="task.create",
         operation="CREATE_TASK",
-        target="default",
+        target="list-1",
         payload={
-            "title": "Reviewed task",
-            "content": "redacted body",
+            "title": "Ship rollout plan",
+            "content": "Owner=me\nReview rollback before Friday.",
+        },
+        idempotency_key="audit-only",
+    )
+    assert result["ok"] is True
+    assert result["task_id"] == "task-created"
+    assert result["provider_idempotency"] == "NONE"
+    body = json.loads(transport.calls[-1]["body"].decode("utf-8"))
+    assert body == {
+        "title": "Ship rollout plan",
+        "body": {"content": "Owner=me\nReview rollback before Friday.", "contentType": "text"},
+    }
+
+    too_long = adapter.execute(
+        connection=_connection(),
+        capability="task.create",
+        operation="CREATE_TASK",
+        target="list-1",
+        payload={"title": "x" * 256, "content": ""},
+        idempotency_key="audit-only-2",
+    )
+    assert too_long["ok"] is False
+    assert "静默截断" in too_long["error"]
+
+
+
+
+def test_review_changed_by_secret_redaction_is_blocked_before_provider_call(monkeypatch):
+    monkeypatch.setenv("CHENGZHU_MICROSOFT_GRAPH_ACCESS_TOKEN", "ms-secret-token")
+    transport = FakeTransport()
+    adapter = MicrosoftTodoGraphAdapter(transport=transport)
+
+    result = adapter.execute(
+        connection=_connection(),
+        capability="task.create",
+        operation="CREATE_TASK",
+        target="list-1",
+        payload={
+            "title": "Ship rollout plan",
+            "content": "[REDACTED_SECRET]",
             "outbound_redaction_applied": True,
         },
-        idempotency_key="redacted",
+        idempotency_key="audit-only",
     )
-    assert changed["ok"] is False
-    assert "重新审核" in changed["error"]
-
-    too_long_title = adapter.execute(
-        connection=_connection(),
-        capability="task.create",
-        operation="CREATE_TASK",
-        target="default",
-        payload={
-            "title": "x" * 501,
-            "content": "body",
-            "outbound_redaction_applied": False,
-        },
-        idempotency_key="long-title",
-    )
-    assert too_long_title["ok"] is False
-    assert "不会静默截断" in too_long_title["error"]
-
-    too_long_body = adapter.execute(
-        connection=_connection(),
-        capability="task.create",
-        operation="CREATE_TASK",
-        target="default",
-        payload={
-            "title": "Task",
-            "content": "x" * 20001,
-            "outbound_redaction_applied": False,
-        },
-        idempotency_key="long-body",
-    )
-    assert too_long_body["ok"] is False
-    assert "不会静默截断" in too_long_body["error"]
+    assert result["ok"] is False
+    assert "重新审核" in result["error"]
+    assert transport.calls == []
 
 
-def test_microsoft_todo_definitive_rejection_differs_from_ambiguous_failure(monkeypatch):
-    monkeypatch.setenv("CHENGZHU_MICROSOFT_GRAPH_ACCESS_TOKEN", "ms-test-token")
+def test_definitive_4xx_is_failed_but_server_error_is_ambiguous(monkeypatch):
+    monkeypatch.setenv("CHENGZHU_MICROSOFT_GRAPH_ACCESS_TOKEN", "ms-secret-token")
+
     transport = FakeTransport()
-    transport.queue(200, _lists_payload())
-    transport.queue(400, MicrosoftGraphProviderError(400, "Microsoft Graph HTTP 400: bad task"))
-    adapter = MicrosoftTodoTaskAdapter(transport=transport)
-
-    rejected = adapter.execute(
+    _queue_explicit_list(transport)
+    transport.queue(403, MicrosoftTodoProviderError(403, "Microsoft Graph HTTP 403"))
+    adapter = MicrosoftTodoGraphAdapter(transport=transport)
+    failed = adapter.execute(
         connection=_connection(),
         capability="task.create",
         operation="CREATE_TASK",
-        target="default",
-        payload={
-            "title": "Bad task",
-            "content": "body",
-            "outbound_redaction_applied": False,
-        },
-        idempotency_key="reject",
+        target="list-1",
+        payload={"title": "Task", "content": "Body"},
+        idempotency_key="x",
     )
-    assert rejected["ok"] is False
-    assert rejected["http_status"] == 400
-    assert rejected["retry_safe"] is False
+    assert failed["ok"] is False
+    assert failed["http_status"] == 403
 
-    transport.queue(200, _lists_payload())
-    transport.queue(500, MicrosoftGraphProviderError(500, "Microsoft Graph HTTP 500"))
-    with pytest.raises(MicrosoftGraphProviderError):
-        adapter.execute(
+    transport2 = FakeTransport()
+    _queue_explicit_list(transport2)
+    transport2.queue(503, MicrosoftTodoProviderError(503, "Microsoft Graph HTTP 503"))
+    adapter2 = MicrosoftTodoGraphAdapter(transport=transport2)
+    with pytest.raises(MicrosoftTodoProviderError):
+        adapter2.execute(
             connection=_connection(),
             capability="task.create",
             operation="CREATE_TASK",
-            target="default",
-            payload={
-                "title": "Ambiguous task",
-                "content": "body",
-                "outbound_redaction_applied": False,
-            },
-            idempotency_key="ambiguous",
+            target="list-1",
+            payload={"title": "Task", "content": "Body"},
+            idempotency_key="x",
         )
 
 
-def test_microsoft_todo_registration_is_explicit_opt_in(product_env, monkeypatch):
+def test_registration_is_explicit_opt_in(product_env, monkeypatch):
+    conversation_integrations.clear_adapters_for_tests()
     monkeypatch.delenv("CHENGZHU_MICROSOFT_TODO_CONNECTOR_ENABLE", raising=False)
     assert register_microsoft_todo_adapter_from_env()["registered"] is False
-    microsoft = next(
-        x for x in conversation_integrations.catalog()
-        if x["provider_id"] == "MICROSOFT_GRAPH"
-    )
-    assert microsoft["adapter_available"] is False
-    assert microsoft["capabilities"] == ["task.create"]
 
     monkeypatch.setenv("CHENGZHU_MICROSOFT_TODO_CONNECTOR_ENABLE", "1")
     registered = register_microsoft_todo_adapter_from_env()
     assert registered["registered"] is True
-    assert registered["delegated_permission"] == "Tasks.ReadWrite"
-    microsoft = next(
-        x for x in conversation_integrations.catalog()
-        if x["provider_id"] == "MICROSOFT_GRAPH"
-    )
-    assert microsoft["adapter_available"] is True
+    assert registered["capabilities"] == ["project.read", "task.create"]
+    row = next(x for x in conversation_integrations.catalog() if x["provider_id"] == "MICROSOFT_GRAPH")
+    assert row["adapter_available"] is True
+    assert row["adapter_capabilities"] == ["project.read", "task.create"]
 
 
-def test_real_microsoft_todo_adapter_runs_through_reviewed_two_step_boundary(product_env, monkeypatch):
-    monkeypatch.setenv("CHENGZHU_MICROSOFT_GRAPH_ACCESS_TOKEN", "ms-test-token")
+def test_reviewed_two_step_task_execution_uses_exact_connection_and_list(product_env, monkeypatch):
+    monkeypatch.setenv("CHENGZHU_MICROSOFT_GRAPH_ACCESS_TOKEN", "ms-secret-token")
     transport = FakeTransport()
-    adapter = MicrosoftTodoTaskAdapter(transport=transport)
+    adapter = MicrosoftTodoGraphAdapter(transport=transport)
     conversation_integrations.register_adapter(adapter)
 
-    # Verify connection by probing To Do task lists with Tasks.ReadWrite.
-    transport.queue(200, _lists_payload())
     connection = conversation_integrations.create_connection(
         "MICROSOFT_GRAPH",
-        display_name="Microsoft To Do · task-create",
-        granted_capabilities=["task.create"],
+        display_name="Microsoft To Do",
+        granted_capabilities=["project.read", "task.create"],
         credential_ref="provider:microsoft-graph:env:CHENGZHU_MICROSOFT_GRAPH_ACCESS_TOKEN",
     )
+    _queue_health(transport)
     connected = conversation_integrations.verify_and_connect(connection["id"])
     assert connected["status"] == "CONNECTED"
-    assert connected["account_hint"] == "Microsoft To Do"
+    assert connected["account_hint"] == "user@example.com"
 
     space = conversations.create_space("Project Sync", "PROJECT_SYNC")
     session = conversations.create_session(space["id"], consent_ack=True)
@@ -371,51 +460,48 @@ def test_real_microsoft_todo_adapter_runs_through_reviewed_two_step_boundary(pro
     draft = conversations.create_draft_action(
         session["id"],
         kind="CREATE_TASK_DRAFT",
-        title="Publish rollout plan",
-        content="Owner: me\nDue: Friday",
-        source_refs=[{"kind": "USER_NOTE", "excerpt": "explicit follow-up"}],
+        title="Ship rollout plan",
+        content="Owner=me\nReview rollback before Friday.",
+        payload={"external_execution": False},
     )
     conversations.review_draft_action(draft["id"], "APPROVE")
 
-    # Execution request creation re-checks capability/account health.
-    transport.queue(200, _lists_payload())
-    request = conversation_integrations.request_execution(
-        draft["id"],
-        connection["id"],
-        target="default",
+    # request_execution health check: /me + To Do list probe
+    _queue_health(transport)
+    execution = conversation_integrations.request_execution(
+        draft["id"], connection["id"], target="list-architecture"
     )
-    assert request["status"] == "PENDING"
-    assert request["capability"] == "task.create"
-    assert request["operation"] == "CREATE_TASK"
+    assert execution["status"] == "PENDING"
+    assert execution["capability"] == "task.create"
+    assert execution["operation"] == "CREATE_TASK"
+    assert execution["target"] == "list-architecture"
 
-    # Second explicit Execute re-checks connection health, resolves target list,
-    # then creates the task.
-    transport.queue(200, _lists_payload())
-    transport.queue(200, _lists_payload())
-    transport.queue(201, {"id": "task-real-1", "title": "Publish rollout plan"})
-    executed = conversation_integrations.execute_request(request["id"])
+    # execute_request health check, explicit list lookup, then POST task.
+    _queue_health(transport)
+    _queue_explicit_list(transport, "list-architecture", "Architecture")
+    transport.queue(201, {"id": "task-real-1", "title": "Ship rollout plan", "status": "notStarted"})
+    executed = conversation_integrations.execute_request(execution["id"])
     assert executed["status"] == "SUCCEEDED"
-    assert executed["response"]["provider_id"] == "MICROSOFT_GRAPH"
     assert executed["response"]["task_id"] == "task-real-1"
-    assert executed["response"]["task_list_id"] == "AQMk-default-list"
-    assert "ms-test-token" not in json.dumps(executed, ensure_ascii=False)
+    assert executed["response"]["todo_list_id"] == "list-architecture"
+    assert "ms-secret-token" not in json.dumps(executed, ensure_ascii=False)
 
 
-def test_microsoft_todo_ambiguous_transport_becomes_unknown_and_cannot_auto_retry(product_env, monkeypatch):
-    monkeypatch.setenv("CHENGZHU_MICROSOFT_GRAPH_ACCESS_TOKEN", "ms-test-token")
+def test_ambiguous_task_create_becomes_unknown_outcome_and_cannot_retry(product_env, monkeypatch):
+    monkeypatch.setenv("CHENGZHU_MICROSOFT_GRAPH_ACCESS_TOKEN", "ms-secret-token")
     transport = FakeTransport()
-    adapter = MicrosoftTodoTaskAdapter(transport=transport)
+    adapter = MicrosoftTodoGraphAdapter(transport=transport)
     conversation_integrations.register_adapter(adapter)
 
-    transport.queue(200, _lists_payload())
     connection = conversation_integrations.create_connection(
         "MICROSOFT_GRAPH",
         granted_capabilities=["task.create"],
         credential_ref="provider:microsoft-graph:env:CHENGZHU_MICROSOFT_GRAPH_ACCESS_TOKEN",
     )
+    _queue_health(transport)
     conversation_integrations.verify_and_connect(connection["id"])
 
-    space = conversations.create_space("Unknown Outcome", "PROJECT_SYNC")
+    space = conversations.create_space("Unknown Task", "PROJECT_SYNC")
     session = conversations.create_session(space["id"], consent_ack=True)
     conversations.start_session(session["id"])
     conversations.end_session(session["id"])
@@ -424,13 +510,14 @@ def test_microsoft_todo_ambiguous_transport_becomes_unknown_and_cannot_auto_retr
     )
     conversations.review_draft_action(draft["id"], "APPROVE")
 
-    transport.queue(200, _lists_payload())
+    _queue_health(transport)
     execution = conversation_integrations.request_execution(
-        draft["id"], connection["id"], target="default"
+        draft["id"], connection["id"], target="list-1"
     )
-    transport.queue(200, _lists_payload())
-    transport.queue(200, _lists_payload())
-    transport.queue(503, RuntimeError("transport timeout after request write"))
+
+    _queue_health(transport)
+    _queue_explicit_list(transport)
+    transport.queue(503, RuntimeError("timeout after request write"))
     unknown = conversation_integrations.execute_request(execution["id"])
     assert unknown["status"] == "UNKNOWN_OUTCOME"
     with pytest.raises(ValueError, match="必须先在 provider 侧核对"):

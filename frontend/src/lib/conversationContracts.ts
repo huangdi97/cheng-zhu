@@ -481,6 +481,7 @@ export interface ConversationConnectorCatalogItem {
   provider_scopes: Record<string, string>
   sync: string
   adapter_available: boolean
+  adapter_capabilities: string[]
 }
 
 export interface ConversationConnectorConnection {

@@ -6,6 +6,57 @@
 
 ---
 
+<p align="center">
+  <img src="https://img.shields.io/badge/license-MIT-284B63" alt="License" />
+  <img src="https://img.shields.io/badge/python-3.10+-2A9D8F" alt="Python" />
+  <img src="https://img.shields.io/badge/node-22.12%2B-E76F51" alt="Node" />
+  <img src="https://img.shields.io/badge/react-18-264653" alt="React" />
+  <img src="https://img.shields.io/badge/fastapi-WebSocket%20Streaming-F4A261" alt="FastAPI" />
+  <img src="https://img.shields.io/badge/desktop-Electron-6D597A" alt="Electron" />
+</p>
+
+## 界面一览
+
+<p align="center">
+  <img src="docs/screenshots/action-home.png" alt="Action Home：下一场、下一步重点与待处理事项" width="100%" />
+  <br />
+  <sub>Action Home · 从「下一个目标」开始，而不是从「打开实时辅助」开始</sub>
+</p>
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/goal-room.png" alt="Goal Room：围绕一个公司与岗位持续准备" /></td>
+    <td width="50%"><img src="docs/screenshots/practice.png" alt="Practice：轮次、面试官、难度与题目来源" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Goal Room · Next Focus / 下一场 / 进展趋势</sub></td>
+    <td align="center"><sub>Practice · Persona / Difficulty / Question Source</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/live-fast-cue.png" alt="Live：Question → Fast Cue → Source/Warning" /></td>
+    <td width="50%"><img src="docs/screenshots/reflection.png" alt="Reflection：把本场转成下一步行动" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Live · 当前问题与 Fast Cue 保持视觉权威</sub></td>
+    <td align="center"><sub>Reflection · 下一步 / Pin / 待确认事实 / Story 机会</sub></td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <td width="33%"><img src="docs/screenshots/preflight.png" alt="Preflight：冻结本场上下文与策略" /></td>
+    <td width="33%"><img src="docs/screenshots/command-palette.png" alt="Ctrl+K 命令面板" /></td>
+    <td width="34%"><img src="docs/screenshots/goal-prepare-390.png" alt="窄屏 390px 布局" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Preflight</sub></td>
+    <td align="center"><sub>Command Palette (Ctrl+K)</sub></td>
+    <td align="center"><sub>390px 窄屏</sub></td>
+  </tr>
+</table>
+
+<sub>以上截图来自 packaged runtime evidence。历史素材（`assist-demo.*`、`assist-mode.png`、`knowledge-map.png`、`resume-optimizer.png`）仅作存档，不再代表当前界面；更多说明见 [docs/screenshots/README.md](docs/screenshots/README.md)。</sub>
+
 ## 30 秒跑起来
 
 ```bat

@@ -1641,6 +1641,18 @@ def freeze_pack(
         "resolved_ai_behavior": resolved_ai_behavior(_normalize_session_policy(session.get("policy"))),
         "processing_runtime": processing_runtime_status(session),
         "screen_runtime": conversation_screen.vision_runtime_status(session),
+        "connector_runtime": (
+            dict(connector_runtime)
+            if isinstance(connector_runtime, dict)
+            else conversation_integrations.resolve_session_permissions(
+                list(_normalize_session_policy(session.get("policy")).get("connector_permissions") or [])
+            )
+        ),
+        "share_privacy_runtime": (
+            dict(share_privacy_runtime)
+            if isinstance(share_privacy_runtime, dict)
+            else share_privacy_runtime_status(session)
+        ),
         "policy": {
             **_normalize_session_policy(session.get("policy")),
             "capture_mode": session["capture_mode"],

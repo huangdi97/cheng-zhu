@@ -647,7 +647,9 @@ reviewed output evidence
 | Local scheduled Conversation reminder | RUNTIME_AVAILABLE_DESKTOP | 只读取 Chengzhu 内手工排期的 UPCOMING Session；用户显式 opt-in；默认提前 10 分钟；通知不泄露 Session/Space 标题；点击进入对应 Space Prepare；不等于 Calendar connector |
 | External Integration Boundary | RUNTIME_AVAILABLE | PR #61 已合入 main：schema v9、opaque credential ref、CONNECTED account、Space-scoped immutable snapshot、canonical hash、per-capability cursor、exact grant、retention/export、Execution Request / audit、UNKNOWN_OUTCOME reconciliation |
 | GitHub project tracker / issue provider | RUNTIME_AVAILABLE_OPT_IN · REAL ACCOUNT EVIDENCE PENDING | 首个真实 REST adapter：project.read + issue.create；默认不注册，需 CHENGZHU_GITHUB_CONNECTOR_ENABLE=1；token 仅经 env credential reference 解析；没有真实账户连接/外部 action evidence 前不得宣称 GITHUB_ACCOUNT_CONNECTED |
-| Calendar / Mail / Docs / Microsoft / MCP provider | NOT CONFIGURED | catalog/contract 已定义；没有真实 adapter/auth/account/runtime evidence 就不能宣称可用 |
+| Google Calendar provider | RUNTIME_AVAILABLE_OPT_IN · REAL ACCOUNT EVIDENCE PENDING | read-only `calendar.read` concrete adapter；native sync token + 410 reset；immutable revision audit；latest-revision import；upstream drift 可见；默认关闭；没有真实 Google account replay 前不得声明 account connected |
+| Google Drive / Docs provider | RUNTIME_AVAILABLE_OPT_IN · REAL ACCOUNT EVIDENCE PENDING | read-only `docs.read` concrete adapter；显式 folder FULL_TARGET_REFRESH；Docs/Slides text export、Sheets first-sheet CSV partial truth、binary metadata-only truth；默认关闭；没有真实 Google account replay 前不得声明 account connected |
+| Mail / Microsoft / MCP provider | NOT CONFIGURED | catalog/contract 已定义；没有真实 adapter/auth/account/runtime evidence 就不能宣称可用 |
 | External task/email/issue write-back execution boundary | RUNTIME_AVAILABLE | reviewed Draft → exact account → Execution Request → second Execute → provider result；UNKNOWN_OUTCOME 只能经 provider-side reconciliation；GitHub issue.create 已有 opt-in real adapter，其他 provider 仍 fail-closed |
 | Real external action evidence | NOT AVAILABLE | 只有 provider 真连接并返回 SUCCEEDED 后才能形成；mock/FakeAdapter 只证明边界逻辑 |
 | 自动 participant chat notice / watermark | NOT WIRED | 当前只记录 user transparency plan |
@@ -924,97 +926,23 @@ python scripts/v2_conversation_evidence.py --out-dir artifacts/v2-conversation-v
 - `v2-conversation-engineering-evidence.json`
 - `V2_CONVERSATION_ENGINEERING_EVIDENCE.md`
 
-它证明：
-- Preflight policy / privacy boundary；
-- Session Pack digest 与 frozen material version；
-- Manual Ask 只读 frozen source；
-- Proposal/AI candidate 不自动成为 truth；
-- reviewed Decision / Open Thread continuity；
-- SILENT / Direct Question priority；
-- Continue / reviewed local write-back；
-- Conversation-native History；
-- diagnostics 不偷换 human-label metrics；
-- unwired Screen/Human/Overlay/connector fail-closed。
+## Google Drive read-only provider closure · 2026-10-10
 
-证据类型固定：
+当前 branch 新增第三个 concrete Conversation provider：
 
 ```text
-SYNTHETIC_ENGINEERING_EVIDENCE
+GOOGLE_DRIVE_ADAPTER_CODE = TRUE
+DOCS_READ_ONLY = TRUE
+EXPLICIT_FOLDER_TARGET = TRUE
+FULL_TARGET_REFRESH = TRUE
+COMPLETE_PAGINATION = TRUE
+IMMUTABLE_DOCUMENT_SNAPSHOT = TRUE
+DOCS_SLIDES_TEXT_EXPORT = TRUE
+SHEETS_FIRST_SHEET_PARTIAL_TRUTH = TRUE
+BINARY_METADATA_ONLY_TRUTH = TRUE
+DRIVE_WRITE = FALSE
+REAL_GOOGLE_DRIVE_ACCOUNT_EVIDENCE_PENDING = TRUE
 ```
 
-不得升级为真实用户证据。
+工程证据只证明 adapter / fake transport / folder target / pagination / export semantics / immutable snapshot / product flow；没有真实 Google OAuth/account replay 时不得声明真实 Drive 已连接或真实文档已同步。
 
-## 19.2 Windows packaged Conversation proof
-
-`scripts/packaged_smoke.py` 不再只证明 Interview sidecar。Windows CI/release packaged smoke 同时执行真实 Conversation API：
-
-```text
-Space
-→ Session
-→ Preflight
-→ Start / frozen Pack
-→ candidate truth
-→ user review
-→ SILENT
-→ Continue
-→ review-only DraftAction
-→ History
-→ diagnostics
-```
-
-并验证 `product.db` migration version。
-
-这可以支持：
-
-```text
-V2_CONVERSATION_PACKAGED_RUNTIME_PROVEN
-```
-
-但仍不自动支持：
-
-```text
-V2_PRODUCTIZED_RELEASE
-```
-
-后者必须是一次明确的 v2 stable release，完整经过 installer / portable / clean-install / SHA256 / download-back / source-tag provenance。
-
-## 19.3 Human-label evaluation
-
-本地 dogfood 后先生成未标注 review queue：
-
-```bash
-python scripts/v2_conversation_label_seed.py \
-  --db <CHENGZHU_HOME>/data/product.db \
-  --out labels.seed.jsonl
-```
-
-人工填写后：
-
-```bash
-python scripts/v2_conversation_human_eval.py labels.jsonl \
-  --out report.json \
-  --markdown-out report.md
-```
-
-协议：
-- `docs/evals/V2_CONVERSATION_HUMAN_LABEL_PROTOCOL.md`
-- `docs/evals/v2_conversation_human_labels.template.jsonl`
-
-规则：
-- seed 的 reviewer / useful / actual state / silence correctness 等字段全部为空；
-- 没有 human label → `INSUFFICIENT_EVIDENCE`；
-- 每个指标同时报告 value + n；
-- n=0 → value=null；
-- human-label report 不自动证明 PMF。
-
-因此 productization 证据链冻结为：
-
-```text
-runtime object closure
-→ deterministic engineering evidence
-→ packaged Windows Conversation proof
-→ local dogfood seed
-→ human labeling
-→ small real-user pilot
-→ only then consider stable v2 productization / profile-specific validation
-```

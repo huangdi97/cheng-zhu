@@ -19,6 +19,11 @@ on:
       - "backend/services/build_provenance.py"
       - "scripts/packaged_smoke.py"
       - "scripts/render_published_release_body.py"
+      - "scripts/v2_conversation_stable_review_handoff.py"
+      - "scripts/v2_stable_release_review_decision.py"
+      - "scripts/verify_stable_release_authorization.py"
+      - "scripts/verify_stable_release_source.py"
+      - "scripts/verify_stable_release_source.ps1"
       - "frontend/scripts/capture-v13-packaged-window-evidence.mjs"
       - "frontend/scripts/capture-v13-packaged-web-evidence.mjs"
       - "frontend/scripts/capture-v20-conversation-packaged-evidence.mjs"
@@ -88,7 +93,41 @@ jobs:
       - name: Release version consistency
         run: python scripts/check_release_version.py
 
-      - name: Candidate runtime build provenance
+      - name: Stable green-main source wrapper regression
+        env:
+          GH_TOKEN: regression-token
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $fixtureSha = 'a' * 40
+          function global:gh {
+            $joined = $args -join ' '
+            if ($joined -match 'git/ref/heads/main') {
+              return $fixtureSha
+            }
+            if ($joined -match 'actions/workflows/ci.yml/runs') {
+              return (@{
+                workflow_runs = @(@{
+                  head_sha = $fixtureSha
+                  head_branch = 'main'
+                  event = 'push'
+                  conclusion = 'success'
+                })
+              } | ConvertTo-Json -Depth 4)
+            }
+            throw "unexpected gh regression invocation: $joined"
+          }
+          try {
+            & scripts/verify_stable_release_source.ps1 `
+              -Version '2.0.0' `
+              -SourceSha $fixtureSha
+          } finally {
+            Remove-Item function:global:gh -ErrorAction SilentlyContinue
+          }
+      - name: Stable v2+ human release authorization gate
+        if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.publish == 'true'
+        env:
+          STABLE_REVIEW_AUTHORIZATION_B64: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.stable_review_authorization_b64 || '' }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -135,6 +174,18 @@ jobs:
           } finally {
             Remove-Item function:global:gh -ErrorAction SilentlyContinue
           }
+      - name: Stable v2+ exact green-main source gate
+        if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content desktop/package.json -Raw | ConvertFrom-Json).version
+          & scripts/verify_stable_release_source.ps1 `
+            -Version $version `
+            -SourceSha $env:CHENGZHU_RELEASE_SOURCE_SHA
+
       - name: Stable v2+ exact green-main source gate
         if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.publish == 'true'
         env:

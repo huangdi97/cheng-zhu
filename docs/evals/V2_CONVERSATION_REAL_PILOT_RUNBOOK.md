@@ -442,3 +442,66 @@ V2_STABLE_RELEASE = FALSE
 REAL_USER_VALIDATED = FALSE
 PMF_PROVEN = FALSE
 ```
+
+Publication provenance: `docs/releases/V2_0_0_BETA_9_PUBLICATION_PROVENANCE.md`.
+
+Workspace contract v5 and evaluator-toolchain SHA256 provenance are now **published beta.9 truth**. beta.8 remains immutable historical evidence and must not be rewritten as containing that later change.
+
+
+### Finalize 的双重 cohort revalidation
+
+`finalize` 不是“先检查一次、然后相信后续 live DB 不再变化”。它会：
+
+```text
+revalidate selected cohort against frozen snapshot
+→ build final manifest from live DB
+→ revalidate selected cohort again
+→ only then persist pilot-manifest.final.json / finalization.json
+```
+
+因此，如果选中 Session / Frozen Session Pack 在 final manifest 的独立 DB 读取窗口内发生漂移，finalize 必须失败，而且不能留下半成品 final evidence。与 cohort 无关的其他 Session/WAL 增长仍允许。
+
+
+---
+
+## Stable release review → publication authorization
+
+当 Stable evaluator 返回 `PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW` 后，仍不能直接把版本改成 Stable 并依赖 generic publisher。当前 release governance 强制把最后的人类决策与发布动作拆开：
+
+```text
+PASS workspace
+→ v2_conversation_stable_review_handoff.py
+→ v2_stable_release_review_decision.py init
+→ human reviews every required check
+→ finalize
+→ GO / NO_GO
+```
+
+GO 必须绑定：
+
+- exact candidate source SHA；
+- stable SemVer（无 prerelease suffix）；
+- handoff JSON/Markdown/checksum provenance；
+- 完整 release-review check set；
+- 每项 PASS 的非敏感 evidence_ref；
+- clean candidate checkout + version match。
+
+GO 只会生成本地 privacy-minimized `stable-release-authorization.b64`。它不包含 transcript、Guidance text 或 reviewer notes，也不自动发布。
+
+Stable v2+ 的 generic publisher 被硬编码为 no-op。真正发布必须由人工手动触发 `Release` workflow，并将该 authorization token 作为 `stable_review_authorization_b64` 输入；workflow 在构建前与最终 publish 前都会 fail-closed 复核 source SHA / version / GO 状态，并把 `RELEASE_AUTHORIZATION.json` 纳入 SHA256 + download-back audit。
+
+因此：
+
+```text
+PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW = prerequisite
+HUMAN_STABLE_RELEASE_REVIEW_GO = publication authorization
+V2_STABLE_RELEASE = only after verified public Stable Release
+PMF_PROVEN = still FALSE unless separately established
+```
+
+
+### Stable release source invariant
+
+When the pilot/evaluation chain eventually produces a PASS handoff and a human GO authorization, do not dispatch Stable from an arbitrary checkout. The authorized SHA must already be the current `main` tip and must have a successful main push CI run.
+
+The Release workflow checks this before packaging and again immediately before publication. Any intervening main commit invalidates the release attempt; review/release must be rebound to the new exact candidate rather than publishing a stale SHA.

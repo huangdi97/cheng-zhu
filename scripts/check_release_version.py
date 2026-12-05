@@ -75,8 +75,21 @@ def main() -> int:
         "CHENGZHU_RELEASE_SOURCE_SHA",
         "--target $sourceSha",
         "tag $tag points to $tagSha but binaries were built from $sourceSha",
-    ]
-    for token in required_release_tokens:
+        "$version.Contains('-')",
+        "--prerelease",
+        "--latest=false",
+        "release channel mismatch",
+        "prerelease $tag incorrectly replaced the stable Latest release",
+        "scripts/render_published_release_body.py",
+        "--notes-file $publishedBody",
+        "CHENGZHU_PUBLISHED_STATUS_BEGIN",
+        "stable_review_authorization_b64:",
+        "scripts/verify_stable_release_authorization.py",
+        "VERIFIED_HUMAN_STABLE_RELEASE_REVIEW_GO",
+        "RELEASE_AUTHORIZATION.json",
+        "scripts/verify_stable_release_source.ps1",
+        "Stable v2+ exact green-main source gate",
+    ):
         if token not in release_workflow:
             errors.append(f"release workflow missing provenance invariant: {token}")
     required_publisher_tokens = [

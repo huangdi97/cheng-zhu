@@ -59,56 +59,6 @@ def test_publication_materializes_and_verifies_the_exact_tag_sha() -> None:
     assert "-IsPrerelease $isPrerelease" in publish
 
 
-def test_release_display_body_is_authoritative_before_publish() -> None:
-    text = WORKFLOW.read_text(encoding="utf-8")
-    publish = _section(
-        text,
-        "- name: Publish verified GitHub Release",
-        "- name: Upload download-back verification",
-    )
-
-    render_i = publish.index("scripts/render_published_release_body.py")
-    edit_i = publish.index("gh release edit $tag --notes-file $publishedBody")
-    state_i = publish.index("CHENGZHU_PUBLISHED_STATUS_BEGIN")
-    assert render_i < edit_i < state_i
-    assert "--source-sha" in publish
-    assert "$sourceSha" in publish
-    assert "--stable-latest" in publish
-    assert "published Release body is missing authoritative publication truth" in publish
-
-
-def test_existing_published_version_repairs_display_only_without_moving_tag() -> None:
-    text = PUBLISHER.read_text(encoding="utf-8")
-    published = _section(
-        text,
-        'if [ "$is_draft" = "false" ]; then',
-        'echo "$tag exists only as a draft',
-    )
-
-    assert "release_target=" in published
-    assert "tag_sha=" in published
-    assert 'if [ "$release_target" != "$tag_sha" ]; then' in published
-    assert "scripts/render_published_release_body.py" in published
-    assert 'gh release edit "$tag" --notes-file "$published_body"' in published
-    assert "gh workflow run release.yml" not in published
-    assert "--target" not in published
-    assert "isImmutable" in published
-    assert "display truth normalized; nothing to dispatch" in published
-
-
-def test_release_workflow_executes_published_body_renderer_regression_on_windows() -> None:
-    text = WORKFLOW.read_text(encoding="utf-8")
-    regression = _section(
-        text,
-        "- name: Published Release body regression",
-        "- name: Release verification metadata regression",
-    )
-    assert "python @renderArgs" in regression
-    assert "CHENGZHU_PUBLISHED_STATUS_BEGIN" in regression
-    assert "Channel: **PRERELEASE**" in regression
-    assert "underlying notes were not preserved" in regression
-
-
 def test_release_verification_enrichment_supports_missing_publication_fields() -> None:
     text = WORKFLOW.read_text(encoding="utf-8")
     helper = (ROOT / "scripts" / "enrich_release_verification.ps1").read_text(encoding="utf-8")

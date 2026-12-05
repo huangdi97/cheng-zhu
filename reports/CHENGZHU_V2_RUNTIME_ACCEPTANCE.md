@@ -357,6 +357,36 @@ chengzhu-runtime-ui-evidence     55,796,176 B   (packaged runtime UI 截图)
 
 未签名 = 未签名（`signAndEditExecutable: false`，无证书）。
 
+### 8.5 包体构成（本机实测，用于回答「为什么这么大」）
+
+```
+build/sidecar/chengzhu-backend        297.8 MB  (963 files, PyInstaller onedir)
+  其中 ASR / 编解码 / OCR 运行库        200.4 MB  (17 files)
+    ctranslate2.dll                     62.5 MB
+    onnxruntime (pyd + dll)             44.0 MB   ← 只被 opt-in 的 rapidocr 使用
+    PyAV 编解码 (avcodec/x265/SvtAv1/avif/sw*)  ~50 MB  ← 只用到音频解码，视频编码器是白带的
+    openblas                            19.6 MB
+    hf_xet 9.1 / tokenizers 7.5          16.6 MB
+  pdfium.dll                             7.5 MB   ← 简历 PDF 渲染，必需
+同一 sidecar 打成 zip                    123.3 MB  (deflate；NSIS LZMA 通常再小 10–15%)
+frontend/dist                            14.2 MB
+```
+
+据此推断（**未在本机用 electron-builder 复现**，因为它缺 `app-builder.exe`）：
+单个 installer ≈ sidecar(~110 MB, LZMA) + dist(~4 MB) + Electron 运行时(~80–90 MB) ≈ **200 MB 上下**；
+502 MB 的 artifact = **installer + portable + BUILD_PROVENANCE + SHA256SUMS + 证据 JSON** 装在一个 zip 里。
+
+结论：**「502 MB」不是一个安装包的大小**，单包大约 200 MB；比 askcc 的 140 MB 多出来的部分，
+基本就是「本地 ASR（ctranslate2 + faster-whisper + PyAV）约 155 MB + OCR（onnxruntime）44 MB」未压缩的体积。
+
+可减的三条（每条都要先改构建再验证，本轮未做）：
+
+| 做法 | 预计省（压缩后） | 代价 |
+| --- | --- | --- |
+| PyAV 只留音频解码，去掉 x265 / SvtAv1 / avif 等视频编码器 | ~12 MB | 纯裁剪，风险最低；需确认 ASR 仍能解码 |
+| OCR（rapidocr / onnxruntime）改成可选组件 | ~18 MB | OCR 目前是 opt-in（`kb_ocr_enabled`），默认路径不受影响 |
+| 本地 ASR 改成安装后可选下载 | ~60 MB（单包降到 ~140 MB） | 损失「开箱即用的本地语音识别」；外部流式 ASR 仍可用，属产品决定 |
+
 
 ---
 
@@ -364,7 +394,10 @@ chengzhu-runtime-ui-evidence     55,796,176 B   (packaged runtime UI 截图)
 
 | 项目 | 状态 | 说明 |
 | --- | --- | --- |
-| 安装-升级-卸载（installer 在本机跑一遍） | 未在本机执行 | 本机无法构建 installer；CI 产物可下载后另行验证 |
+| 安装（installer 静默安装到临时目录 + 安装后再跑 smoke） | **CI 已覆盖且通过** | `release.yml` 的 *Clean installer replay on fresh Windows runner*：`Chengzhu-Setup-x64.exe /S /D=<temp>`（失败重试 3 次），校验 `Chengzhu.exe` / `resources/backend/chengzhu-backend.exe` / `resources/frontend-dist`，再对**安装后的**布局跑 `packaged_smoke.py`，结果落 `clean-install-replay.json` / `clean-install-smoke.json` |
+| 在本机安装一遍 | 未在本机执行 | 本机无法构建 installer；CI artifact 下载速率 36 KB/s（502 MB ≈ 4 小时） |
+| 升级（从 v1.4.2 / beta.10 就地升级） | **未覆盖** | 工作流没有升级路径；需旧版本安装包 + 升级脚本 |
+| 卸载 / 重装 / 数据保留 | **未覆盖** | `release.yml` 中无 uninstall 步骤（全仓库检索无 `uninstall`）；`deleteAppDataOnUninstall: false` 只是配置声明，未实测 |
 | 真实 Windows 音频链路（USB/内置/系统音频/蓝牙/拔插） | 未执行 | 需真实设备与授权录音材料 |
 | 睡眠/唤醒、崩溃恢复、长会话 soak | 未执行 | 需长时间运行；`scripts/soak_sim.py --hours 3` 在 CI 里跑 |
 | 迁移矩阵 `scripts/v2_local_migration_matrix.py` | 未执行 | 需真实旧结构 DB；CI backend job 覆盖迁移测试 |

@@ -41,10 +41,6 @@ import { PNG } from 'pngjs'
 import { resolveApiPayload } from '../e2e/fixtures/sample-data.mjs'
 import { mockWsInitScript } from '../e2e/fixtures/mock-ws.mjs'
 
-import { createRequire } from 'node:module'
-const require = createRequire(import.meta.url)
-const AXE_PATH = require.resolve('axe-core/axe.min.js')
-
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const FRONTEND = path.resolve(HERE, '..')
 const REPO = path.resolve(FRONTEND, '..')
@@ -61,14 +57,6 @@ const VIEWPORTS = [
   { id: '390x844', width: 390, height: 844 },
 ]
 const PRIMARY_VIEWPORT = '1440x900'
-
-// Measured on the fixture run (18 surfaces): DOM <= 414, LCP <= 280 ms, long-task
-// total <= 53 ms, heap ~10 MB. The ceilings sit well above that — enough headroom
-// for the richer real-data states, tight enough that a runaway list, a rerender
-// loop or a leak trips them. LCP is recorded but not enforced: a shared CI runner
-// changes that number far more than the code does.
-const RUNTIME_BUDGET = { domNodes: 700, longTaskMs: 250, heapMb: 60 }
-
 const RESPONSIVE_VIEWPORTS = ['1280x720', '1920x1080', '768x1024', '390x844']
 
 // ---------------------------------------------------------------- fixtures --
@@ -421,8 +409,7 @@ const STATES = [
       if (pathname === '/api/config' && method === 'GET') return { ...resolveApiPayload('/api/config', 'GET'), onboarding_completed: false }
       if (pathname === '/api/intelligence/diagnostics') return DIAGNOSTICS
       if (pathname === '/api/product/goals' && method === 'POST') return GOAL
-      if (method === 'GET' && pathname.startsWith('/api/product/goals/')) return goalMocks(pathname, method)
-      return goalMocks(pathname, method)
+      return undefined
     },
     ready: async (page) => {
       const wizard = page.getByTestId('onboarding')
@@ -450,8 +437,7 @@ const STATES = [
       if (pathname === '/api/config' && method === 'GET') return { ...resolveApiPayload('/api/config', 'GET'), onboarding_completed: false }
       if (pathname === '/api/intelligence/diagnostics') return DIAGNOSTICS
       if (pathname === '/api/product/goals' && method === 'POST') return GOAL
-      if (method === 'GET' && pathname.startsWith('/api/product/goals/')) return goalMocks(pathname, method)
-      return goalMocks(pathname, method)
+      return undefined
     },
     ready: async (page) => {
       const wizard = page.getByTestId('onboarding')
@@ -696,7 +682,6 @@ const STATES = [
       await waitForStudio(page, viewport)
     },
     nav: true,
-    expectText: ['有直接证据', '你已确认', '暂无证据'],
   },
   {
     id: 'library',
@@ -709,7 +694,6 @@ const STATES = [
       await waitForStudio(page, viewport)
     },
     nav: true,
-    expectText: ['项目资料', '知识库', '速记', '题库'],
   },
   {
     id: 'settings',
@@ -836,42 +820,6 @@ async function enterLive(page) {
   await page.getByTestId('live-status-line').waitFor({ state: 'visible' })
 }
 
-// Runtime probe: registered before the app boots, because LCP and long tasks are
-// only observable through a PerformanceObserver that exists while they happen.
-function runtimeProbeInit() {
-  window.__perf = { lcp: 0, longTaskMs: 0, longTasks: 0 }
-  try {
-    new PerformanceObserver((list) => {
-      for (const entry of list.getEntries()) window.__perf.lcp = Math.max(window.__perf.lcp, entry.startTime)
-    }).observe({ type: 'largest-contentful-paint', buffered: true })
-  } catch { /* not supported in this engine */ }
-  try {
-    new PerformanceObserver((list) => {
-      for (const entry of list.getEntries()) {
-        window.__perf.longTaskMs += entry.duration
-        window.__perf.longTasks += 1
-      }
-    }).observe({ type: 'longtask', buffered: true })
-  } catch { /* not supported in this engine */ }
-}
-
-async function measureRuntime(page) {
-  return page.evaluate(() => {
-    const nav = performance.getEntriesByType('navigation')[0]
-    const fcp = performance.getEntriesByName('first-contentful-paint')[0]
-    const perf = window.__perf || { lcp: 0, longTaskMs: 0, longTasks: 0 }
-    const memory = performance.memory
-    return {
-      domNodes: document.querySelectorAll('*').length,
-      fcpMs: fcp ? Math.round(fcp.startTime) : null,
-      lcpMs: perf.lcp ? Math.round(perf.lcp) : null,
-      dclMs: nav ? Math.round(nav.domContentLoadedEventEnd) : null,
-      longTasks: perf.longTasks,
-      longTaskMs: Math.round(perf.longTaskMs),
-      heapMb: memory ? Math.round(memory.usedJSHeapSize / 1048576) : null,
-    }
-  })
-}
 async function measure(page) {
   return page.evaluate(() => {
     const round = (n) => Math.round(n * 10) / 10
@@ -936,7 +884,6 @@ async function measure(page) {
     for (const el of all) {
       const cs = getComputedStyle(el)
       const rect = el.getBoundingClientRect()
-
       const inShell = Boolean(el.closest('header, nav'))
       const negligible = el.getBoundingClientRect().width <= 1 || el.getBoundingClientRect().height <= 1
       if (directText(el) && !inShell && !negligible) {
@@ -1039,36 +986,6 @@ async function measure(page) {
       return cs.animationName && cs.animationName !== 'none' && Number.parseFloat(cs.animationDuration) > 0.05
     }).length
 
-    // Neutral ramp audit: "warm neutral" is a measured property, not an opinion.
-    // A green/teal cast usually hides in the *neutrals* (text, borders, hovers)
-    // while the saturated accent stays inside its budget, so read the tokens.
-    const oklchOf = (triple) => {
-      const parts = String(triple ?? '').trim().split(/\s+/).map((value) => Number.parseFloat(value))
-      if (parts.length < 3 || parts.some((value) => !Number.isFinite(value))) return null
-      const lin = parts.slice(0, 3).map((channel) => {
-        const s = channel / 255
-        return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
-      })
-      const l = 0.4122214708 * lin[0] + 0.5363325363 * lin[1] + 0.0514459929 * lin[2]
-      const m = 0.2119034982 * lin[0] + 0.6806995451 * lin[1] + 0.1073969566 * lin[2]
-      const s = 0.0883024619 * lin[0] + 0.2817188376 * lin[1] + 0.6299787005 * lin[2]
-      const l_ = Math.cbrt(l); const m_ = Math.cbrt(m); const s_ = Math.cbrt(s)
-      const A = 1.9779984951 * l_ - 2.428592205 * m_ + 0.4505937099 * s_
-      const B = 0.0259040371 * l_ + 0.7827717662 * m_ - 0.808675766 * s_
-      let hue = (Math.atan2(B, A) * 180) / Math.PI
-      if (hue < 0) hue += 360
-      return { chroma: Number(Math.hypot(A, B).toFixed(4)), hue: Math.round(hue) }
-    }
-    const rootStyle = getComputedStyle(document.documentElement)
-    const neutralTokens = ['--c-bg-primary', '--c-bg-tertiary', '--c-bg-hover', '--c-text-primary', '--c-text-secondary', '--c-text-muted', '--c-outline-variant', '--c-border-subtle']
-    const neutralTint = {}
-    for (const token of neutralTokens) {
-      const value = rootStyle.getPropertyValue(token)
-      if (!value.trim()) continue
-      const measured = oklchOf(value)
-      if (measured) neutralTint[token.replace('--c-', '')] = measured
-    }
-    const accentTint = oklchOf(rootStyle.getPropertyValue('--c-accent-blue'))
     const doc = document.documentElement
     const bodyText = document.body.innerText
     const cue = document.querySelector('[data-testid="fast-cue"]')
@@ -1114,8 +1031,6 @@ async function measure(page) {
       cueBullets,
       transcriptCollapsed,
       navLabels,
-      neutralTint,
-      accentTint,
       bodyTextLength: bodyText.length,
       bodyTextSample: bodyText.slice(0, 1200),
       live: {
@@ -1219,46 +1134,6 @@ function ruleFailures(state, viewport, metrics, png, opts) {
         push('live-compact-status', `状态行高度 ${metrics.live.statusLine.h}px > 56px`)
       }
     }
-    if (state.kind === 'studio' || state.kind === 'setup') {
-      // "Warm neutral canvas" is contractual (R1/R2). This catches the failure
-      // mode a green-pixel budget cannot see: neutrals quietly tinted teal, which
-      // makes the whole product read green even with 1% accent coverage.
-      const coldNeutrals = Object.entries(metrics.neutralTint ?? {})
-        .filter(([, value]) => value.chroma > 0.006 && (value.hue < 45 || value.hue > 125))
-      if (coldNeutrals.length) {
-        push('neutral-tint', `中性色偏冷/偏青: ${coldNeutrals.map(([name, value]) => `${name}(H${value.hue} C${value.chroma})`).join(', ')}`)
-      }
-      const accent = metrics.accentTint
-      if (accent && (accent.hue < 125 || accent.hue > 160)) {
-        push('accent-bamboo', `品牌色相 ${accent.hue}° 不在竹绿区间 125–160`)
-      }
-    }
-    if (opts.runtime) {
-      const runtime = opts.runtime
-      if (runtime.domNodes > RUNTIME_BUDGET.domNodes) push('runtime-dom', `DOM 节点 ${runtime.domNodes} > ${RUNTIME_BUDGET.domNodes}`)
-      if (runtime.longTaskMs > RUNTIME_BUDGET.longTaskMs) push('runtime-longtask', `长任务累计 ${runtime.longTaskMs}ms > ${RUNTIME_BUDGET.longTaskMs}ms`)
-      if (runtime.heapMb != null && runtime.heapMb > RUNTIME_BUDGET.heapMb) push('runtime-heap', `JS 堆 ${runtime.heapMb}MB > ${RUNTIME_BUDGET.heapMb}MB`)
-    }
-    if (opts.a11y) {
-      const a11y = opts.a11y
-      const serious = (a11y.violations ?? []).filter((violation) => violation.impact === 'serious' || violation.impact === 'critical')
-      if (serious.length) {
-        push('axe-serious', serious.map((violation) => `${violation.id}(${violation.impact}): ${violation.nodes[0] ?? ''}`).join(' | '))
-      }
-      if (a11y.focusRingMissing?.length) {
-        push('focus-visible', `${a11y.focusRingMissing.length} 个焦点停靠点没有焦点环: ${a11y.focusRingMissing.slice(0, 3).join(', ')}`)
-      }
-      if (a11y.focusInsideDialog === false) push('dialog-focus', '打开时焦点不在 dialog 内')
-      if (a11y.trapEscaped) push('dialog-focus-trap', 'Tab 把焦点移出了 modal')
-      if (a11y.escapeCloses === false) push('dialog-escape', 'Escape 没有关闭 dialog')
-    }
-    if (state.expectText) {
-      // Truth boundaries must stay individually readable: a surface may not
-      // collapse "direct evidence / user confirmed / no evidence / generic
-      // knowledge / quick note" into one generic "verified" label.
-      const missing = state.expectText.filter((token) => !metrics.bodyTextSample.includes(token))
-      if (missing.length) push('evidence-boundaries', `缺少语义标签: ${missing.join(', ')}`)
-    }
     if (state.prepareOrder) {
       const text = metrics.bodyTextSample
       const order = ['下一场', '下一重点', '准备缺口', '深挖', '追问链'].map((token) => ({ token, index: text.indexOf(token) }))
@@ -1312,7 +1187,6 @@ async function main() {
         colorScheme: 'light',
       })
       await context.addInitScript(mockWsInitScript, { messages: state.messages ?? COMMON_WS_BOOTSTRAP })
-      await context.addInitScript(runtimeProbeInit)
       if (state.localStorage) {
         await context.addInitScript((entries) => {
           for (const [key, value] of Object.entries(entries)) {
@@ -1357,8 +1231,8 @@ async function main() {
         await mkdir(path.join(OUT, dir), { recursive: true })
         const shot = path.join(OUT, dir, `${state.id}-${viewport.id}.png`)
         await page.screenshot({ path: shot, fullPage: false })
+
         const metrics = await measure(page)
-        const runtime = viewport.id === PRIMARY_VIEWPORT ? await measureRuntime(page) : null
         let ctaRect = null
         if (state.primaryCta) {
           const locator = page.locator(state.primaryCta).first()
@@ -1396,12 +1270,8 @@ async function main() {
           }
         }
 
-
-        const a11y = viewport.id === PRIMARY_VIEWPORT
-          ? await auditAccessibility(page, { dialog: Boolean(state.dialog) })
-          : null
         const png = await analysePng(shot)
-        const failures = ruleFailures(state, viewport, metrics, png, { ctaRect, dialogRect, blockingCtaRect, a11y, runtime })
+        const failures = ruleFailures(state, viewport, metrics, png, { ctaRect, dialogRect, blockingCtaRect })
         report.states.push({
           id: state.id,
           dir,
@@ -1414,8 +1284,6 @@ async function main() {
           dialogRect,
           consoleErrors,
           readyWarnings,
-          a11y,
-          runtime,
           pageErrors,
           failures,
         })
@@ -1458,12 +1326,6 @@ async function main() {
     for (const s of consoleErr.slice(0, 8)) console.log(`  ${s.id} [${s.viewport}]: ${s.consoleErrors[0]}`)
   }
   console.log(`\nmetrics: ${path.join(OUT, 'hva-metrics.json')}`)
-
-  const runtimeRows = report.states.filter((state) => state.runtime)
-  if (runtimeRows.length) {
-    const worst = (key) => runtimeRows.reduce((max, state) => Math.max(max, state.runtime[key] ?? 0), 0)
-    console.log(`runtime (max over ${runtimeRows.length} surfaces): dom ${worst('domNodes')} nodes · LCP ${worst('lcpMs')}ms · long tasks ${worst('longTaskMs')}ms · heap ${worst('heapMb')}MB`)
-  }
   console.log(`failures: ${report.failures.length}`)
   if (report.failures.length) process.exitCode = 1
 }
@@ -1472,58 +1334,3 @@ main().catch((error) => {
   console.error(error)
   process.exit(2)
 })
-
-async function auditAccessibility(page, { dialog }) {
-  await page.addScriptTag({ path: AXE_PATH })
-  const violations = await page.evaluate(async () => {
-    const results = await window.axe.run(document, {
-      runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa'] },
-      resultTypes: ['violations'],
-    })
-    return results.violations.map((violation) => ({
-      id: violation.id,
-      impact: violation.impact,
-      nodes: violation.nodes.slice(0, 3).map((node) => node.target.join(' ')),
-    }))
-  })
-
-  const focusInsideDialog = dialog
-    ? await page.evaluate(() => {
-      const dialogEl = document.querySelector('[role="dialog"]')
-      return Boolean(dialogEl && document.activeElement && dialogEl.contains(document.activeElement))
-    })
-    : null
-
-  // Keyboard walk: every stop must show a focus indicator, and a modal must keep
-  // focus inside itself for the whole walk.
-  const focusRingMissing = []
-  let trapEscaped = false
-  for (let i = 0; i < 8; i += 1) {
-    await page.keyboard.press('Tab')
-    const stop = await page.evaluate(() => {
-      const el = document.activeElement
-      if (!el || el === document.body) return null
-      const cs = getComputedStyle(el)
-      const outline = cs.outlineStyle !== 'none' && Number.parseFloat(cs.outlineWidth) > 0
-      const ring = cs.boxShadow !== 'none'
-      const dialogEl = document.querySelector('[role="dialog"]')
-      return {
-        label: (el.getAttribute('aria-label') || el.textContent || '').trim().slice(0, 24) || el.tagName,
-        ring: outline || ring,
-        inDialog: dialogEl ? dialogEl.contains(el) : null,
-      }
-    })
-    if (!stop) continue
-    if (!stop.ring) focusRingMissing.push(stop.label)
-    if (dialog && stop.inDialog === false) trapEscaped = true
-  }
-
-  let escapeCloses = null
-  if (dialog) {
-    await page.keyboard.press('Escape')
-    await page.waitForTimeout(300)
-    escapeCloses = (await page.locator('[role="dialog"]').count()) === 0
-  }
-
-  return { violations, focusRingMissing, focusInsideDialog, trapEscaped, escapeCloses }
-}

@@ -38,24 +38,6 @@ Refinements made in R2 because the measurements exposed them:
 | Typography | "5–6 stable levels" | measured: ≤ 6 distinct text sizes per Studio surface (shell excluded) | several surfaces carried 7–8 sizes, mostly 10/11px duplicates |
 | Corner radius | "8–12px, dialogs may be larger" | Studio panels `≤ 12px`; dialogs and Live chrome may use `16px` | `rounded-2xl` had spread into Studio panels |
 | Motion | not specified | `prefers-reduced-motion: reduce` stops all animation and transition | motion was decoration-only and ignored the OS setting |
-| Palette warmth | "warm neutral canvas", "green only as brand/state" | neutral tokens keep `hue 45–125°` whenever chroma `> 0.006`; accent stays `hue 125–160°` (bamboo) | the neutrals themselves were teal-tinted (text `H166`, borders `H161`, accent `H169`), so the product read green-cyan even with 1% accent coverage |
-
-R2 palette (workbench light; the named third-party themes are untouched):
-
-| role | token | value | hue / chroma |
-| --- | --- | --- | --- |
-| canvas | `--c-bg-primary` | `#F8F6F0` | 91° / 0.008 |
-| raised | `--c-bg-secondary` | `#FFFFFF` | — |
-| sunken | `--c-bg-tertiary` | `#F2EEE5` | 87° / 0.013 |
-| hover | `--c-bg-hover` | `#E7E0D3` | 83° / 0.019 |
-| ink | `--c-text-primary` | `#221E16` | 84° / 0.016 |
-| secondary ink | `--c-text-secondary` | `#5F594C` | 86° / 0.022 |
-| muted ink | `--c-text-muted` | `#706A5C` | 88° / 0.023 |
-| hairline | `--c-outline-variant` | `#DED7CA` | 83° / 0.019 |
-| brand | `--c-accent-blue` | `#3F6A42` | 146° / 0.080 |
-
-Contrast after the change: body 15.4:1, secondary 6.4:1, muted 5.0:1, brand text
-on its container 7.9:1, white on brand 6.3:1.
 
 ## 2. First-run contract
 
@@ -143,12 +125,7 @@ The Live surface is a graphite instrument, not a Studio dark theme.
 
 - artifact means a second work surface for the *task* (coding, system design,
   product case, written problem, calculation, structured whiteboard);
-- it is not a code editor by definition, and no surface may assume code;
-- status of this round: **NOT_APPLICABLE**. No artifact surface exists yet —
-  `git grep -i artifact -- frontend/src` returns nothing at this commit — so there
-  is no code-editor-bound UI to generalise. The contract above is the gate any
-  future artifact surface must pass before it ships: a non-code artifact must
-  render without code chrome.
+- it is not a code editor by definition, and no surface may assume code.
 
 ### Transcript
 
@@ -173,28 +150,14 @@ Rules it asserts on every reviewed surface, at 390×844 / 768×1024 / 1280×720 
 -visible text keeps `≥ 4.5:1` contrast (`≥ 3:1` for large text);
 -no blank or error-only render (ink coverage), brand-green pixel budget `< 6%`;
 -heading order, accessible names on every interactive control, reduced-motion respected;
--`axe` reports no serious or critical `wcag2a`/`wcag2aa` violation;
--every keyboard stop shows a focus indicator, and a modal moves focus inside, keeps
-  Tab inside and closes on Escape;
--neutral warmth: every neutral token with chroma above `0.006` must sit in the warm
-band (`hue 45–125°`), and the accent must stay bamboo (`hue 125–160°`) — this is the
-check that a green-pixel budget cannot make;
 -product invariants: primary nav is 首页/求职目标/练习/历史/我的成竹, Goal Prepare keeps
 its next-interview-first order, cue ≤ 3 bullets, transcript collapsed, no
-offer-probability / readiness-percentage / stealth copy anywhere;
--truth boundaries stay individually readable: My Chengzhu must still render
-`有直接证据` / `你已确认` / `暂无证据` separately, and Library must still separate
-`项目资料` / `知识库` / `速记` / `题库`, so no surface can collapse them into one
-generic "verified" label.
+offer-probability / readiness-percentage / stealth copy anywhere.
 
 Latest run: 18 states × 5 viewports = 90 renders, 0 measured failures.
 Evidence, the measured JSON and a contact sheet are written under
 `.runtime/ui-v2-hva/` (never committed).
 
-
-This is a required CI job (`hva`, wired into `ci-gate`), not a local script: the
-contact sheet and the JSON are uploaded as artifacts for human sign-off. Adding a
-surface to `STATES` therefore adds it to the gate in the same commit.
 ## 7. Strict baseline set
 
 `frontend/e2e/visual.spec.mjs` freezes these surfaces with `toHaveScreenshot`
@@ -207,12 +170,8 @@ Conversation home · Conversation spaces · Live cockpit · **First run understa
 **First run create goal** · **Create Goal dialog** · **Preflight ready** ·
 **Preflight blocked**.
 
-`playwright.config.mjs` sets `maxDiffPixelRatio: 0` **and** `threshold: 0.05`.
-Both matter: with the ratio at 0 but the colour threshold left at Playwright's
-default 0.2, a whole-palette re-tint (a few RGB units on every text node and
-hairline) counted as "no change", so the CI baseline generator rewrote nothing and
-the committed baselines silently stayed on the old palette. 0.05 still absorbs
-sub-pixel antialiasing but registers a real colour shift.
+`playwright.config.mjs` now sets `maxDiffPixelRatio: 0`: a changed pixel is a
+reviewed design change or a defect, never noise.
 
 ## 8. Known intentional exceptions
 

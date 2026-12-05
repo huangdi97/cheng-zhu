@@ -753,12 +753,67 @@ test.describe('@visual v2 setup boundaries', () => {
     await page.goto('/#/home')
     const wizard = page.getByTestId('onboarding')
     await expect(wizard).toBeVisible()
-    await expect(wizard.getByText('第 1 / 11 步')).toBeVisible()
-    await expect(wizard.getByText('准备这台电脑', { exact: true }).first()).toBeVisible()
-    await expect(wizard.getByText('建立求职上下文', { exact: true })).toBeVisible()
-    await expect(wizard.getByText('跑通第一次闭环', { exact: true })).toBeVisible()
+    await expect(wizard.getByText('FIRST RUN · 1 / 3')).toBeVisible()
+    await expect(wizard.getByRole('heading', { name: '成竹围绕一个目标工作' })).toBeVisible()
+    await expect(wizard.getByRole('button', { name: '测试连接' })).toHaveCount(0)
     await page.waitForTimeout(250)
-    await expect(page).toHaveScreenshot('onboarding-welcome.png', SNAPSHOT)
+    await expect(page).toHaveScreenshot('onboarding-understand.png', SNAPSHOT)
+
+    await wizard.getByTestId('onboarding-next').click()
+    await expect(wizard.getByRole('heading', { name: '你下一场在准备什么？' })).toBeVisible()
+    await wizard.getByTestId('onboarding-goal-company').fill('字节跳动')
+    await wizard.getByTestId('onboarding-goal-role').fill('AI 产品经理')
+    await wizard.getByTestId('onboarding-goal-jd').fill('负责 AI 产品规划、Agent 场景设计与评测体系，并把业务问题转化为可验证的产品假设。')
+    await page.waitForTimeout(250)
+    await expect(page).toHaveScreenshot('onboarding-goal.png', SNAPSHOT)
+  })
+
+  test('Create Goal — one interview, not a database row', async ({ context, page }) => {
+    await installMocks(context, {
+      messages: COMMON_WS_BOOTSTRAP,
+      localStorage: { 'ia-color-scheme': 'vscode-light-plus' },
+      apiOverrides: (pathname, method) => {
+        if (method === 'GET' && pathname === '/api/product/goals') return { items: [GOAL] }
+        return undefined
+      },
+    })
+    await page.goto('/#/goals')
+    await expect(page.getByRole('heading', { name: '求职目标' })).toBeVisible()
+    await page.getByRole('button', { name: '新建目标' }).first().click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog).toBeVisible()
+    await expect(dialog.getByLabel('公司')).toBeVisible()
+    await expect(dialog.getByLabel('岗位')).toBeVisible()
+    await expect(dialog.getByLabel('JD（可稍后补充）')).toBeVisible()
+    await expect(dialog.getByText('下一轮（可选）')).toBeVisible()
+    await expect(dialog.getByRole('button', { name: '创建目标' })).toBeInViewport()
+    await page.waitForTimeout(250)
+    await expect(page).toHaveScreenshot('create-goal.png', SNAPSHOT)
+  })
+
+  test('Preflight — ready state answers in the first view', async ({ context, page }) => {
+    await installMocks(context, {
+      messages: COMMON_WS_BOOTSTRAP,
+      localStorage: { 'ia-color-scheme': 'vscode-light-plus' },
+      apiOverrides: (pathname, method) => {
+        if (method === 'GET' && pathname === '/api/product/goals') return { items: [GOAL] }
+        if (method === 'GET' && pathname === `/api/product/goals/${GOAL_ID}`) return GOAL_DETAIL
+        if (method === 'POST' && pathname === '/api/product/live/preflight') return PREFLIGHT
+        return undefined
+      },
+    })
+    await page.goto(`/#/goals/${GOAL_ID}`)
+    await expect(page.getByTestId('goal-room')).toBeVisible()
+    await page.getByTestId('goal-go-live').click()
+    const preflight = page.getByTestId('preflight')
+    await expect(preflight).toBeVisible()
+    await expect(preflight.getByText('可以开始', { exact: true })).toBeVisible()
+    await expect(preflight.getByText('开始前需要处理')).toHaveCount(0)
+    await expect(preflight.getByTestId('preflight-start')).toBeEnabled()
+    await expect(preflight.getByTestId('preflight-start')).toBeInViewport()
+    await expect(preflight.getByTestId('preflight-start')).toContainText('开始上场')
+    await page.waitForTimeout(250)
+    await expect(page).toHaveScreenshot('preflight-ready.png', SNAPSHOT)
   })
 
   test('Preflight — blocker-first session review', async ({ context, page }) => {
@@ -779,9 +834,34 @@ test.describe('@visual v2 setup boundaries', () => {
     await expect(preflight).toBeVisible()
     await expect(preflight.getByText('开始前需要处理')).toBeVisible()
     await expect(preflight.getByText('没有检测到可用的系统音频输入；请在设置里完成测试后重试。')).toBeVisible()
-    await expect(page.getByTestId('preflight-start')).toBeDisabled()
-    await page.waitForTimeout(250)
-    await expect(page).toHaveScreenshot('preflight-blocked.png', SNAPSHOT)
+    await expect(preflight.getByText('1 项待处理', { exact: true })).toBeVisible()
+    await expect(preflight.getByText('未修改本场默认值', { exact: true })).toBeVisible()
+    const startButton = page.getByTestId('preflight-start')
+    const goalLessButton = preflight.getByRole('button', { name: '不选目标，直接进入' })
+    await expect(startButton).toBeDisabled()
+    await expect(goalLessButton).toBeDisabled()
+    await expect(startButton).toBeInViewport()
+    await expect(goalLessButton).toBeInViewport()
+    await expect(preflight.getByRole('button', { name: '打开语音与音频设置' })).toBeInViewport()
+    await expect(preflight.getByText('本场带入内容', { exact: true })).toBeVisible()
+    await expect(preflight.getByText('本场覆盖', { exact: true })).toBeVisible()
+    await expect(preflight.getByText('这台电脑', { exact: true })).toHaveCount(0)
+    await expect(preflight.getByText('已就绪', { exact: true })).toHaveCount(0)
+
+    const blockerBox = await preflight.getByText('开始前需要处理', { exact: true }).boundingBox()
+    const contentBox = await preflight.getByText('本场带入内容', { exact: true }).boundingBox()
+    const startBox = await startButton.boundingBox()
+    const dialogBox = await page.getByRole('dialog', { name: '上场前检查（Preflight）' }).boundingBox()
+    const viewport = page.viewportSize()
+    expect(blockerBox).not.toBeNull()
+    expect(contentBox).not.toBeNull()
+    expect(startBox).not.toBeNull()
+    expect(dialogBox).not.toBeNull()
+    expect(viewport).not.toBeNull()
+    expect(blockerBox.y).toBeLessThan(contentBox.y)
+    expect(startBox.y + startBox.height).toBeLessThanOrEqual(viewport.height)
+    expect(dialogBox.y).toBeGreaterThanOrEqual(0)
+    expect(dialogBox.y + dialogBox.height).toBeLessThanOrEqual(viewport.height)
   })
 })
 

@@ -1809,7 +1809,104 @@ def _persist_guidance(
     if status == "SHOWN":
         state["last_guidance_id"] = row["id"]
         store.update("conversation_session", session_id, {"state": state, "updated_at": ts})
-    return saved
+    return _guidance_view(saved)
+
+
+def _space_guidance_kinds(session: dict[str, Any]) -> set[str]:
+    space = require_space(session["space_id"])
+    config = SPACE_PROFILES.get(str(space.get("profile") or ""), {})
+    return {str(kind) for kind in (config.get("guidance") or [])}
+
+
+def _guidance_kind_allowed(session: dict[str, Any], kind: str) -> bool:
+    # Direct questions and critical factual risk remain universal safety/value
+    # lanes. Other proactive kinds must respect the selected Profile template.
+    if kind in {"ANSWER_CUE", "RISK"}:
+        return True
+    return kind in _space_guidance_kinds(session)
+
+
+def _delivery_cue(session: dict[str, Any], body: dict[str, Any]) -> str:
+    # COMPATIBILITY/CONTRACT:
+    # The v2.0-R1 runtime boundary freezes the Expression Profile into the
+    # Session Pack; Live delivery cues must keep using the frozen profile for
+    # this Session even if the user changes the global「我的表达」mid-session.
+    # Fall back to the live profile only when no pack has been frozen yet
+    # (e.g. preflight previews), so the pack remains the single authority
+    # once a Session is ACTIVE.
+    frozen = (_frozen_pack_payload(session) or {}).get("expression_profile") or {}
+    expression = frozen or _expression_profile()
+    audience = {
+        "role": str(body.get("audience_role") or "").strip(),
+        "priority": str(body.get("audience_priority") or "").strip(),
+        "concern": str(body.get("audience_concern") or "").strip(),
+    }
+    focus = str(body.get("delivery_focus") or "").strip()
+    mode = str(session.get("assistance_mode") or "BALANCED").upper()
+
+    parts: list[str] = []
+    if bool(expression.get("conclusion_first")):
+        parts.append("先给结论")
+    shape = str(expression.get("shape") or "").strip().lower()
+    if shape == "bullet":
+        parts.append("用 2–3 个要点展开")
+    elif shape:
+        parts.append(f"沿用表达结构 {shape}")
+
+    seconds = expression.get("target_seconds")
+    if isinstance(seconds, (int, float)) and seconds > 0:
+        parts.append(f"控制在约 {int(seconds)} 秒")
+
+    if mode == "PRESENTATION":
+        parts.append("先主张，再给一条最强证据，最后回到下一步或 Q&A")
+    elif mode == "ONE_ON_ONE":
+        parts.append("先确认共同目标，再区分已知/未知，最后给出可执行 follow-up")
+
+    if audience["role"]:
+        parts.append(f"面向 {audience['role']} 只保留与其明确职责相关的内容")
+    if audience["priority"]:
+        parts.append(f"优先回应对方明确优先级：{audience['priority']}")
+    if audience["concern"]:
+        parts.append(f"显式处理对方已表达 concern：{audience['concern']}")
+    if focus:
+        parts.append(f"本次表达重点：{focus}")
+
+    if not parts:
+        parts = ["一句结论 + 一条有来源的依据 + 一个明确下一步"]
+    return "；".join(parts)[:1200]
+
+
+def _source_visibility_allows_guidance(source_refs: list[dict[str, Any]]) -> bool:
+    blocked = {"BLOCKED", "NO_GUIDANCE", "HIDDEN"}
+    return not any(str(ref.get("visibility") or "").upper() in blocked for ref in source_refs)
+
+
+def _suggestion_budget_exhausted(session_id: str, mode: str, now: Optional[float] = None) -> bool:
+    budgets = {"QUIET": 0, "BALANCED": 3, "ACTIVE": 6, "PRESENTATION": 4, "ONE_ON_ONE": 3}
+    budget = budgets.get(mode, 3)
+    if budget <= 0:
+        return True
+    cutoff = float(now if now is not None else store.now()) - 60.0
+    shown = int(store.scalar(
+        "SELECT COUNT(*) FROM conversation_guidance_event "
+        "WHERE session_id = ? AND status = 'SHOWN' AND created_at >= ? "
+        "AND reason NOT IN ('DIRECT_QUESTION','CRITICAL_RISK')",
+        (session_id, cutoff),
+    ) or 0)
+    return shown >= budget
+
+
+def _recent_duplicate_guidance(session_id: str, text: str, seconds: float = 90.0) -> bool:
+    text = str(text or "").strip()
+    if not text:
+        return False
+    return bool(store.select(
+        "conversation_guidance_event",
+        where="session_id = ? AND status = 'SHOWN' AND text = ? AND created_at >= ?",
+        params=(session_id, text, store.now() - seconds),
+        order="created_at DESC",
+        limit=1,
+    ))
 
 
 def evaluate_guidance(session_id: str, body: dict[str, Any]) -> dict[str, Any]:

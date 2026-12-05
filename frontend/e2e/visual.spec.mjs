@@ -11,10 +11,615 @@
 import { test, expect } from '@playwright/test'
 import { installMocks, COMMON_WS_BOOTSTRAP } from './fixtures/setup.mjs'
 
-const UI_V2_R1_DIFF_BUDGET = {
-  home: { pixels: 16_000, ratio: 0.018 },
-  goals: { pixels: 25_000, ratio: 0.027 },
-  meResume: { pixels: 47_000, ratio: 0.052 },
+const T = 1_800_000_000
+const GOAL_ID = 'goal-ui-v2'
+
+const FOCUS = {
+  id: 'focus-ui-1',
+  goal_id: GOAL_ID,
+  type: 'INTERVIEW_GAP',
+  title: '把 AI 产品判断讲到可验证',
+  reason: '二面最容易继续追问：为什么这样设计、如何验证、失败时怎么回退。',
+  source_kind: 'DERIVED',
+  source_ref: 'reflection-902',
+  actions: [{ key: 'practice', label: '练这个' }],
+  priority: 1,
+  status: 'ACTIVE',
+  origin: 'DERIVED',
+}
+
+const RECENT_SESSION = {
+  key: 'review:902',
+  type: 'REAL',
+  guided: false,
+  reflection_ref: { session_kind: 'REVIEW', session_ref: '902' },
+  review_session_id: 902,
+  goal_id: GOAL_ID,
+  goal_title: '字节跳动 · AI 产品经理',
+  round: 'PRODUCT_CASE',
+  title: 'AI 产品经理 · 一面',
+  panel: false,
+  started_at: T - 86_400,
+  ended_at: T - 82_800,
+  turn_count: 7,
+  has_reflection_actions: true,
+}
+
+const GOAL = {
+  id: GOAL_ID,
+  title: '字节跳动 · AI 产品经理',
+  company: '字节跳动',
+  role: 'AI 产品经理',
+  jd: '负责 AI 产品规划、Agent 场景设计、评测体系与跨团队落地。\n要求能把业务问题转化为可验证的产品假设。',
+  status: 'ACTIVE',
+  stage: '二面',
+  next_interview_at: T + 172_800,
+  interview_round: 'PRODUCT_CASE',
+  goal_notes: '二面会重点追问产品判断、评测设计和实际落地。',
+  selected_resume_id: 3,
+  selected_material_ids: [],
+  selected_kb_ids: [],
+  selected_quick_note_ids: [],
+  active_question_bank_ids: [],
+  next_focus_id: FOCUS.id,
+  offer_state: 'NONE',
+  role_family: 'PRODUCT',
+  legacy_prep_space_id: null,
+  application_id: null,
+  last_opened_at: T - 300,
+  created_at: T - 1_209_600,
+  updated_at: T - 300,
+}
+
+const GOAL_DETAIL = {
+  ...GOAL,
+  interviews: [{
+    id: 'interview-ui-2',
+    goal_id: GOAL_ID,
+    round: 'PRODUCT_CASE',
+    kind: 'REAL',
+    status: 'UPCOMING',
+    scheduled_at: T + 172_800,
+    notes: '产品负责人二面',
+  }],
+  offer: { goal_id: GOAL_ID, status: 'NONE', comp: '', deadline: null, notes: '', updated_at: null },
+  next_focus: [
+    FOCUS,
+    {
+      ...FOCUS,
+      id: 'focus-ui-2',
+      type: 'STORY_GAP',
+      title: '准备一个失败后改方案的案例',
+      reason: '当前素材里成功案例多，但缺少一次有取舍、有回退的完整故事。',
+      source_ref: 'story-gap',
+      priority: 2,
+    },
+  ],
+  sessions: [RECENT_SESSION],
+}
+
+const HOME = {
+  state: 'ACTIVE',
+  primary_action: { key: 'continue_prepare', label: '继续准备', goal_id: GOAL_ID },
+  next_interview: {
+    goal_id: GOAL_ID,
+    interview_id: 'interview-ui-2',
+    title: '字节跳动 · AI 产品经理',
+    company: '字节跳动',
+    role: 'AI 产品经理',
+    round: 'PRODUCT_CASE',
+    scheduled_at: T + 172_800,
+    actions: [],
+  },
+  focus_goal: { id: GOAL_ID, title: GOAL.title },
+  next_focus: GOAL_DETAIL.next_focus,
+  needs_attention: [],
+  recent_session: RECENT_SESSION,
+  active_goal_count: 2,
+}
+
+const REFLECTION = {
+  session_kind: 'REVIEW',
+  session_ref: '902',
+  goal_id: GOAL_ID,
+  title: '字节跳动 · AI 产品经理 · 一面',
+  first_screen: {
+    next_step: {
+      kind: 'FINDING',
+      title: '把“为什么这样设计”提前到答案第一句',
+      reason: '你两次先讲实现，再补产品判断；下一轮最值得练的是先给结论和验证标准。',
+      finding_id: 'finding-1',
+      goal_id: GOAL_ID,
+    },
+    pinned_moments: [{
+      id: 'pin-ui-1',
+      session_kind: 'LIVE',
+      session_id: 'live-ui-1',
+      turn_id: 'turn-3',
+      goal_id: GOAL_ID,
+      tag: 'IMPORTANT',
+      tag_label: '重要',
+      question: '你怎么判断这个 Agent 功能真的值得上线？',
+      transcript_excerpt: '我会先看用户是否真的需要，再做灰度。',
+      note: '这里被连续追问了两次验证指标。',
+      ts: T - 84_000,
+    }],
+    went_well: [{
+      dimension: 'structure',
+      dimension_label: '结构',
+      question: '讲一个你主导的 AI 产品。',
+      actual_speech: '我先定义了用户问题，再拆出最小可验证路径和上线后的反馈闭环。',
+    }],
+    to_improve: [{
+      id: 'finding-1',
+      kind: 'CONTENT',
+      kind_label: '产品判断',
+      dimension: 'product_judgment',
+      dimension_label: '产品判断',
+      finding: '结论出现得偏晚，验证标准没有在第一层说清楚。',
+      action_hint: '先给判断，再用用户信号、业务指标和失败回退支撑。',
+      turn_id: 'turn-3',
+      question: '你怎么判断这个 Agent 功能真的值得上线？',
+      actual_speech: '我会先做出来看效果，然后结合用户反馈继续优化。',
+      occurrences: 2,
+    }],
+    fact_checks: [{
+      id: 'fact-ui-1',
+      kind: 'FACT',
+      kind_label: '事实核对',
+      finding: '“核心指标提升 30%”需要补原始来源。',
+      question: '这个项目最后效果怎么样？',
+      actual_speech: '上线之后核心指标大概提升了 30%。',
+      claim_id: 'claim-ui-1',
+    }],
+    story_opportunities: [],
+  },
+  delivery: ['结论平均出现在回答第 8 秒，下一轮尽量压到前 5 秒。'],
+  timeline: [],
+  actions: ['PRACTICE_THIS', 'SET_NEXT_FOCUS', 'ADD_SOURCE'],
+  ask_cue_feedback: false,
+}
+
+const PREFLIGHT = {
+  goal: { id: GOAL_ID, title: GOAL.title },
+  items: [
+    { key: 'goal', label: '目标', value: GOAL.title, origin: 'GOAL', origin_label: 'Goal 默认', ok: true, hint: '' },
+    { key: 'resume', label: '简历', value: '当前简历', origin: 'PERSON', origin_label: '我的成竹', ok: true, hint: '' },
+    { key: 'ai_policy_mode', label: 'AI 辅助', value: 'AI_ALLOWED', origin: 'GOAL', origin_label: 'Goal 默认', ok: true, hint: '' },
+    { key: 'human_assistance_policy', label: '真人辅助', value: 'HUMAN_PRACTICE_ONLY', origin: 'GLOBAL', origin_label: '系统默认', ok: true, hint: '' },
+    { key: 'share_privacy_mode', label: '共享隐私', value: 'OFF', origin: 'GLOBAL', origin_label: '系统默认', ok: true, hint: '' },
+  ],
+  blockers: [],
+  share_privacy_note: '共享隐私默认关闭；本场设置只影响当前会话。',
+}
+
+const PREFLIGHT_BLOCKED = {
+  goal: { id: GOAL_ID, title: GOAL.title },
+  items: [
+    { key: 'goal', label: '目标', value: GOAL.title, origin: 'GOAL', origin_label: 'Goal 默认', ok: true, hint: '' },
+    { key: 'resume', label: '简历', value: '郝磊-简历.pdf', origin: 'PERSON', origin_label: '我的成竹', ok: true, hint: '' },
+    { key: 'skill_cards', label: '技能卡', value: 4, origin: 'GOAL', origin_label: 'Goal 默认', ok: true, hint: '' },
+    { key: 'stories', label: 'Stories', value: 3, origin: 'PERSON', origin_label: '我的成竹', ok: true, hint: '' },
+    { key: 'knowledge', label: '知识参考', value: '已启用', origin: 'GLOBAL', origin_label: '系统默认', ok: true, hint: '' },
+    { key: 'materials', label: '项目资料', value: 2, origin: 'GOAL', origin_label: 'Goal 默认', ok: true, hint: '' },
+    { key: 'quick_notes', label: '速记', value: 1, origin: 'GOAL', origin_label: 'Goal 默认', ok: true, hint: '速记只是提醒，不是个人经历证据。' },
+    { key: 'answer_language', label: '回答语言', value: 'FOLLOW_INTERVIEW', origin: 'GOAL', origin_label: 'Goal 默认', ok: true, hint: '' },
+    { key: 'whisper_language', label: '识别语言', value: 'auto', origin: 'GLOBAL', origin_label: '系统默认', ok: true, hint: '' },
+    { key: 'language', label: '界面语言', value: '中文', origin: 'GLOBAL', origin_label: '系统默认', ok: true, hint: '' },
+    { key: 'technical_term_policy', label: '技术术语', value: '保留英文', origin: 'PERSON', origin_label: '我的成竹', ok: true, hint: '' },
+    { key: 'active_model', label: '模型', value: 'GPT-4.1 Mini', origin: 'GLOBAL', origin_label: '系统默认', ok: true, hint: '' },
+    { key: 'audio', label: '会议音频', value: '未就绪', origin: 'SYSTEM', origin_label: '系统检查', ok: false, hint: '没有检测到可用的系统音频输入；请在设置里完成测试后重试。' },
+    { key: 'stt', label: '语音识别', value: 'Whisper · 就绪', origin: 'SYSTEM', origin_label: '系统检查', ok: true, hint: '' },
+    { key: 'screen_context', label: '屏幕上下文', value: '关闭', origin: 'SYSTEM', origin_label: '系统检查', ok: true, hint: '' },
+    { key: 'ai_policy_mode', label: 'AI 辅助', value: 'AI_ALLOWED', origin: 'GOAL', origin_label: 'Goal 默认', ok: true, hint: '' },
+    { key: 'human_assistance_policy', label: '真人辅助', value: 'HUMAN_PRACTICE_ONLY', origin: 'GLOBAL', origin_label: '系统默认', ok: true, hint: '' },
+    { key: 'share_privacy_mode', label: '共享隐私', value: 'OFF', origin: 'GLOBAL', origin_label: '系统默认', ok: true, hint: '' },
+  ],
+  blockers: [
+    { key: 'audio', label: '会议音频', value: '未就绪', origin: 'SYSTEM', origin_label: '系统检查', ok: false, hint: '没有检测到可用的系统音频输入；请在设置里完成测试后重试。' },
+  ],
+  share_privacy_note: '共享隐私默认关闭；它不是安全或“不可检测”保证。',
+}
+
+const FROZEN_PACK = {
+  id: 'pack-ui-1',
+  session_id: 'live-ui-1',
+  revision: 1,
+  frozen: true,
+  content_hash: 'ui-v2-visual-freeze',
+  parent_id: '',
+  job: { id: GOAL_ID, title: 'AI 产品经理', company: '字节跳动' },
+  counts: { claims: 8, evidence: 6, skill_cards: 4, stories: 3 },
+  policies: {
+    ai_policy: 'AI_ALLOWED',
+    human_assistance_policy: 'HUMAN_PRACTICE_ONLY',
+    share_privacy_policy: 'OFF',
+    screen_context_policy: 'OFF',
+  },
+}
+
+
+const PRACTICE_OPTIONS = {
+  rounds: [
+    { key: 'PRODUCT_CASE', label: '产品 / Case' },
+    { key: 'BEHAVIORAL', label: '行为面' },
+    { key: 'HIRING_MANAGER', label: 'Hiring Manager' },
+  ],
+  demeanors: [
+    { key: 'NEUTRAL', label: '正常' },
+    { key: 'PRESSURE', label: '追问更紧' },
+    { key: 'FRIENDLY', label: '友好' },
+  ],
+  difficulties: [
+    { key: 'STANDARD', label: '标准' },
+    { key: 'HARD', label: '偏难' },
+  ],
+  sources: [
+    { key: 'GOAL_GRAPH', label: '当前目标' },
+    { key: 'RECENT_WEAKNESS', label: '最近暴露的问题' },
+    { key: 'ROLE_BANK', label: '岗位题库' },
+  ],
+  personas: [
+    { key: 'PRODUCT_LEAD', label: '产品负责人', concern: '产品判断', followup_style: '追问取舍、验证和失败回退', demeanor: 'NEUTRAL' },
+    { key: 'CROSS_FUNCTION', label: '跨职能面试官', concern: '协作', followup_style: '追问推进过程与冲突处理', demeanor: 'NEUTRAL' },
+    { key: 'BUSINESS', label: '业务负责人', concern: '结果', followup_style: '追问业务价值与指标', demeanor: 'NEUTRAL' },
+  ],
+  defaults: {
+    round: 'PRODUCT_CASE',
+    focus: FOCUS,
+    demeanor: 'NEUTRAL',
+    difficulty: 'STANDARD',
+    sources: ['GOAL_GRAPH', 'RECENT_WEAKNESS', 'ROLE_BANK'],
+  },
+}
+
+const HISTORY_ITEMS = {
+  items: [
+    RECENT_SESSION,
+    {
+      key: 'practice:ui-1',
+      type: 'PRACTICE',
+      guided: true,
+      reflection_ref: { session_kind: 'PRACTICE', session_ref: 'practice-ui-1' },
+      review_session_id: null,
+      goal_id: GOAL_ID,
+      goal_title: GOAL.title,
+      round: 'PRODUCT_CASE',
+      title: '产品 Case · 针对产品判断',
+      panel: false,
+      started_at: T - 172_800,
+      ended_at: T - 170_400,
+      turn_count: 5,
+      has_reflection_actions: true,
+    },
+    {
+      key: 'review:901',
+      type: 'REAL',
+      guided: false,
+      reflection_ref: { session_kind: 'REVIEW', session_ref: '901' },
+      review_session_id: 901,
+      goal_id: GOAL_ID,
+      goal_title: GOAL.title,
+      round: 'BEHAVIORAL',
+      title: 'AI 产品经理 · HR 初筛',
+      panel: false,
+      started_at: T - 604_800,
+      ended_at: T - 601_200,
+      turn_count: 6,
+      has_reflection_actions: false,
+    },
+  ],
+}
+
+const MY_FACTS = {
+  candidate_id: 'candidate-ui-v2',
+  facts: [
+    { id: 'fact-1', text: '主导 AI 产品从需求到灰度上线', type: 'PROJECT', source: 'WenNian', provenance_status: 'DIRECT_EVIDENCE', provenance_label: '有直接证据', user_assertion_status: 'USER_CONFIRMED', user_assertion_label: '用户已确认', source_ids: ['src-1'] },
+    { id: 'fact-2', text: '负责 Agent 评测体系设计', type: 'PROJECT', source: 'Chengzhu', provenance_status: 'DIRECT_EVIDENCE', provenance_label: '有直接证据', user_assertion_status: 'USER_CONFIRMED', user_assertion_label: '用户已确认', source_ids: ['src-2'] },
+    { id: 'fact-3', text: '独立完成 Android 端关键体验验收', type: 'PROJECT', source: 'PDIG / DepMap', provenance_status: 'SUPPORTING_EVIDENCE', provenance_label: '有支持材料', user_assertion_status: 'UNREVIEWED', user_assertion_label: '待确认', source_ids: ['src-3'] },
+    { id: 'fact-4', text: '有企业客户实际交付经验', type: 'CLAIM', source: 'resume', provenance_status: 'NO_EVIDENCE', provenance_label: '暂无证据', user_assertion_status: 'UNREVIEWED', user_assertion_label: '待确认', source_ids: [] },
+    { id: 'fact-5', text: '曾主导一个 8 人跨职能团队', type: 'CLAIM', source: 'session', provenance_status: 'CONFLICTING_EVIDENCE', provenance_label: '来源冲突', user_assertion_status: 'USER_CONFIRMED', user_assertion_label: '用户已确认', source_ids: ['src-4', 'src-5'] },
+  ],
+  evidence: [
+    { id: 'src-1', source: '项目文档', text: 'WenNian 产品设计与上线记录' },
+    { id: 'src-2', source: '项目文档', text: 'Chengzhu 评测与发布记录' },
+    { id: 'src-3', source: '测试记录', text: 'Android 端验收与回归记录' },
+    { id: 'src-4', source: '面试口述', text: '本场回答中提到 8 人团队' },
+    { id: 'src-5', source: '简历', text: '简历仅写“跨团队协作”，未记录人数' },
+  ],
+}
+
+const MY_VOICE = {
+  conclusion_first: true,
+  target_seconds: 60,
+  language: 'zh-CN',
+  term_style: 'keep_english_terms',
+  shape: 'bullet',
+  banned_phrases: ['赋能', '抓手', '闭环'],
+}
+
+const QUICK_NOTES = {
+  items: [
+    { id: 'note-1', scope: 'GLOBAL', goal_id: null, title: '反问面试官', content: '问清楚团队当前 Agent 评测是离线指标还是线上用户任务闭环。', pinned: true, sort_order: 0, tags: [], revision: 2, created_at: T - 86400, updated_at: T - 3600 },
+    { id: 'note-2', scope: 'GOAL', goal_id: GOAL_ID, title: '别忘了这个数字', content: 'WenNian 第一版只验证核心链路，不要把尚未上线的指标说成线上结果。', pinned: false, sort_order: 1, tags: [], revision: 1, created_at: T - 72000, updated_at: T - 5400 },
+    { id: 'note-3', scope: 'GLOBAL', goal_id: null, title: '', content: '如果被问为什么不用规则系统，先回答任务边界，再讲模型能力。', pinned: false, sort_order: 2, tags: [], revision: 1, created_at: T - 54000, updated_at: T - 7200 },
+  ],
+}
+
+const MY_STORIES = [
+  { id: 'story-1', title: '从错误方向切回最小可验证产品', situation: '最初把产品范围铺得过大', challenge: '时间和数据都不足以支撑完整方案', action: '缩小到核心任务并重设验证指标', result: '按期完成验证并避免继续投入错误方向', reflection: '先验证最关键的不确定性，再扩范围', tags: ['Trade-off'], source_ids: ['src-1'], skill_ids: ['skill-1'], last_used_session: 'review-902' },
+  { id: 'story-2', title: '跨团队推动一次高风险改版', situation: '产品、算法和工程目标不一致', challenge: '排期冲突且上线风险高', action: '先明确共同指标和回退边界', result: '完成上线并保留可回滚路径', reflection: '先对齐决策边界，再讨论实现偏好', tags: ['Collaboration'], source_ids: ['src-2'], skill_ids: ['skill-2'] },
+]
+
+
+const STORY_COVERAGE = {
+  categories: [
+    { key: 'Ownership', label: 'Ownership 担当', story_ids: [] },
+    { key: 'Conflict', label: '冲突处理', story_ids: [] },
+    { key: 'Failure', label: '失败与反思', story_ids: [] },
+    { key: 'Leadership', label: '领导力', story_ids: [] },
+    { key: 'Ambiguity', label: '模糊情境决策', story_ids: [] },
+    { key: 'Collaboration', label: '协作', story_ids: ['story-2'] },
+    { key: 'Difficult Problem', label: '解决困难问题', story_ids: [] },
+    { key: 'Influence', label: '影响他人', story_ids: [] },
+    { key: 'Trade-off', label: '取舍', story_ids: ['story-1'] },
+    { key: 'Learning', label: '学习成长', story_ids: [] },
+  ],
+  missing: [
+    { key: 'Failure', label: '失败与反思' },
+    { key: 'Ownership', label: 'Ownership 担当' },
+  ],
+}
+
+const PROJECT_MATERIALS = {
+  items: [
+    {
+      id: 'mat-ui-1',
+      kind: 'PROJECT',
+      usage: 'FACTS',
+      title: 'WenNian 产品设计与上线记录',
+      active_version_id: 'mv-1',
+      created_at: T - 864000,
+      updated_at: T - 7200,
+      lifecycle: {
+        state: 'READY',
+        active_version: { id: 'mv-1', version: 3, filename: 'wennian-product.md', status: 'READY', error: '', chars: 18420, created_at: T - 7200 },
+        latest_version: { id: 'mv-1', version: 3, filename: 'wennian-product.md', status: 'READY', error: '', chars: 18420, created_at: T - 7200 },
+        error: '',
+        actions: ['replace'],
+      },
+    },
+    {
+      id: 'mat-ui-2',
+      kind: 'PROJECT',
+      usage: 'REFERENCE',
+      title: 'Agent 评测方法与指标参考',
+      active_version_id: 'mv-2',
+      created_at: T - 604800,
+      updated_at: T - 10800,
+      lifecycle: {
+        state: 'READY',
+        active_version: { id: 'mv-2', version: 1, filename: 'agent-eval-reference.pdf', status: 'READY', error: '', chars: 9630, created_at: T - 10800 },
+        latest_version: { id: 'mv-2', version: 1, filename: 'agent-eval-reference.pdf', status: 'READY', error: '', chars: 9630, created_at: T - 10800 },
+        error: '',
+        actions: ['replace'],
+      },
+    },
+    {
+      id: 'mat-ui-3',
+      kind: 'PROJECT',
+      usage: 'BOTH',
+      title: 'Chengzhu 设计复盘与评测记录',
+      active_version_id: 'mv-3',
+      created_at: T - 432000,
+      updated_at: T - 5400,
+      lifecycle: {
+        state: 'READY',
+        active_version: { id: 'mv-3', version: 2, filename: 'chengzhu-review.md', status: 'READY', error: '', chars: 12750, created_at: T - 5400 },
+        latest_version: { id: 'mv-3', version: 2, filename: 'chengzhu-review.md', status: 'READY', error: '', chars: 12750, created_at: T - 5400 },
+        error: '',
+        actions: ['replace'],
+      },
+    },
+  ],
+}
+
+const MY_SKILLS = [
+  { id: 11, space_id: 1, space_title: GOAL.title, project_name: 'WenNian', status: 'READY', user_reviewed: true, card: { background: '从用户任务和健康数据边界出发，设计 Healthspan 产品与算法验证路径。' } },
+  { id: 12, space_id: 1, space_title: GOAL.title, project_name: 'Chengzhu', status: 'READY', user_reviewed: true, card: { background: '把 Interview Intelligence 的产品闭环、评测与工程约束落到可验证版本。' } },
+  { id: 13, space_id: 1, space_title: GOAL.title, project_name: 'PDIG / DepMap', status: 'READY', user_reviewed: false, card: { background: '围绕数字基础设施依赖关系设计 consumer-facing 产品体验。' } },
+]
+
+const KB_STATUS = {
+  enabled: true,
+  trigger_modes: ['manual', 'question'],
+  top_k: 4,
+  deadline_ms: 150,
+  asr_deadline_ms: 80,
+  total_docs: 4,
+  total_chunks: 126,
+  last_mtime: T,
+  deps: { docx: true, pdf: true, ocr: false, vision: false },
+}
+
+const QUESTION_BANKS = {
+  items: [
+    { id: 'bank-built-in', name: 'AI 产品经理 · 常见问题', scope: 'GLOBAL', role: 'AI 产品经理', company: '', source_type: 'BUILTIN', goal_id: null, builtin: true, item_count: 4 },
+    { id: 'bank-history', name: '上一轮真实面试追问', scope: 'GOAL', role: 'AI 产品经理', company: '字节跳动', source_type: 'PREVIOUS_SESSION', goal_id: GOAL_ID, builtin: false, item_count: 3 },
+    { id: 'bank-mine', name: '我想重点练的 Case', scope: 'GOAL', role: 'AI 产品经理', company: '字节跳动', source_type: 'USER', goal_id: GOAL_ID, builtin: false, item_count: 2 },
+  ],
+}
+
+const QUESTION_BANK_ITEMS = {
+  'bank-built-in': {
+    items: [
+      { id: 'q-1', bank_id: 'bank-built-in', text: '你会怎么判断一个 AI 功能是否真的值得上线？', category: 'PRODUCT', difficulty: 'STANDARD', origin: 'BUILTIN', source_url: '', label: '通用产品判断', rounds: ['PRODUCT_CASE'] },
+      { id: 'q-2', bank_id: 'bank-built-in', text: '如果离线评测很好，但线上用户仍频繁回退，你会怎么定位？', category: 'PRODUCT', difficulty: 'PRESSURE', origin: 'BUILTIN', source_url: '', label: '追问', rounds: ['PRODUCT_CASE'] },
+      { id: 'q-3', bank_id: 'bank-built-in', text: '资源有限时，你会先验证模型能力还是用户任务价值？', category: 'PRODUCT', difficulty: 'STANDARD', origin: 'BUILTIN', source_url: '', label: '取舍', rounds: ['PRODUCT_CASE'] },
+      { id: 'q-4', bank_id: 'bank-built-in', text: '讲一次你主动停止一个看起来很有潜力的方向。', category: 'BEHAVIORAL', difficulty: 'WARMUP', origin: 'BUILTIN', source_url: '', label: '行为面', rounds: ['BEHAVIORAL'] },
+    ],
+  },
+  'bank-history': {
+    items: [
+      { id: 'q-h1', bank_id: 'bank-history', text: '你说评测体系是你负责的，具体哪些指标是你定义的？', category: 'PROJECT', difficulty: 'PRESSURE', origin: 'SESSION', source_url: 'session://review-902', label: '真实场次追问', rounds: ['PRODUCT_CASE'] },
+      { id: 'q-h2', bank_id: 'bank-history', text: '为什么不用一个更简单的规则系统？', category: 'PRODUCT', difficulty: 'STANDARD', origin: 'SESSION', source_url: 'session://review-902', label: '真实场次追问', rounds: ['PRODUCT_CASE'] },
+      { id: 'q-h3', bank_id: 'bank-history', text: '如果上线后效果不及预期，你的回退方案是什么？', category: 'PRODUCT', difficulty: 'STANDARD', origin: 'SESSION', source_url: 'session://review-902', label: '真实场次追问', rounds: ['PRODUCT_CASE'] },
+    ],
+  },
+  'bank-mine': {
+    items: [
+      { id: 'q-m1', bank_id: 'bank-mine', text: '设计一个面向研发团队的 Agent 评测平台。', category: 'CASE', difficulty: 'STANDARD', origin: 'USER', source_url: '', label: '我的题', rounds: ['PRODUCT_CASE'] },
+      { id: 'q-m2', bank_id: 'bank-mine', text: '怎么证明这个平台比人工 review 更值得投入？', category: 'CASE', difficulty: 'PRESSURE', origin: 'USER', source_url: '', label: '我的题', rounds: ['PRODUCT_CASE'] },
+    ],
+  },
+}
+
+
+const CONVERSATION_SPACE = {
+  id: 'cs-ui-1',
+  profile: 'DESIGN_REVIEW',
+  title: 'PDIG · Android Architecture',
+  description: '持续设计评审',
+  status: 'ACTIVE',
+  project_id: 'pdig',
+  relationship_key: '',
+  default_goal: '形成 Android conflict merge strategy 决策',
+  default_mode: 'BALANCED',
+  selected_source_ids: [],
+  selected_quick_note_ids: [],
+  selected_connector_snapshot_ids: [],
+  retention_policy: { preset: 'STANDARD', connector_snapshot_days: 30 },
+  created_at: T - 864000,
+  updated_at: T - 3600,
+  open_commitments_count: 1,
+  open_questions_count: 1,
+  next_session: {
+    id: 'cv-ui-next',
+    space_id: 'cs-ui-1',
+    title: 'Android Architecture Review',
+    scheduled_at: T + 7200,
+    assistance_mode: 'BALANCED',
+  },
+  last_session: { id: 'cv-ui-last', title: 'Architecture Review #4', ended_at: T - 7200 },
+}
+
+const CONVERSATION_COMMITMENT = {
+  id: 'ci-ui-commitment',
+  space_id: 'cs-ui-1',
+  session_id: 'cv-ui-last',
+  type: 'Commitment',
+  state: 'COMMITTED',
+  title: '我来补 rollout plan 和回退条件',
+  owner_id: 'me',
+  due_at: '2026-10-23',
+  source_refs: [{ kind: 'TRANSCRIPT_SEGMENT', excerpt: '我来补 rollout plan' }],
+  review_status: 'USER_CONFIRMED',
+}
+
+const CONVERSATION_OPEN = {
+  id: 'ci-ui-open',
+  space_id: 'cs-ui-1',
+  session_id: 'cv-ui-last',
+  type: 'OpenQuestion',
+  state: 'OPEN',
+  title: 'rollback owner 还没有明确',
+  source_refs: [{ kind: 'TRANSCRIPT_SEGMENT', excerpt: 'rollback 谁来负责还没定' }],
+  review_status: 'USER_CONFIRMED',
+}
+
+const CONVERSATION_DECISION = {
+  id: 'ci-ui-decision',
+  space_id: 'cs-ui-1',
+  session_id: 'cv-ui-last',
+  type: 'Decision',
+  state: 'AGREED',
+  title: 'offline migration 采用 v2',
+  source_refs: [{ kind: 'TRANSCRIPT_SEGMENT', excerpt: '那我们就按 v2 做' }],
+  review_status: 'USER_CONFIRMED',
+}
+
+const CONVERSATION_HOME = {
+  state: 'ACTIVE',
+  spaces: [CONVERSATION_SPACE],
+  next_session: CONVERSATION_SPACE.next_session,
+  next_focus: { kind: 'Open Question', title: CONVERSATION_OPEN.title, space_id: CONVERSATION_SPACE.id },
+  owed_by_me: [CONVERSATION_COMMITMENT],
+  open_questions: [CONVERSATION_OPEN],
+  recent_change: CONVERSATION_DECISION,
+}
+
+const CONVERSATION_SPACES = {
+  items: [
+    CONVERSATION_SPACE,
+    {
+      ...CONVERSATION_SPACE,
+      id: 'cs-ui-2',
+      profile: 'ONE_ON_ONE',
+      title: '与产品负责人的 1:1',
+      default_goal: '明确下一阶段职责与资源边界',
+      default_mode: 'ONE_ON_ONE',
+      updated_at: T - 172800,
+      open_commitments_count: 0,
+      open_questions_count: 2,
+      next_session: null,
+      last_session: { id: 'cv-ui-2-last', title: '1:1 · Oct 18', ended_at: T - 172800 },
+    },
+    {
+      ...CONVERSATION_SPACE,
+      id: 'cs-ui-3',
+      profile: 'CLIENT_CALL',
+      title: 'Pilot 客户技术沟通',
+      default_goal: '确认试点范围与上线前置条件',
+      default_mode: 'BALANCED',
+      updated_at: T - 864000,
+      open_commitments_count: 2,
+      open_questions_count: 0,
+      next_session: null,
+      last_session: { id: 'cv-ui-3-last', title: 'Pilot Call #2', ended_at: T - 864000 },
+    },
+  ],
+}
+
+const CONVERSATION_TEMPLATES = {
+  items: [
+    { key: 'PROJECT_SYNC', label: '项目同步', default_mode: 'BALANCED', launch_wedge: true, playbook: { closing_objective: '明确下一步、owner 和仍未解决的问题。', success_conditions: [], priority_truth_types: [] } },
+    { key: 'DESIGN_REVIEW', label: '设计评审', default_mode: 'BALANCED', launch_wedge: true, playbook: { closing_objective: '形成有来源的 Decision，或明确留下仍未解决的 trade-off。', success_conditions: [], priority_truth_types: [] } },
+    { key: 'ONE_ON_ONE', label: '1:1', default_mode: 'ONE_ON_ONE', launch_wedge: false, playbook: { closing_objective: '把双方明确说过的期望、承诺和下一步留下来。', success_conditions: [], priority_truth_types: [] } },
+    { key: 'CLIENT_CALL', label: '客户会', default_mode: 'BALANCED', launch_wedge: false, playbook: { closing_objective: '明确客户已表达的需求、风险、承诺和待确认事项。', success_conditions: [], priority_truth_types: [] } },
+  ],
+}
+
+const STUDIO_OVERRIDES = (pathname, method) => {
+  if (method !== 'GET') return undefined
+  if (pathname === '/api/product/home') return HOME
+  if (pathname === '/api/product/goals') return { items: [GOAL] }
+  if (pathname === `/api/product/goals/${GOAL_ID}`) return GOAL_DETAIL
+  if (pathname === '/api/product/reflection/review/902') return REFLECTION
+  if (pathname === '/api/product/practice/options') return PRACTICE_OPTIONS
+  if (pathname === '/api/product/history') return HISTORY_ITEMS
+  if (pathname === '/api/intelligence/facts') return MY_FACTS
+  if (pathname === '/api/intelligence/voice-preferences') return MY_VOICE
+  if (pathname === '/api/product/quick-notes') return QUICK_NOTES
+  if (pathname === '/api/intelligence/stories') return MY_STORIES
+  if (pathname === '/api/product/stories/coverage') return STORY_COVERAGE
+  if (pathname === '/api/product/materials') return PROJECT_MATERIALS
+  if (pathname === '/api/intelligence/skill-cards') return MY_SKILLS
+  if (pathname === '/api/kb/status') return KB_STATUS
+  if (pathname === '/api/product/conversation/home') return CONVERSATION_HOME
+  if (pathname === '/api/product/conversation/spaces') return CONVERSATION_SPACES
+  if (pathname === '/api/product/conversation/templates') return CONVERSATION_TEMPLATES
+  if (pathname === '/api/product/question-banks') return QUESTION_BANKS
+  if (pathname.startsWith('/api/product/question-banks/') && pathname.endsWith('/items')) {
+    const bankId = pathname.split('/')[4]
+    return QUESTION_BANK_ITEMS[bankId] ?? { items: [] }
+  }
+  if (pathname === '/api/product/fact-inbox') return { count: 0, items: [], batch: null, merge_suggestions: [], policy: { mode: 'STANDARD', reasons: [] } }
+  return undefined
+}
+
+const SNAPSHOT = {
+  fullPage: false,
+  timeout: 30_000,
 }
 
 async function expectInterviewStudioNav(page) {
@@ -25,6 +630,69 @@ async function expectInterviewStudioNav(page) {
   }
   await expect(nav.getByRole('button', { name: '资料库' })).toHaveCount(0)
 }
+
+test.describe('@visual v2 setup boundaries', () => {
+  test('First run — three-phase orientation', async ({ context, page }) => {
+    await installMocks(context, {
+      messages: COMMON_WS_BOOTSTRAP,
+      localStorage: { 'ia-color-scheme': 'vscode-light-plus' },
+      apiOverrides: async (pathname, method) => {
+        if (pathname === '/api/config' && method === 'GET') {
+          const { resolveApiPayload } = await import('./fixtures/sample-data.mjs')
+          return { ...resolveApiPayload('/api/config', 'GET'), onboarding_completed: false }
+        }
+        if (pathname === '/api/intelligence/diagnostics' && method === 'GET') {
+          return {
+            packaged: true,
+            data_home: 'C:/Users/u/AppData/Roaming/Chengzhu',
+            data_dir: 'C:/Users/u/AppData/Roaming/Chengzhu/data',
+            logs_dir: 'C:/Users/u/AppData/Roaming/Chengzhu/logs',
+            data_writable: true,
+            models: [{ index: 0, name: 'Primary', model: 'gpt-4.1-mini', has_key: true, enabled: true }],
+            has_usable_model: true,
+            stt_provider: 'whisper',
+            audio: { devices: [{ id: 1, name: 'Pixel Buds Microphone', is_loopback: false }, { id: 20000, name: 'Speakers (loopback)', is_loopback: true }] },
+            has_microphone: true,
+            has_system_audio: true,
+          }
+        }
+        return undefined
+      },
+    })
+    await page.goto('/#/home')
+    const wizard = page.getByTestId('onboarding')
+    await expect(wizard).toBeVisible()
+    await expect(wizard.getByText('第 1 / 11 步')).toBeVisible()
+    await expect(wizard.getByText('准备这台电脑', { exact: true }).first()).toBeVisible()
+    await expect(wizard.getByText('建立求职上下文', { exact: true })).toBeVisible()
+    await expect(wizard.getByText('跑通第一次闭环', { exact: true })).toBeVisible()
+    await page.waitForTimeout(250)
+    await expect(page).toHaveScreenshot('onboarding-welcome.png', SNAPSHOT)
+  })
+
+  test('Preflight — blocker-first session review', async ({ context, page }) => {
+    await installMocks(context, {
+      messages: COMMON_WS_BOOTSTRAP,
+      localStorage: { 'ia-color-scheme': 'vscode-light-plus' },
+      apiOverrides: (pathname, method) => {
+        if (pathname === '/api/product/goals' && method === 'GET') return { items: [GOAL] }
+        if (pathname === `/api/product/goals/${GOAL_ID}` && method === 'GET') return GOAL_DETAIL
+        if (pathname === '/api/product/live/preflight' && method === 'POST') return PREFLIGHT_BLOCKED
+        return undefined
+      },
+    })
+    await page.goto(`/#/goals/${GOAL_ID}`)
+    await expect(page.getByTestId('goal-room')).toBeVisible()
+    await page.getByTestId('goal-go-live').click()
+    const preflight = page.getByTestId('preflight')
+    await expect(preflight).toBeVisible()
+    await expect(preflight.getByText('开始前需要处理')).toBeVisible()
+    await expect(preflight.getByText('没有检测到可用的系统音频输入；请在设置里完成测试后重试。')).toBeVisible()
+    await expect(page.getByTestId('preflight-start')).toBeDisabled()
+    await page.waitForTimeout(250)
+    await expect(page).toHaveScreenshot('preflight-blocked.png', SNAPSHOT)
+  })
+})
 
 test.describe('@visual v2 Studio surfaces', () => {
   test.beforeEach(async ({ context }) => {

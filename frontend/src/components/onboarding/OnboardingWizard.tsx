@@ -42,7 +42,13 @@ const FLOW = [
   { step: '复盘', detail: '把这一场真实说过的话写回下一步。' },
 ]
 
-function Row({ step, detail }: { step: string; detail: string }) {
+const PHASES = [
+  { label: '准备这台电脑', hint: '数据、模型、语音与隐私', from: 0, to: 6 },
+  { label: '建立求职上下文', hint: '简历与第一个目标', from: 7, to: 8 },
+  { label: '跑通第一次闭环', hint: '练习一次，再进入成竹', from: 9, to: 10 },
+] as const
+
+function Status({ ok, label, explain }: { ok: boolean | null; label: string; explain?: Explained | null }) {
   return (
     <li className="grid gap-1 border-t border-bg-tertiary/70 py-2.5 sm:grid-cols-[72px_minmax(0,1fr)] sm:gap-4">
       <span className="text-sm font-medium text-text-primary">{step}</span>
@@ -189,25 +195,100 @@ export default function OnboardingWizard() {
     setStep((s) => Math.min(STEPS.length - 1, s + 1))
   }
 
-  const current = STEPS[step]
+  const mics = (diag?.audio.devices ?? []).filter((d) => !d.is_loopback)
+  const loops = (diag?.audio.devices ?? []).filter((d) => d.is_loopback)
+  const phaseIndex = PHASES.findIndex((phase) => step >= phase.from && step <= phase.to)
+  const phase = PHASES[Math.max(0, phaseIndex)]
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-labelledby="onboarding-title" data-testid="onboarding">
-      <div ref={panelRef} tabIndex={-1} className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-bg-hover/70 bg-bg-secondary outline-none">
-        <header className="border-b border-bg-tertiary/70 px-6 py-4">
-          <div className="flex items-center justify-between gap-4">
-            <p className="text-[11px] font-medium tracking-[0.14em] text-text-muted">
-              FIRST RUN · {step + 1} / {STEPS.length}
-            </p>
-            <ol aria-label="首次引导阶段" className="flex items-center gap-3">
-              {STEPS.map((item, index) => (
-                <li
-                  key={item.key}
-                  aria-current={index === step ? 'step' : undefined}
-                  className={`text-[11px] ${index === step ? 'font-semibold text-text-primary' : index < step ? 'text-text-secondary' : 'text-text-muted'}`}
-                >
-                  {String(index + 1).padStart(2, '0')} {item.label}
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4" role="dialog" aria-modal="true" aria-labelledby="onboarding-title" data-testid="onboarding">
+      <div className="w-full max-w-3xl overflow-hidden rounded-2xl bg-bg-secondary shadow-2xl">
+        <header className="border-b border-bg-tertiary/70 px-6 py-5">
+          <div className="grid gap-4 md:grid-cols-[1fr_auto] md:items-start">
+            <div>
+              <p className="text-[10px] font-semibold tracking-[0.16em] text-text-muted">FIRST RUN · {phaseIndex + 1} / {PHASES.length}</p>
+              <p className="mt-1 text-[11px] text-text-muted">第 {step + 1} / {STEPS.length} 步 · {phase.label}</p>
+              <h2 id="onboarding-title" className="mt-0.5 text-xl font-semibold tracking-tight text-text-primary">{STEPS[step]}</h2>
+              <p className="mt-1 text-xs text-text-secondary">{phase.hint}</p>
+            </div>
+            <ol aria-label="首次引导阶段" className="grid min-w-[260px] grid-cols-3 gap-1.5">
+              {PHASES.map((item, i) => (
+                <li key={item.label} className={`border-t-2 pt-1.5 text-[10px] leading-4 ${i < phaseIndex ? 'border-status-direct text-text-secondary' : i === phaseIndex ? 'border-accent-blue font-semibold text-text-primary' : 'border-bg-hover text-text-muted'}`}>
+                  {item.label}
                 </li>
+              ))}
+            </ol>
+          </div>
+        </header>
+        <div className="max-h-[68vh] overflow-y-auto px-6 py-5 space-y-4 text-sm text-text-secondary">
+          {step === 0 && (
+            <div>
+              <p className="max-w-2xl text-sm leading-6 text-text-primary">成竹只做一件事：把你的真实经历变成可追溯的准备、练习和上场提示，再把每一场复盘写回下一步。</p>
+              <div className="mt-4 grid gap-3 sm:grid-cols-3">
+                <div className="border-t border-bg-tertiary/70 pt-3">
+                  <p className="text-xs font-semibold text-text-primary">01 · 准备</p>
+                  <p className="mt-1 text-[11px] leading-5 text-text-muted">简历、事实、Goal 和资料先建立边界。</p>
+                </div>
+                <div className="border-t border-bg-tertiary/70 pt-3">
+                  <p className="text-xs font-semibold text-text-primary">02 · 练习 / 上场</p>
+                  <p className="mt-1 text-[11px] leading-5 text-text-muted">只把这一场真正需要的内容带进去。</p>
+                </div>
+                <div className="border-t border-bg-tertiary/70 pt-3">
+                  <p className="text-xs font-semibold text-text-primary">03 · 复盘</p>
+                  <p className="mt-1 text-[11px] leading-5 text-text-muted">不打综合分，只把证据和下一步留下来。</p>
+                </div>
+              </div>
+              <p className="mt-4 text-xs leading-5 text-text-muted">数据默认留在本机。实时提示只应在允许使用辅助工具的场合使用；演练和复盘不受限制。成竹开源（MIT License）。</p>
+            </div>
+          )}
+          {step === 1 && (
+            <>
+              <p>你的简历、事实、面试记录和配置只保存在这台电脑上，不会上传到成竹的服务器（成竹没有服务器）。调用模型时，问题和必要上下文会发给你自己配置的服务商。</p>
+              <Status ok={diag ? diag.data_writable : null} label={diag ? `数据目录：${diag.data_home}` : '检查中…'} />
+              {diag && <p className="text-xs text-text-muted">日志：{diag.logs_dir}</p>}
+            </>
+          )}
+          {step === 2 && (
+            <>
+              <p>成竹使用你自己的模型服务（BYOK）。填写服务商地址、模型名和 API Key 后测试连接。</p>
+              <div className="flex gap-2">
+                <button type="button" onClick={() => openModelsDrawer()} className="rounded-lg border border-bg-hover px-3 py-1.5 text-xs font-medium text-text-secondary hover:bg-bg-hover/60">打开模型设置</button>
+                <button type="button" onClick={() => { loadDiag(); void testModel() }} className="rounded-lg bg-accent-blue px-3 py-1.5 text-xs font-medium text-white">测试连接</button>
+              </div>
+              {modelCheck && <Status ok={modelCheck.ok} label={modelCheck.label} explain={modelCheck.explain} />}
+            </>
+          )}
+          {step === 3 && (
+            <>
+              <p>语音识别把面试官的话转成文字。当前引擎：<strong>{diag?.stt_provider || '未知'}</strong>。本地 Whisper 首次使用需要下载模型。</p>
+              <div className="flex gap-2">
+                <button type="button" onClick={() => { setSettingsDrawerTab('config'); toggleSettings() }} className="rounded-lg border border-bg-hover px-3 py-1.5 text-xs font-medium text-text-secondary hover:bg-bg-hover/60">打开语音设置</button>
+                <button type="button" onClick={() => void testStt()} className="rounded-lg bg-accent-blue px-3 py-1.5 text-xs font-medium text-white">测试识别</button>
+              </div>
+              {sttCheck && <Status ok={sttCheck.ok} label={sttCheck.label} explain={sttCheck.explain} />}
+            </>
+          )}
+          {step === 4 && (
+            <>
+              <p>麦克风用来记录你自己的回答（用于复盘和演练）。</p>
+              {diag ? <DeviceTest devices={mics} kind="mic" /> : <Status ok={null} label="检测设备中…" />}
+              {diag?.audio.error && <Status ok={false} label={diag.audio.error} explain={diag.audio.explain} />}
+            </>
+          )}
+          {step === 5 && (
+            <>
+              <p>系统音频用来听会议软件里面试官的声音（Windows 通过扬声器回环采集，不需要额外驱动）。</p>
+              {diag ? <DeviceTest devices={loops} kind="loopback" /> : <Status ok={null} label="检测设备中…" />}
+              {diag?.audio.platform?.instructions && <p className="text-xs text-text-muted whitespace-pre-line">{diag.audio.platform.instructions}</p>}
+            </>
+          )}
+          {step === 6 && (
+            <fieldset className="space-y-2">
+              <legend className="text-text-primary">共享隐私默认值</legend>
+              {[['OFF', '关闭（推荐默认）'], ['PRIVATE_OVERLAY', '私有悬浮窗']].map(([v, l]) => (
+                <label key={v} className="flex items-center gap-2 text-text-primary">
+                  <input type="radio" name="share" value={v} checked={share === v} onChange={() => setShare(v)} />{l}
+                </label>
               ))}
             </ol>
           </div>
@@ -323,12 +404,9 @@ export default function OnboardingWizard() {
             </div>
           )}
         </div>
-
-        <div className="flex items-center justify-between border-t border-bg-tertiary/70 bg-bg-primary/35 px-6 py-3">
-          <button type="button" data-testid="onboarding-skip" onClick={() => void finish()} className="text-xs text-text-muted hover:text-text-primary">
-            跳过引导
-          </button>
-          <div className="flex items-center gap-2">
+        <div className="flex items-center justify-between border-t border-bg-tertiary/70 bg-bg-primary/35 px-6 py-3.5">
+          <button type="button" data-testid="onboarding-skip" onClick={() => void finish()} className="text-xs text-text-muted hover:text-text-primary">跳过引导</button>
+          <div className="flex gap-2">
             {step > 0 && (
               <button type="button" onClick={() => setStep((s) => s - 1)} className="rounded-lg border border-bg-hover px-3 py-1.5 text-xs font-medium text-text-secondary hover:bg-bg-hover/60">
                 上一步

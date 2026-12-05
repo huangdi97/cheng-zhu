@@ -76,7 +76,7 @@ function LayeredRow({ k, layer, goalId, onChanged }: { k: string; layer: Setting
         </select>
       </Field>
       <Field label={goalId ? '目标默认' : '目标默认（先在上方选择目标）'}>
-        <select aria-label={`${layer.label}（目标默认）`} className={inputCls} disabled={!goalId} value={layer.goal_value === null || layer.goal_value === undefined ? '' : encode(layer.goal_value)} onChange={(e) => setGoal(e.target.value)}>
+        <select className={inputCls} disabled={!goalId} value={layer.goal_value === null || layer.goal_value === undefined ? '' : encode(layer.goal_value)} onChange={(e) => setGoal(e.target.value)}>
           <option value="">沿用全局</option>
           {options.map(([v, l]) => <option key={String(v)} value={encode(v)}>{l}</option>)}
         </select>
@@ -202,11 +202,11 @@ function ValidationSummary({ data }: { data: Record<string, unknown> }) {
   const cards = [
     {
       key: 'A', title: '求职目标是否持续复用', value: rate(goal.goal_reopen_rate),
-      detail: `${metric(goal.goals, '0')} 个求职目标 · 平均 ${metric(goal.sessions_per_goal, '0')} 场/目标`,
+      detail: `${metric(goal.goals, '0')} 个 Goal · 平均 ${metric(goal.sessions_per_goal, '0')} 场/Goal`,
     },
     {
       key: 'B', title: '复盘是否改变下一步', value: rate(reflection.follow_through_rate),
-      detail: `${metric(reflection.next_focus_from_reflection, '0')} 个下一步重点来自复盘`,
+      detail: `${metric(reflection.next_focus_from_reflection, '0')} 个 Next Focus 来自复盘`,
     },
     {
       key: 'C', title: 'Fast Cue 是否有帮助', value: metric(cue.rendered, '0'),
@@ -214,15 +214,15 @@ function ValidationSummary({ data }: { data: Record<string, unknown> }) {
     },
     {
       key: 'D', title: '练习是否带来后续改善', value: metric(transfer.measured, '0'),
-      detail: `${metric(transfer.improved, '0')} 个可测链路改善；模拟练习不能冒充真实面试`,
+      detail: `${metric(transfer.improved, '0')} 个可测链路改善；Mock 不能冒充真实面试`,
     },
     {
       key: 'E', title: '待确认事实是否成负担', value: metric(inbox.backlog_size, '0'),
-      detail: `当前待处理 · 解决率 ${rate(inbox.resolution_rate)}`,
+      detail: `当前 backlog · 解决率 ${rate(inbox.resolution_rate)}`,
     },
     {
       key: 'F', title: '速记 / 标记是否有价值', value: metric(notes.selected_into_pack, '0'),
-      detail: `速记带入上场 ${metric(notes.selected_into_pack, '0')} 次 · 标记形成下一步 ${metric(pins.next_focus_from_pin, '0')} 次`,
+      detail: `速记进 Pack · Pin→Next Focus ${metric(pins.next_focus_from_pin, '0')}`,
     },
   ]
 
@@ -395,9 +395,8 @@ export default function SettingsPage({ group, query }: { group: string; query: R
 
   return (
     <Page testId="settings-page" wide>
-      <PageHeader title="设置" subtitle="先改会影响下一场的默认行为；诊断、原始指标和底层细节放在最后。" />
-
-      <div className="relative mb-5 max-w-3xl">
+      <PageHeader title="设置" subtitle="每个值都标明来源：全局默认 / 目标默认 / 本场覆盖。" />
+      <div className="relative mb-3">
         <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-text-muted" aria-hidden />
         <input type="search" aria-label="搜索设置" placeholder="搜索：回答语言、浮窗、隐私、快捷键…" value={search} onChange={(e) => setSearch(e.target.value)}
           className={`${inputCls} pl-8`} data-testid="settings-search" />

@@ -92,9 +92,9 @@ function Overview({ goal, reload }: { goal: GoalDetail; reload: () => void }) {
   const jdLines = goal.jd.split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 4)
   const upcoming = goal.interviews.filter((i) => i.status === 'UPCOMING')
   return (
-    <div className="grid gap-x-10 lg:grid-cols-[minmax(0,1.55fr)_minmax(260px,0.7fr)]">
-      <div className="min-w-0">
-        <Section title="接下来最值得准备">
+    <div className="grid gap-x-6 md:grid-cols-[1.4fr_1fr]">
+      <div>
+        <Section title="下一步">
           <NextFocusList goalId={goal.id} items={goal.next_focus} onChanged={reload} />
         </Section>
         <Section title="最近的会话" action={<SecondaryButton onClick={() => navigate(paths.goal(goal.id, 'interviews'))}>全部</SecondaryButton>}>
@@ -202,7 +202,7 @@ function ProgressTrends({ goalId }: { goalId: string }) {
           ) : null}
         </ul>
       ) : null}
-      <p className="mt-2 text-[11px] text-text-muted">这些只反映同一求职目标下的练习和复盘变化，不是录用概率，也不和其他候选人比较。</p>
+      <p className="mt-2 text-[10px] text-text-muted">这些是同一求职目标内的练习/复盘观察，不是录用概率，也不和其他候选人比较。</p>
     </Section>
   )
 }

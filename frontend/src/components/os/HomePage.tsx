@@ -46,35 +46,38 @@ export default function HomePage() {
   return (
     <Page testId="action-home" wide>
       <h1 className="sr-only">首页</h1>
+      {data.next_interview ? (
+        <section aria-label="下一场" className="rounded-2xl border border-bg-hover/60 bg-bg-secondary/60 p-4">
+          <div className="flex items-center gap-2 text-[11px] font-medium text-text-muted">
+            <CalendarClock className="h-3.5 w-3.5" aria-hidden /> 下一场
+          </div>
+          <div className="mt-1 text-lg font-semibold text-text-primary break-words">
+            {data.next_interview.company}{data.next_interview.round ? ` · ${data.next_interview.round}` : ''}
+          </div>
+          <div className="text-sm text-text-secondary">{formatWhen(data.next_interview.scheduled_at)}{data.next_interview.role ? ` · ${data.next_interview.role}` : ''}</div>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <PrimaryButton onClick={() => runActionKey('continue_prepare', { goalId: data.next_interview!.goal_id })}>继续准备</PrimaryButton>
+            <SecondaryButton onClick={() => runActionKey('start_practice', { goalId: data.next_interview!.goal_id })}>开始练习</SecondaryButton>
+            <SecondaryButton onClick={() => runActionKey('preflight', { goalId: data.next_interview!.goal_id })}>上场检查</SecondaryButton>
+          </div>
+        </section>
+      ) : data.focus_goal ? (
+        <section aria-label="当前目标" className="rounded-2xl border border-bg-hover/60 bg-bg-secondary/60 p-4">
+          <div className="flex items-center gap-2 text-[11px] font-medium text-text-muted"><Flag className="h-3.5 w-3.5" aria-hidden /> 当前目标</div>
+          <div className="mt-1 text-lg font-semibold text-text-primary break-words">{data.focus_goal.title}</div>
+          <div className="text-sm text-text-secondary">还没有安排下一轮时间</div>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <PrimaryButton onClick={() => runActionKey(data.primary_action.key, { goalId: data.primary_action.goal_id })}>{data.primary_action.label}</PrimaryButton>
+            <SecondaryButton onClick={() => goalId && navigate(paths.goal(goalId, 'interviews'))}>安排下一轮</SecondaryButton>
+          </div>
+        </section>
+      ) : null}
 
-      <section aria-label={data.next_interview ? '下一场' : '当前目标'} className="border-b border-bg-tertiary/80 pb-6 pt-2">
-        <div className="flex items-center gap-2 text-[11px] font-medium text-text-muted">
-          {data.next_interview ? <CalendarClock className="h-3.5 w-3.5" aria-hidden /> : <Flag className="h-3.5 w-3.5" aria-hidden />}
-          {data.next_interview ? '下一场面试' : '当前目标'}
-        </div>
-        <div className="mt-2 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-          <div className="min-w-0">
-            <h2 className="text-[28px] font-semibold leading-tight tracking-[-0.02em] text-text-primary break-words md:text-[32px]">
-              {heroTitle}
-            </h2>
-            <p className="mt-1.5 text-sm text-text-muted">{heroMeta}</p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {data.next_interview ? (
-              <>
-                <PrimaryButton onClick={() => runActionKey('continue_prepare', { goalId: data.next_interview!.goal_id })}>继续准备</PrimaryButton>
-                <SecondaryButton onClick={() => runActionKey('start_practice', { goalId: data.next_interview!.goal_id })}>开始练习</SecondaryButton>
-                <SecondaryButton onClick={() => runActionKey('preflight', { goalId: data.next_interview!.goal_id })}>上场检查</SecondaryButton>
-              </>
-            ) : (
-              <>
-                <PrimaryButton onClick={() => runActionKey(data.primary_action.key, { goalId: data.primary_action.goal_id })}>{data.primary_action.label}</PrimaryButton>
-                <SecondaryButton onClick={() => goalId && navigate(paths.goal(goalId, 'interviews'))}>安排下一轮</SecondaryButton>
-              </>
-            )}
-          </div>
-        </div>
-      </section>
+      {goalId ? (
+        <Section title={`下一步 · ${data.focus_goal?.title ?? ''}`}>
+          <NextFocusList goalId={goalId} items={data.next_focus} onChanged={reload} />
+        </Section>
+      ) : null}
 
       <div className="grid gap-x-10 lg:grid-cols-[minmax(0,1.55fr)_minmax(260px,0.7fr)]">
         <div className="min-w-0">

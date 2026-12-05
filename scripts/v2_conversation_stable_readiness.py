@@ -31,6 +31,120 @@ def _finite_number(value: Any) -> float | None:
     return number if math.isfinite(number) else None
 
 
+_PLACEHOLDERS = {"", "REPLACE", "TBD", "PLACEHOLDER"}
+CROSS_SESSION_SPACE_USER_BINDING = "SINGLE_PSEUDONYMOUS_USER_REF"
+
+
+def _clean_token(value: Any) -> str:
+    text = str(value or "").strip()
+    return "" if text.upper() in _PLACEHOLDERS else text
+
+
+def _parse_iso8601(value: Any) -> datetime | None:
+    text = _clean_token(value)
+    if not text:
+        return None
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else None
+
+
+def _manifest_cohort(
+    pilot_manifest: dict[str, Any],
+    required_profiles: list[str],
+    *,
+    cross_session_space_min_sessions: int,
+) -> dict[str, Any]:
+    profiles = pilot_manifest.get("profiles")
+    errors: list[str] = []
+    if not isinstance(profiles, dict):
+        profiles = {}
+        errors.append("profiles must be an object")
+
+    unexpected = sorted(set(str(key) for key in profiles) - set(required_profiles))
+    if unexpected:
+        errors.append(f"unexpected profiles: {', '.join(unexpected)}")
+
+    session_index: dict[str, dict[str, str]] = {}
+    stats: dict[str, dict[str, int]] = {}
+
+    for profile in required_profiles:
+        block = profiles.get(profile)
+        entries = block.get("sessions") if isinstance(block, dict) else None
+        if not isinstance(entries, list):
+            errors.append(f"{profile}: sessions must be a list")
+            entries = []
+
+        users: set[str] = set()
+        session_ids: set[str] = set()
+        space_sessions: dict[str, set[str]] = {}
+        space_users: dict[str, set[str]] = {}
+
+        for index, raw in enumerate(entries, start=1):
+            if not isinstance(raw, dict):
+                errors.append(f"{profile} session #{index}: entry must be an object")
+                continue
+            session_id = _clean_token(raw.get("session_id"))
+            space_id = _clean_token(raw.get("space_id"))
+            user_ref = _clean_token(raw.get("user_ref"))
+            if not session_id or not space_id or not user_ref:
+                errors.append(
+                    f"{profile} session #{index}: session_id, space_id and user_ref are required"
+                )
+                continue
+
+            current = {
+                "profile": profile,
+                "space_id": space_id,
+                "user_ref": user_ref,
+            }
+            previous = session_index.get(session_id)
+            if previous:
+                errors.append(
+                    f"duplicate session_id {session_id}: "
+                    f"{previous['profile']}/{previous['space_id']} and {profile}/{space_id}"
+                )
+                continue
+
+            session_index[session_id] = current
+            session_ids.add(session_id)
+            normalized_user_ref = user_ref.casefold()
+            users.add(normalized_user_ref)
+            space_sessions.setdefault(space_id, set()).add(session_id)
+            space_users.setdefault(space_id, set()).add(normalized_user_ref)
+
+        mixed_user_spaces = sorted(
+            space_id for space_id, refs in space_users.items()
+            if len(refs) > 1
+        )
+        for space_id in mixed_user_spaces:
+            errors.append(
+                f"{profile} space {space_id}: one Conversation Space must bind to exactly "
+                "one pseudonymous user_ref across authorized pilot Sessions"
+            )
+
+        stats[profile] = {
+            "distinct_users": len(users),
+            "sessions": len(session_ids),
+            "cross_session_spaces": sum(
+                1
+                for space_id, ids in space_sessions.items()
+                if (
+                    len(ids) >= cross_session_space_min_sessions
+                    and len(space_users.get(space_id) or set()) == 1
+                )
+            ),
+        }
+
+    return {
+        "errors": errors,
+        "session_index": session_index,
+        "stats": stats,
+    }
+
+
 def evaluate(
     human_report: dict[str, Any],
     pilot_manifest: dict[str, Any],
@@ -77,7 +191,64 @@ def evaluate(
             required=True,
         )
 
-    profiles = pilot_manifest.get("profiles") or {}
+    period = pilot_manifest.get("period") or {}
+    period_start = _parse_iso8601(period.get("started_at") if isinstance(period, dict) else None)
+    period_end = _parse_iso8601(period.get("ended_at") if isinstance(period, dict) else None)
+    period_valid = bool(period_start and period_end and period_start <= period_end)
+    add(
+        "pilot_period_valid",
+        period_valid,
+        actual=period if isinstance(period, dict) else None,
+        required="timezone-aware ISO-8601 started_at <= ended_at",
+    )
+
+    required_profiles = [str(value) for value in (policy.get("profiles_required") or {})]
+    raw_cross_session_min = policy.get("cross_session_space_min_sessions")
+    cross_session_min_valid = (
+        isinstance(raw_cross_session_min, int)
+        and not isinstance(raw_cross_session_min, bool)
+        and raw_cross_session_min >= 3
+    )
+    cross_session_user_binding = str(
+        policy.get("cross_session_space_user_binding") or ""
+    )
+    add(
+        "cross_session_space_user_binding_contract",
+        cross_session_user_binding == CROSS_SESSION_SPACE_USER_BINDING,
+        actual=cross_session_user_binding,
+        required=CROSS_SESSION_SPACE_USER_BINDING,
+        reason=(
+            "A cross-session Space is longitudinal evidence for one Chengzhu user. "
+            "Sessions from different pseudonymous users cannot be combined to manufacture continuity."
+        ),
+    )
+    add(
+        "cross_session_space_min_sessions_contract",
+        cross_session_min_valid,
+        actual=raw_cross_session_min,
+        required="integer >= 3",
+        reason=(
+            "Canonical Stable Gate defines a cross-session Space as at least 3 authorized Sessions "
+            "in that same Space. Policy may become stricter, but must not silently lower this floor."
+        ),
+    )
+    # Invalid policy must fail closed. Use a sentinel larger than any practical
+    # pilot rather than falling back to the historical buggy >=2 behavior.
+    cross_session_space_min_sessions = (
+        int(raw_cross_session_min) if cross_session_min_valid else 10**9
+    )
+    manifest_cohort = _manifest_cohort(
+        pilot_manifest,
+        required_profiles,
+        cross_session_space_min_sessions=cross_session_space_min_sessions,
+    )
+    add(
+        "pilot_manifest_cohort_integrity",
+        not manifest_cohort["errors"],
+        actual=manifest_cohort["errors"],
+        required="enumerated unique session_id/space_id/user_ref entries",
+    )
+
     for profile, requirements in (policy.get("profiles_required") or {}).items():
         actual = profiles.get(profile) or {}
         for field, minimum in requirements.items():
@@ -160,6 +331,16 @@ def evaluate(
     return {
         "policy_version": policy.get("policy_version"),
         "status": status,
+        "pilot_cohort": {
+            "manifest_contract_version": pilot_manifest.get("contract_version"),
+            "human_report_contract_version": human_report.get("report_contract_version"),
+            "profile_stats": manifest_cohort["stats"],
+            "authorized_sessions": len(manifest_cohort["session_index"]),
+            "human_labeled_sessions": len(human_sessions),
+            "metric_profiles": metric_profiles,
+            "cross_session_space_min_sessions": cross_session_space_min_sessions,
+            "cross_session_space_user_binding": cross_session_user_binding,
+        },
         "checks_total": len(checks),
         "checks_failed": len(failed),
         "failed_checks": failed,
@@ -170,9 +351,13 @@ def evaluate(
             "PMF_PROVEN": False,
         },
         "interpretation": (
-            "PASS only permits a stable-release review. Each metric is evaluated only from the label sources "
-            "explicitly allowed by the frozen policy; in-product self-report cannot satisfy independent-review metrics. "
-            "Packaging/signing/release gates remain independent, and this tool does not establish PMF or universal user value."
+            "PASS only permits a stable-release review. Stable min_n counts unique product event × metric observations, not reviewer annotations. Human-label sessions must match the authorized pilot "
+            "manifest by session/profile/space; profile floors are derived from enumerated pseudonymous cohort entries, "
+            f"a cross-session Space requires at least {cross_session_space_min_sessions} authorized Sessions in that same Space "
+            "and every selected Session in that Space must bind to one identical pseudonymous user_ref, "
+            "and Stable metrics count only target profiles plus label sources explicitly allowed by policy. "
+            "user_ref is a local pseudonym and not identity proof. Packaging/signing/release gates remain independent, "
+            "and this tool does not establish PMF or universal user value."
         ),
     }
 
@@ -183,6 +368,11 @@ def markdown(report: dict[str, Any]) -> str:
         "",
         f"- Status: **{report['status']}**",
         f"- Policy: **{report.get('policy_version') or 'unknown'}**",
+        f"- Authorized manifest Sessions: **{cohort.get('authorized_sessions', 0)}**",
+        f"- Human-labeled Sessions: **{cohort.get('human_labeled_sessions', 0)}**",
+        f"- Metric Profiles: **{', '.join(cohort.get('metric_profiles') or []) or 'none'}**",
+        f"- Cross-session Space minimum Sessions: **{cohort.get('cross_session_space_min_sessions', 'unknown')}**",
+        f"- Cross-session Space user binding: **{cohort.get('cross_session_space_user_binding', 'unknown')}**",
         f"- Failed checks: **{report['checks_failed']} / {report['checks_total']}**",
         "- V2_STABLE_RELEASE: **FALSE**",
         "- PMF_PROVEN: **FALSE**",

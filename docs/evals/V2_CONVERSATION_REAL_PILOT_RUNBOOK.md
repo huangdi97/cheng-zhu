@@ -1,8 +1,8 @@
 # Chengzhu v2 Real Pilot Operator Runbook
 
-**Status**: BETA.10 PUBLISHED · CANONICAL STABLE-PILOT BASELINE · STABLE POLICY v8 · WORKSPACE v7  
-**Public Beta**: v2.0.0-beta.10  
-**Published source/tag SHA**: `a6a673326f64e1b6b78e06992e1e2a196bab9076`  
+**Status**: POST-BETA.6 REAL-PILOT OPERATOR WORKFLOW · STABLE POLICY v7  
+**Public Beta**: v2.0.0-beta.6  
+**Published source/tag SHA**: `38a70b719b2d5b0c9e8273e6a908fed9229ab706`  
 **Stable v2**: NOT CLAIMED  
 **REAL_USER_VALIDATED**: FALSE  
 **PMF_PROVEN**: FALSE
@@ -15,24 +15,7 @@ It does not change any release or evidence claim by itself.
 
 The canonical participant-facing/runtime baseline for **new Stable-readiness pilots is now `v2.0.0-beta.10`**, published from exact source/tag SHA `a6a673326f64e1b6b78e06992e1e2a196bab9076`.
 
-Do not initialize a new Stable-readiness workspace from beta.9 or earlier if you expect it to enter the current Stable handoff. Those releases predate the complete packaged runtime / wheel-artifact provenance baseline and remain immutable historical evidence.
-
-beta.10 packages all of the following together:
-
-```text
-Stable Policy = v2.0-R1-stable-promotion-8
-Product schema >= v13
-Pilot Workspace = v2.0-R1-pilot-workspace-7
-Pilot Toolchain = v2.0-R1-pilot-toolchain-3
-Pilot Runtime Baseline = v2.0-R1-pilot-runtime-baseline-2
-Python Artifact Provenance = v2.0-R1-python-artifact-provenance-1
-Stable Handoff = v2.0-R1-stable-review-handoff-4
-Stable Authorization = v2.0-R1-stable-release-authorization-3
-```
-
-Workspace v7 freezes evaluator implementation, exact packaged runtime/source provenance, resolved Python package versions **and the SHA256 of every installed wheel artifact**. A pre-v7 workspace or pre-artifact packaged Session remains valid historical evidence but cannot be upgraded after the fact into this baseline. **beta.10 is the first public prerelease that packages this canonical baseline and should be used for fresh Stable-readiness evidence unless a later prerelease explicitly preserves or strengthens the same contracts.**
-
-This runbook represents an operator workflow, not ordinary participant-facing Conversation UI, and its availability does not turn structurally selectable Sessions into authorized real use.
+The participant-facing/runtime product may use the published `v2.0.0-beta.6` Windows prerelease. beta.6 itself is immutable and packages Stable Policy v6. The **current operator source** applies post-beta.6 Stable Policy v7, which keeps all beta.6 quality thresholds/floors but requires each longitudinal Space to bind to exactly one pseudonymous user_ref. This runbook represents an operator workflow, not ordinary participant-facing Conversation UI, and its availability does not turn structurally selectable Sessions into authorized real use.
 
 Required launch profiles:
 
@@ -44,7 +27,8 @@ Stable policy currently requires each profile to satisfy:
 - >= 5 distinct pseudonymous users;
 - >= 20 authorized real Sessions;
 - >= 3 cross-session Spaces;
-- each qualifying cross-session Space contains >= 3 authorized Sessions.
+- each qualifying cross-session Space contains >= 3 authorized Sessions **for the same pseudonymous user_ref**;
+- one Space mapped to multiple pilot user_ref values is a cohort-integrity failure, not longitudinal evidence.
 
 These are acceptance floors, not scientific sample-size claims.
 
@@ -88,6 +72,14 @@ pilot-user-03
 
 Do not use names, email addresses or other direct identifiers as `user_ref`.
 
+For longitudinal evidence, keep the mapping stable at the Space level:
+
+```text
+one space_id → exactly one pseudonymous user_ref
+```
+
+If different pilot participants used the same local Space, do not combine those Sessions as one continuity Space. Create/separate participant-specific Spaces or exclude the mixed Space from that cohort; the current builder/evaluator fail closed on mixed-user assignment.
+
 A Session may be selected only when the local database confirms:
 
 - Session status = ENDED;
@@ -109,6 +101,8 @@ python scripts/v2_conversation_pilot_workspace.py init \
 ```
 
 The command creates a new directory and refuses to overwrite an existing one.
+
+Policy is frozen into each workspace. A workspace initialized under policy v6 remains historical v6 evidence; do **not** edit its frozen policy to v7. After this post-beta.6 correction, create a fresh workspace under current source so `stable-promotion-policy.json` freezes policy v7 and the same-user Space binding is auditable from initialization onward.
 
 Expected files:
 
@@ -151,7 +145,25 @@ The reviewer must fill:
 - `label_source=INDEPENDENT_HUMAN_REVIEW` where policy requires it;
 - the metric-specific actual/quality labels.
 
-The seed is not evidence until reviewed.
+The reviewer must **not** change or invent any frozen seed provenance. In particular, keep unchanged:
+
+- `session_id / space_id / profile / event_id / timestamp`;
+- `predicted / predicted_type / predicted_state / prediction_unavailable`;
+- Guidance class and all `system` provenance, including transcript/runtime origin;
+- source refs, detector version and frozen prediction payloads.
+
+At `evaluate`, Chengzhu re-verifies the byte hash of `independent-review.seed.jsonl`, binds every independent-review row to the exact frozen `(session_id, kind, event_id)` seed row, and compares every non-human field. An invented event, altered prediction, altered runtime origin, unknown extra field, changed profile/Space, or edited source provenance fails closed before aggregation.
+
+The seed is not evidence until reviewed, and a reviewer file is not accepted merely because its Session belongs to the authorized cohort.
+
+Stable Policy v7 preserves the v6 sample-unit rule:
+
+```text
+min_n = unique product event × metric observations
+not reviewer annotation rows
+```
+
+Different reviewers may annotate the same event for inter-rater analysis, but the same event cannot contribute the same Stable metric twice. Duplicate event/metric labels across reviewers or label sources fail closed and must be resolved/selected before Stable aggregation. Different metric dimensions on the same event may still be reviewed separately.
 
 Stable live-guidance metrics use only v12 TRANSCRIPT_AUTO provenance.
 
@@ -218,7 +230,7 @@ explicit local self-report
 +
 independent human review
 → human-label report
-→ frozen Stable policy v5
+→ frozen Stable policy v7
 → stable-readiness report
 ```
 
@@ -364,8 +376,11 @@ PUBLIC_BETA = v2.0.0-beta.5
 PILOT_RUNTIME_AVAILABLE = TRUE
 PILOT_EVIDENCE_CAPTURE_RUNTIME = TRUE
 AUTHORIZED_PILOT_MANIFEST_BUILDER = TRUE
-PILOT_WORKSPACE_ORCHESTRATOR = SOURCE_SIDE
-STABLE_POLICY = v2.0-R1-stable-promotion-5
+PILOT_WORKSPACE_ORCHESTRATOR = AVAILABLE
+PILOT_SESSION_INVENTORY = PRIVACY_MINIMIZED
+PUBLIC_BETA_PACKAGED_STABLE_POLICY = v2.0-R1-stable-promotion-6
+CURRENT_OPERATOR_STABLE_POLICY = v2.0-R1-stable-promotion-7
+PRODUCT_VALIDATION_INFRA_COMPLETE = TRUE
 PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW = FALSE
 V2_STABLE_RELEASE = FALSE
 REAL_USER_VALIDATED = FALSE

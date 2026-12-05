@@ -6,6 +6,49 @@ A successful local build is **not** a release.
 
 A release is complete only when GitHub contains the published assets and the workflow has downloaded them back, verified them and replayed installation/smoke from the downloaded files.
 
+## Release channels
+
+Chengzhu has two independent public channels:
+
+```text
+Stable
+Prerelease / Beta
+```
+
+Rules:
+
+- a stable SemVer such as `1.4.2` publishes as a normal GitHub Release and may become `Latest`;
+- a SemVer prerelease such as `2.0.0-beta.2` publishes with `prerelease=true` and `latest=false`;
+- publishing a Beta must never replace the current stable `/releases/latest`;
+- a Beta uses the same exact-SHA, clean-install, SHA256, download-back and provenance gates as stable;
+- a public Beta proves productization engineering, not real-user value or PMF.
+
+Current channel truth:
+
+```text
+Stable Latest = v1.4.2
+Conversation Beta Published = v2.0.0-beta.6
+Published Beta tag/source SHA = 38a70b719b2d5b0c9e8273e6a908fed9229ab706
+V2_BETA_PRERELEASE_PUBLISHED = TRUE
+Stable v2 = NOT CLAIMED
+REAL_USER_VALIDATED = FALSE
+PMF_PROVEN = FALSE
+```
+
+Published beta.6 provenance is recorded in `docs/releases/V2_0_0_BETA_6_PUBLICATION_PROVENANCE.md`. beta.6 is the **real-pilot operationalization** prerelease. It was published from exact green main/tag SHA `38a70b719b2d5b0c9e8273e6a908fed9229ab706` through main CI #980 and Release run #318 after Backend/Frontend/Desktop gates, dependency-security/release consistency, Windows build, packaged UI evidence, clean-install replay, draft download-back, downloaded-asset SHA256 verification, downloaded-installer replay, packaged smoke, prerelease-channel verification, Stable-Latest preservation, public tag/source equality and post-publish verification-artifact upload all completed successfully. The release includes the immediate post-Session Quick Debrief and the current fail-closed real-pilot/evidence-integrity source truth present at that exact SHA, including Stable Policy v6, authorized pilot workspace, privacy-minimized Session inventory, WAL/TOCTOU selected-cohort provenance, frozen independent-review seed binding and unique-event-per-metric sample enforcement. These are validation/productization mechanisms, not real-user or PMF evidence. beta.5 / beta.4 / beta.3 remain immutable historical releases and must not be rewritten as containing beta.6 changes. The original beta.6 release-notes asset contains candidate/future-tense wording because it was authored pre-publication; keep that artifact immutable and use the beta.6 publication provenance/current channel truth for post-publication status.
+
+Post-beta.6 source hardening now uses **Stable Policy v7** for operator-side evidence review. v7 does not change any quality threshold, min_n value or profile floor; it requires a qualifying longitudinal Space to contain >=3 authorized Sessions all bound to the **same pseudonymous user_ref**. Mixed-user Spaces fail cohort integrity. This is current source truth only: the already-published beta.6 tag/assets remain Policy v6 and are not rewritten. A future prerelease is justified only if this operator-side correction must itself be packaged/distributed or real pilot/runtime evidence requires another downloadable build.
+
+The generic publisher is `.github/workflows/publish-current-version-on-green-main.yml`. It reads the version from the exact green main SHA and dispatches `release.yml` against that immutable SHA. Historical version-specific publishers may remain for release provenance; they must no-op when the current version does not match their pinned version.
+
+Two additional fail-closed controls apply before dispatch:
+
+- **current-main guard**: the green CI `head_sha` must still equal the current `main` tip. A stale green main SHA is reproducible, but it is not eligible to publish an unpublished version after main has advanced.
+- **explicit release hold**: while `.github/RELEASE_HOLD` exists in the green source SHA, the generic publisher must no-op. Removing the hold creates a new main SHA which must pass CI again before release dispatch.
+
+Use the hold for a confirmed release-blocking issue discovered after a release candidate version has already landed on main. Do not bypass it by manually dispatching an older SHA.
+
+
 ## Windows artifacts
 
 | File | Purpose |

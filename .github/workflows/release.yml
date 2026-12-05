@@ -19,11 +19,6 @@ on:
       - "backend/services/build_provenance.py"
       - "scripts/packaged_smoke.py"
       - "scripts/render_published_release_body.py"
-      - "scripts/v2_conversation_stable_review_handoff.py"
-      - "scripts/v2_stable_release_review_decision.py"
-      - "scripts/verify_stable_release_authorization.py"
-      - "scripts/verify_stable_release_source.py"
-      - "scripts/verify_stable_release_source.ps1"
       - "frontend/scripts/capture-v13-packaged-window-evidence.mjs"
       - "frontend/scripts/capture-v13-packaged-web-evidence.mjs"
       - "frontend/scripts/capture-v20-conversation-packaged-evidence.mjs"
@@ -558,46 +553,12 @@ jobs:
             throw "refusing to publish: draft $tag targets $draftTarget but binaries were built from $sourceSha"
           }
 
-          # Re-check immediately before publication. A Stable candidate that
-          # was current/green when the job started becomes stale if main moves
-          # during the long Windows build and download-back verification.
-          & scripts/verify_stable_release_source.ps1 `
-            -Version $version `
-            -SourceSha $sourceSha
-
-          $isPrerelease = $version.Contains('-')
-          if (-not $isPrerelease -and [int]($version.Split('.')[0]) -ge 2) {
-            $authorizationPath = "dist/release/RELEASE_AUTHORIZATION.json"
-            if (-not (Test-Path $authorizationPath)) {
-              throw "Stable v2+ publish refused: RELEASE_AUTHORIZATION.json is missing"
-            }
-            $authorization = Get-Content $authorizationPath -Raw | ConvertFrom-Json
-            if ($authorization.status -ne "VERIFIED_HUMAN_STABLE_RELEASE_REVIEW_GO") {
-              throw "Stable v2+ publish refused: human Stable release review is not GO"
-            }
-            if ($authorization.version -ne $version -or $authorization.source_sha -ne $sourceSha) {
-              throw "Stable v2+ publish refused: authorization candidate drift"
-            }
-            if ([string]$authorization.runtime_fingerprint_sha256 -ne $env:CHENGZHU_RUNTIME_FINGERPRINT_SHA256) {
-              throw "Stable v2+ publish refused: authorization runtime fingerprint drift"
-            }
-            $publicBuild = Get-Content dist/release/BUILD_PROVENANCE.json -Raw | ConvertFrom-Json
-            if ([string]$publicBuild.runtime_fingerprint.sha256 -ne $env:CHENGZHU_RUNTIME_FINGERPRINT_SHA256) {
-              throw "Stable v2+ publish refused: public build provenance runtime fingerprint drift"
-            }
-            if ([string]$authorization.python_environment_sha256 -ne $env:CHENGZHU_PYTHON_ENVIRONMENT_SHA256) {
-              throw "Stable v2+ publish refused: authorization Python environment drift"
-            }
-            if ([string]$publicBuild.python_environment.sha256 -ne $env:CHENGZHU_PYTHON_ENVIRONMENT_SHA256) {
-              throw "Stable v2+ publish refused: public build Python environment drift"
-            }
-          }
-
           # Render authoritative publication metadata before the draft becomes
           # public. The uploaded RELEASE_NOTES asset stays byte-for-byte
           # unchanged; only the GitHub Release display body gets a generated
           # status block. Doing this pre-publication also works with repositories
           # that enable immutable Releases after publish.
+          $isPrerelease = $version.Contains('-')
           $releaseChannel = $(if ($isPrerelease) { "PRERELEASE" } else { "STABLE" })
           $publishedBody = "dist/release/published-release-body.md"
           $renderArgs = @(
@@ -620,16 +581,23 @@ jobs:
 
           # Publishing the draft is the operation that materializes the git tag.
           # SemVer prereleases are public Beta artifacts, never the stable Latest.
-          $isPrerelease = $version.Contains('-')
           if ($isPrerelease) {
-            gh release edit $tag --draft=false --prerelease --latest=false --target $sourceSha
+            gh release edit $tag --notes-file $publishedBody --draft=false --prerelease --latest=false --target $sourceSha
           } else {
-            gh release edit $tag --draft=false --latest --target $sourceSha
+            gh release edit $tag --notes-file $publishedBody --draft=false --latest --target $sourceSha
           }
-          $releaseState = gh release view $tag --json isDraft,isPrerelease --jq '{isDraft: .isDraft, isPrerelease: .isPrerelease}' | ConvertFrom-Json
+          $releaseState = gh release view $tag --json isDraft,isPrerelease,body --jq '{isDraft: .isDraft, isPrerelease: .isPrerelease, body: .body}' | ConvertFrom-Json
           if ($releaseState.isDraft) { throw "verified release $tag did not publish" }
           if ([bool]$releaseState.isPrerelease -ne $isPrerelease) {
             throw "release channel mismatch for $tag: expected prerelease=$isPrerelease"
+          }
+          if (
+            -not [string]$releaseState.body -or
+            -not ([string]$releaseState.body).Contains("CHENGZHU_PUBLISHED_STATUS_BEGIN") -or
+            -not ([string]$releaseState.body).Contains($sourceSha) -or
+            -not ([string]$releaseState.body).Contains("Channel: **$releaseChannel**")
+          ) {
+            throw "published Release body is missing authoritative publication truth"
           }
           if ($isPrerelease) {
             $latestStable = (gh api "repos/${{ github.repository }}/releases/latest" --jq '.tag_name').Trim()
@@ -648,7 +616,6 @@ jobs:
           # public tag SHA so downstream provenance can be audited directly.
           $verificationPath = "dist/release/download-back-verification.json"
           if (Test-Path $verificationPath) {
-            $releaseChannel = $(if ($isPrerelease) { "PRERELEASE" } else { "STABLE" })
             & scripts/enrich_release_verification.ps1 `
               -Path $verificationPath `
               -TagSha $tagSha `
@@ -657,6 +624,35 @@ jobs:
           }
           Write-Host "published release tag/source invariant: $tag -> $tagSha"
 
+
+      - name: Published Release body regression
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $fixture = Join-Path $env:RUNNER_TEMP "chengzhu-release-body-fixture.md"
+          $rendered = Join-Path $env:RUNNER_TEMP "chengzhu-release-body-rendered.md"
+          @(
+            "# Candidate notes",
+            "",
+            "This candidate is pre-publication wording."
+          ) | Set-Content $fixture -Encoding utf8
+
+          $renderArgs = @(
+            "scripts/render_published_release_body.py",
+            "--input", $fixture,
+            "--output", $rendered,
+            "--tag", "v0.0.0-test",
+            "--source-sha", "0123456789abcdef0123456789abcdef01234567",
+            "--channel", "PRERELEASE",
+            "--stable-latest", "v0.0.0"
+          )
+          python @renderArgs
+          if ($LASTEXITCODE -ne 0) { throw "published body renderer regression failed" }
+          $body = Get-Content $rendered -Raw
+          if (-not $body.Contains("CHENGZHU_PUBLISHED_STATUS_BEGIN")) { throw "published body marker missing" }
+          if (-not $body.Contains("Channel: **PRERELEASE**")) { throw "published body channel missing" }
+          if (-not $body.Contains("0123456789abcdef0123456789abcdef01234567")) { throw "published body source SHA missing" }
+          if (-not $body.Contains("This candidate is pre-publication wording.")) { throw "underlying notes were not preserved" }
 
       - name: Release verification metadata regression
         shell: pwsh

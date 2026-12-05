@@ -59,9 +59,9 @@ phone pointed at the screen. The product copy says this and must keep saying it.
 - **Human Coach is opt-in and token-guarded.** `api/coach/router.py` starts a second
   listener on `0.0.0.0:18180` *only while a coach session is active*, serving only
   the helper page and token-guarded endpoints (`x-coach-token`), and stops it when
-  idle. This is the one interface reachable from the LAN, by design, and it is now
-  stated in Settings → 隐私与策略 (`COACH_LAN_COPY`): the port, the token, that it
-  closes with the session, and that everything else stays on loopback.
+  idle. This is the one interface reachable from the LAN, by design; it is worth
+  writing that down in user-facing copy because "local app" and "port open to the
+  LAN while coaching" are not obviously the same thing.
 
 ## 3. Local data at rest
 
@@ -71,42 +71,9 @@ Verified by reading the packaged profile: `product.db`, `resume_history.db`,
 
 That is a deliberate local-first trade-off, but it means the real protection for
 this data is the OS account boundary plus disk encryption (BitLocker/FileVault).
-Settings → 隐私与策略 now says exactly that, next to the 共享隐私 control
-(`LOCAL_DATA_COPY` in `frontend/src/lib/privacyCopy.ts`), and a unit test keeps the
-sentence from being trimmed away.
-
-## 3a. Resume uploads at rest (Windows)
-
-Inspecting the storage layer changed the recommendation: the parsed text in
-`resume_history.db` is the smaller half. The **uploaded document itself** is written
-verbatim to `resume_uploads/<uuid>.<ext>` — the exact PDF/DOCX the user handed over.
-
-`backend/services/privacy/at_rest.py` now protects those bytes with DPAPI
-(`CryptProtectData`, scoped by a per-purpose entropy), so the file on disk is
-`CZHDPAPI1\n` + a blob that only the same Windows user on the same machine can
-unwrap. Measured on this machine:
-
-| Check | Result |
-| --- | --- |
-| file starts with the marker | yes |
-| plaintext bytes still present in the file | no |
-| `_read_entry_bytes()` returns the original document | yes |
-| tampered blob | `AtRestError`, not silent garbage |
-| wrong purpose | `AtRestError` |
-
-What it does not do, and the code says so in `status()`:
-
-- **SQLite text columns stay plaintext.** The parsed resume text, Goal fields and
-  transcripts are readable in the `.db` files; encrypting them needs a key story for
-  search and migrations, so it is a separate change.
-- **It does not stop a process running as the same user** — that process can call
-  `CryptUnprotectData` too. It closes the "profile copied to another machine or into a
-  synced folder" case, not a compromised account.
-- **Non-Windows platforms get no protection.** `protect()` returns `None`, writes
-  stay plaintext, and `status()` reports `scheme: none` rather than pretending.
-
-Reads stay backward compatible: anything without the marker is returned untouched, so
-an existing plaintext directory keeps working and is protected from the next write.
+Recommendation, not implemented: document "turn on disk encryption" in the privacy
+note, and consider encrypting only `resume_history.db` if a threat model ever needs
+it.
 
 ## 4. Policy enforcement
 
@@ -120,15 +87,3 @@ by the strict eval that CI runs (`python -m evals.r2_eval --check`, mandatory ca
 - It does not claim the overlay is undetectable, or that a determined interviewer,
   proctoring tool or hardware capture cannot see it.
 - It does not cover macOS (ScreenCaptureKit path) — untested here.
-
-## 3b. 本机暴露自检
-
-`GET /api/privacy/exposure` (Settings → 隐私与策略 → 本机暴露自检) reports the
-filesystem as it is: how many uploaded originals are protected, how many resume rows
-carry the marker, the database files and their sizes, and the disk-encryption state
-(BitLocker on Windows, FileVault on macOS).
-
-It is a report, not a promise. `disk_encryption.protected: null` means "could not
-determine" — it is never counted as a pass, and it is never reported as a gap either.
-`verdict` flips to `exposed` only when something is measurably plaintext or the
-platform has no at-rest implementation at all.

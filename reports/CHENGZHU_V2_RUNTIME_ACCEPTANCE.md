@@ -321,7 +321,9 @@ TypeError: get_logger() takes 1 positional argument but 3 positional arguments
 已把这一对钉死（`fastapi==0.143.3`、`opentelemetry-api==1.45.1`，附注释解释为什么），
 重建 sidecar 后 smoke 转绿。
 
-### 8.4 Electron 安装包（本机未能构建，说明原因）
+### 8.4 Electron 安装包（本机无法构建；CI 已构建成功）
+
+本机：
 
 ```
 npm run dist:win
@@ -329,11 +331,26 @@ npm run dist:win
   spawn … ENOENT
 ```
 
-本机 node_modules 里的可执行文件被环境（杀毒/清理）剥掉了 —— 与
-`esbuild.exe`、`chrome-headless-shell.exe`、`git-remote-https` 缺失是同一现象。
-因此**安装包不在本机构建**；改由仓库既有的 `Release` 工作流在 Windows runner 上构建
-（`--publish never`，不发布）。该工作流在本轮分支上真实运行，产物与结论见
-`CHENGZHU_V2_FINAL_REALITY_REPORT.md` §E。
+本机 node_modules 里的可执行文件被环境（杀毒/清理）剥掉了 —— 与 `esbuild.exe`、
+`chrome-headless-shell.exe`、`git-remote-https` 缺失是同一现象。所以安装包**不在本机构建**。
+
+CI（`Release` 工作流，Windows runner，`--publish never`）：**run `47397780005` = success**，产出两个 artifact：
+
+```
+chengzhu-windows-release        502,507,448 B   (installer + portable + sidecar)
+chengzhu-runtime-ui-evidence     55,796,176 B   (packaged runtime UI 截图)
+```
+
+**没有在本机核实它们**：本机对该 artifact 的下载速率实测约 **36 KB/s**
+（10 分钟只拿到 21.5 MB / 55.8 MB），502 MB 的发布包需要数小时，超出本轮预算。
+因此：
+
+- 「安装包能构建出来」= **CI 实证**；
+- 「安装 → 升级 → 卸载在本机跑通」= **未验证**，不得声称；
+- 文件名与 SHA256 一律以该 run 的 artifact 为准，本报告不预先写死。
+
+未签名 = 未签名（`signAndEditExecutable: false`，无证书）。
+
 
 ---
 

@@ -27,7 +27,7 @@ Baseline: `1700342684666ff189c7066b5575ca9bdf208384`（`origin/main`），Window
 | PRIV-2 | 简历文本列静态加密 | 同上 | `resume_history._seal` | `resume_entries.resume_summary/preview` | `test_resume_text_columns_are_not_plaintext_on_disk`[本机通过] | AUTOMATED_VERIFIED | 同上 | P1 |
 | PRIV-3 | 暴露自检逐字段、可区分未知 | closure-matrix §10 | `services/privacy/exposure.py::scan` | 同上 + `*.db` | 本轮新增 30 个测试，`45 passed`[本机] | **AUTOMATED_VERIFIED（本轮修复 P0-B1/B3）** | UI 仍未消费该接口 | P0 |
 | PRIV-4 | 加密失败不得伪装成功 | 同上 | `at_rest.protect_outcome` / `failures()` | 进程内计数 | 本轮新增 6 个测试 | **AUTOMATED_VERIFIED（本轮修复 P0-B2）** | 上传响应未回传保护状态 | P1 |
-| PRIV-5 | 其余明文资产（Goal/transcript/facts/KB/FTS/凭据）长期方案 | closure-matrix §10、§11 | 未实现 | 各 SQLite | 无 | DESIGNED_ONLY | 需 ADR + 迁移/回滚 + 索引策略 | P1 |
+| PRIV-5 | 其余明文资产（Goal/transcript/facts/KB/FTS/凭据）长期方案 | closure-matrix §10、§11 | 未实现 | 各 SQLite | `docs/architecture/AT_REST_COVERAGE_DECISION.md`（决策记录：威胁模型、A/B/C/D 方案、迁移与回滚、需所有者决定的 4 个问题） | DESIGNED_ONLY（**ADR 已就位**） | 需所有者决定「跨机迁移/启动成本/是否可选」，再按 C→B 顺序实现 | P1 |
 | PRIV-6 | 用户可见文案与代码一致 | PRIVACY_AND_POLICY.md | `frontend/src/lib/privacyCopy.ts` | — | 文案已改为「上传文件 + 简历文本加密，目标/对话/事实/知识库明文」；`privacyCopy.test.ts` 加强断言；CI `e2e-visual` 通过 | **AUTOMATED_VERIFIED（本轮修复）** | 真实用户是否读懂了这句话未经真人验证 | P1 |
 | PRIV-7 | macOS 静态加密 | closure-matrix §10 | `at_rest.available()` 仅 win32 | — | `test_status_tells_the_truth_about_platform` | BLOCKED_PLATFORM | 无 macOS 环境 | P2 |
 
@@ -106,7 +106,7 @@ Baseline: `1700342684666ff189c7066b5575ca9bdf208384`（`origin/main`），Window
 ## 9. 汇总（按本轮证据）
 
 ```
-DESIGNED_ONLY             : PRIV-5, INT-7, IV-4
+DESIGNED_ONLY             : PRIV-5（ADR 已就位，待所有者决定）, INT-7, IV-4
 IMPLEMENTED               : POL-6
 PARTIALLY_IMPLEMENTED     : POL-5, INT-2, IV-3, REL-3, REL-4
 AUTOMATED_VERIFIED        : PRIV-1, PRIV-2, PRIV-3, PRIV-4, PRIV-6,

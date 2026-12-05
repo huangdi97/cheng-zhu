@@ -54,7 +54,9 @@
 
 **本轮仍未完成**
 
-- PRIV-5：其余明文资产（Goal / transcript / facts / KB / FTS / 凭据）的长期方案 → `DESIGNED_ONLY`，需 ADR。
+- PRIV-5：其余明文资产（Goal / transcript / facts / KB / FTS / 凭据）的长期方案 → `DESIGNED_ONLY`；
+  **决策记录已写**（[AT_REST_COVERAGE_DECISION.md](/E:/AI/面试助手/.runtime/pc-wt/docs/architecture/AT_REST_COVERAGE_DECISION.md:1)），
+  含威胁模型、A/B/C/D 方案对比、迁移与回滚规则，以及必须由所有者回答的 4 个问题。
 - INT-7 / IV-4：纵向连续性、练习迁移效果 → `DESIGNED_ONLY`。
 - C9/C10/C11：屏幕上下文策略读 cfg、`/assist/*` 无策略前置、两套屏幕词表不一致 → **保留**（保守方向或需迁移设计）。
 - 真实用户证据：0。
@@ -125,10 +127,18 @@
 | Frontend dist | `frontend\dist`（由 `vite build` 生成） | 打包输入 |
 | 首轮失败报告 | `$PI_SCRATCH_DIR\packaged-smoke-first-failure.json` | 保留失败现场（TypeError 全文） |
 
-**Installer / Portable**：本机 `electron-builder` 因 `app-builder.exe` 被环境剥离而无法运行
-（`spawn … ENOENT`），改由仓库既有 `Release` 工作流在 Windows runner 上构建（`--publish never`）。
-该工作流在本轮 PR 上真实运行；**产物路径与 SHA256 以该 run 的 artifact 为准**，
-本报告不预先声称任何文件名或哈希。未签名 = 未签名（`signAndEditExecutable: false`，无证书）。
+**Installer / Portable**：CI `Release` 工作流（run `47397780005`，**success**，`--publish never`）已产出：
+
+```
+chengzhu-windows-release        502,507,448 B
+chengzhu-runtime-ui-evidence     55,796,176 B
+```
+
+本机**没有**下载核对：对该 artifact 的下载速率实测约 36 KB/s（10 分钟 21.5 MB / 55.8 MB），
+502 MB 需要数小时。因此「能构建」是 CI 实证，「在本机安装/升级/卸载」**未验证**。
+文件名与 SHA256 以该 run 的 artifact 为准，本报告不预先写死。
+未签名 = 未签名（`signAndEditExecutable: false`，无证书）。
+
 
 ---
 
@@ -146,7 +156,9 @@ OWNER_HVA                       = BLOCKED_HUMAN（未签收，未代签）
 VISUAL_REGRESSION               = PASS（CI `e2e-visual`，linux 基线，含改文案后的 Settings）
 WINDOWS_RUNTIME                 = PARTIAL（后端/前端/桌面/e2e/打包 sidecar 均在 Windows 上真实跑过；
                                   真实音频链路、睡眠唤醒、长会话 soak 未跑）
-PACKAGED_RUNTIME                = VERIFIED（sidecar + packaged smoke；installer 由 CI 构建，未在本机安装验证）
+PACKAGED_RUNTIME                = VERIFIED 于本机 sidecar + packaged smoke（passed=true）；
+                                  installer/portable 由 CI Release run 47397780005 构建成功，
+                                  但未在本机安装验证（artifact 下载 36 KB/s，502 MB 需数小时）
 EXTERNAL_CONNECTOR_EVIDENCE     = MOCK_ONLY
 REAL_INTERVIEW_EVIDENCE         = NONE
 REAL_CONVERSATION_PILOT         = NONE（0 cohort）
@@ -175,7 +187,8 @@ PMF_PROVEN                      = NO
 | macOS 支持声明 | BLOCKED_PLATFORM | macOS 构建机 + 可信密码学依赖 + 测试能力 |
 | 真实 pilot（5 用户 / 20 会话 / 3 跨会话 Space） | BLOCKED_HUMAN | 真实参与者 + 授权 + 独立人工评审 |
 | 所有者 HVA 签收 | BLOCKED_HUMAN | 产品所有者看图签署 |
-| 本机 HVA / 视觉回归 / electron-builder | BLOCKED_ENVIRONMENT | 本机二进制被环境剥离（esbuild / chrome-headless-shell / app-builder / git-remote-https）；已改由 CI 覆盖，安装包需从 CI artifact 取 |
+| 本机 HVA / 视觉回归 / electron-builder | BLOCKED_ENVIRONMENT | 本机二进制被环境剥离（esbuild / chrome-headless-shell / app-builder / git-remote-https）；已改由 CI 覆盖 |
+| CI 产物在本机核对 | BLOCKED_ENVIRONMENT | 对 GitHub artifact 的下载速率实测 36 KB/s（`chengzhu-windows-release` 502 MB ≈ 4 小时）；安装/升级/卸载需换网络或由发布流程机器执行 |
 | C9/C10/C11 | 决策依赖 | 产品所有者确认「AI_LIMITED 下屏幕上下文与 /assist 启动是否可用」、两套词表迁移方向 |
 
 ---

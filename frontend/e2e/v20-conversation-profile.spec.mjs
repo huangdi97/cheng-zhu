@@ -170,7 +170,6 @@ const COMMITMENT_CANDIDATE = {
 function mocks() {
   let session = { ...SESSION }
   let threadOpen = true
-  let draftAction = null
   let goal = {
     id: 'cg-1',
     space_id: SPACE.id,
@@ -295,6 +294,10 @@ function mocks() {
       expected_questions: [REVIEWED_OPEN.title],
       contribution_candidates: [{ text: DECISION.title, source_refs: DECISION.source_refs, kind: 'RECALL' }],
       profile_playbook: DESIGN_REVIEW_PLAYBOOK,
+    }
+    if (pathname === `/api/product/conversation/threads/${THREAD.id}/resolve` && method === 'POST') {
+      threadOpen = false
+      return { ...THREAD, status: 'RESOLVED', resolved_at: 4 }
     }
     if (pathname === `/api/product/conversation/threads/${THREAD.id}/resolve` && method === 'POST') {
       threadOpen = false
@@ -861,7 +864,7 @@ test.describe('v2.0 Conversation Profile', () => {
     await page.goto(`/#/conversation/spaces/${SPACE.id}`)
     await expect(page.getByText('Open Threads')).toBeVisible()
     await expect(page.getByText(THREAD.text).first()).toBeVisible()
-    await page.getByRole('button', { name: '标记已解决' }).click()
+    await page.getByLabel('Open Threads').getByRole('button', { name: '标记已解决' }).click()
     await expect(page.getByText('Open Thread 已通过其 reviewed Conversation Item provenance 标记为已解决。')).toBeVisible()
     await expect(page.getByText('暂无已确认的跨场未解决 thread。')).toBeVisible()
   })

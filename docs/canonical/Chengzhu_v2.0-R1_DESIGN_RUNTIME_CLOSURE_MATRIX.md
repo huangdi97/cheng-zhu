@@ -208,7 +208,6 @@ Thread 是 read-model projection，不替代 Conversation Item truth。
 - tombstone 保留删除 provenance，但不会留下可行动的幽灵 Thread；
 - Space Overview 可直接 Resolve reviewed Open Thread；
 - thread-level Resolve 不自己改 truth，而是沿 `CONVERSATION_ITEM` provenance 调用原 Item 的 reviewed resolve transition。
-- Thread projection lookup 按源 Session 的完整记录检索，不再使用 Space 最新 500 条的截断窗口；Session 删除基于一次性 provenance 映射移除派生 Thread（长期 Space 超过 500 条的回归测试见 `test_long_lived_space_open_thread_lookup_survives_over_500_other_threads`）。
 
 ---
 
@@ -295,7 +294,7 @@ Conversation State
 → Guidance(kind / expression_action / text / source / reason)
 ```
 
-Expression Plan 已成为 Guidance 的 service-boundary 派生 read model：SHOWN 与 SILENT 都返回 `action / kind / target / source / warnings / render_as / suppression`；target 只来自 explicit frozen participant selection，清空选择会清除旧 target。它不建立第二套持久化 truth table；长期审计仍以 Guidance event + frozen Session Pack 为准。
+Expression Plan 是 Guidance 的派生展示层，不建立第二套持久化 truth table；长期审计仍以 Guidance event + frozen Session Pack 为准。
 
 ---
 
@@ -588,6 +587,30 @@ derived state view
 
 ---
 
+# 14.5 Derived Conversation State
+
+Conversation State 已有真实 runtime read model，但不是独立可写数据库真值：
+
+- Session status → PREPARE / PARTICIPATE / CONTINUE；
+- session state → current topic / user speaking / audience context / last guidance；
+- current Session Items；
+- reviewed longitudinal Open Threads。
+
+Live Session Pulse 可读取该状态。
+
+规则：
+
+```text
+derived state view
+!= Conversation Item truth
+!= Open Thread truth
+!= new persistence authority
+```
+
+这避免 Expression Planner / UI / diagnostics 各自维护一套可漂移状态。
+
+---
+
 # 15. Evaluation Boundary
 
 可由本地工程事实直接测量：
@@ -721,17 +744,7 @@ CURRENT_MAIN_CI_GATE = PASS
 
 PR #19 已合并到 main。post-merge 对象闭环由 PR #24 承接；PR #24 只包含 Open Thread Resolve / derived Conversation State / Expression Plan truth-boundary 及其测试/文档增量。它必须以自己的 final-head CI 作为合并证据。
 
-PR #19 之后，main 已继续补齐：
-
-- Conversation Beta packaged smoke；
-- Windows packaged Conversation UI evidence；
-- 独立 Conversation screenshot evidence；
-- clean-install / installed-layout release gate；
-- human-label evaluation tooling；
-- schema v7 Manual Screen Context；
-- long-lived Open Thread provenance correctness。
-
-因此当前发布层允许升级为：
+即使最终 PR 全绿并合并，也仍然：
 
 ```text
 V2_BETA_PACKAGED_ENGINEERING_EVIDENCE = TRUE

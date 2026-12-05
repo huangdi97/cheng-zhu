@@ -27,6 +27,7 @@ import {
   type SaveState,
 } from './shared'
 import SttGuideCard from './SttGuideCard'
+import LocalAsrPackCard from './LocalAsrPackCard'
 
 function clampNumberInput(value: unknown, min: number, max: number, fallback: number): number {
   const parsed = Number(value)
@@ -371,6 +372,9 @@ export default function SpeechTab() {
       )}
 
       <SttGuideCard provider={form.stt_provider} />
+
+      {/* 本地 Whisper 只在自己身上挂组件下载入口，云端 ASR 不受影响。 */}
+      {form.stt_provider === 'whisper' && <LocalAsrPackCard model={form.whisper_model} />}
 
       {/* Engine-specific config with brand color border */}
       <GradientCard className={`p-4 space-y-3 transition-all duration-200 ${brandBorder[form.stt_provider] ?? ''}`}>

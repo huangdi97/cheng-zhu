@@ -386,10 +386,12 @@ artifact (CI zip)       502.1 MB    （随以上三者一起变小）
 瘦身后的安装包 **138.9 MB**，与「askcc 140 多 M」同一个量级，且比之前小 60 MB。
 剩下的主要重量：Electron 运行时（约 90 MB 压缩）+ openblas 19.6 MB（numpy 的 BLAS）+ pdfium 7.5 MB（简历 PDF 渲染）。
 
-**能力影响（必须说清）**：精简包不再包含本地语音识别。选择「本地 whisper」时会得到明确提示
-（`services/stt/engines.py`：`本地语音识别组件未随本安装包提供（精简版）…`），
-外部流式 ASR（通用/豆包等）完全不受影响。需要本地 ASR 的人用 `--with-local-asr` 构建完整版。
-**真实音频没跑过**（本机无麦克风与授权录音材料），所以这条只到「代码路径与提示已就位」的强度。
+**能力影响（上一版的写法已被本轮取代）**：精简包不再包含本地语音识别，但用户不再「没有出路」——
+设置 → 语音 → 本地语音识别 里有一键下载安装（见 §8.6）。未安装时选「本地 whisper」会得到明确提示
+（`services/stt/engines.py`：`本地语音识别组件尚未安装。请在 设置 → 语音 → 本地语音识别 中一键下载安装…`），
+外部流式 ASR（通用/豆包等）完全不受影响。
+**真实麦克风音频仍未跑过**（本机无麦克风与授权录音材料），所以本地 ASR 这条只到「真实模型真实解码
+合成音频」的强度，不是「真人面试录音」的强度。
 
 瘦身后的完整验收（本机，全部真实执行）：
 
@@ -401,6 +403,66 @@ uninstall       Uninstall Chengzhu.exe /S  exit 0，安装目录 0 文件，用�
 installer sha256                           0a2ecba287ddbd43ac0e88724a0183d20ee3d9ce5ecc9e566b0424f86ef63973
 portable  sha256                           9d51e581196980310a9d3d7dcc70c7863209a9f809adb5e4e0dc2469a95df73f
 ```
+
+### 8.6 本地语音识别：设置里一键下载安装（本轮新增，本机真实跑通）
+
+**需求**：安装包继续精简（不带本地 ASR），但用户能在设置里一键把本地语音识别下载安装到合适位置。
+
+**做法**：一键下载的不是我们托管的压缩包，而是 **PyPI 上固定版本的官方 wheel 清单**（24 个，
+91,268,293 字节 = 91.3 MB），版本与本机验证用的 `build/sidecar-venv` 一致（cp313/win_amd64）。
+清单在 `backend/services/stt/asr_pack_manifest.py`，由 `scripts/gen_asr_pack_manifest.py` 从 pip 的
+解析报告生成（URL/大小/SHA256 全部来自 PyPI 元数据，不手写、不在运行时猜）。
+安装落到 `<用户数据>/cache/asr-pack/v1/site-packages`（即 `%APPDATA%\Chengzhu\cache\...`），
+模型落到同级的 `models/`；随后该目录插入 `sys.path[0]`，并对每个含 DLL/.pyd 的目录
+`os.add_dll_directory`。决策与取舍见 `docs/architecture/LOCAL_ASR_PACK_DECISION.md`。
+
+**入口**：设置 → 语音 →（本地 whisper）`LocalAsrPackCard.tsx`：显示大小 → 一键安装 → 按阶段显示进度
+（`正在下载组件 x/24`、`正在下载 base 语音模型`）→ 完成显示已安装 + 卸载按钮；失败显示后端错误 + 重试。
+后端三个路由：`GET /api/stt/local-pack`、`POST /api/stt/local-pack/install`、`POST .../uninstall`。
+
+**本机真实验证（不是模拟）**：
+
+```
+下载安装（scripts/verify_asr_pack.py --stage install）
+  24 wheels / 91.3 MB 全部下载并逐个校验 size+SHA256      最终 state=ready
+  整包耗时 295.0 s（其中 tiny 模型 75 MB 从 HF 拉取约 52 s，1.55 MB/s）
+  installed=True importable=True files=24 bytes=91268293
+  faster_whisper -> ...\cache\asr-pack\v1\site-packages\faster_whisper\__init__.py   （确实来自 pack）
+包内自足性（干净 sys.path，scripts/verify_asr_pack.py --stage imports）
+  ok faster_whisper 1.2.1      ok ctranslate2 4.9.2    ok onnxruntime 1.32.0
+  ok tokenizers 0.23.3         ok av 19.0.2            ok numpy 2.5.5
+  真实解码 1.00 s 音频（含 VAD/onnxruntime）成功，models 目录为 HF 标准 cache 布局
+路由接线（FastAPI TestClient，真实 lifespan）
+  GET /api/stt/local-pack -> 200，字段齐全；bundled 构建下 install/uninstall -> 400 且文案明确
+```
+
+**过程中发现并修掉的三个真缺陷**（都不是「测试变绿」式修补）：
+
+1. **持锁调 `status()` 死锁**：重复点安装时 `start_install` 在 `_state_lock` 内返回 `status()`，
+   而 `status()` 又要拿同一把锁 → API 线程永久卡住。测试 `test_start_install_is_single_flight` 直接复现。
+2. **装完包后 `bundled()` 误判为 True**：它原来是「能不能 import」，装了包当然能 import，
+   于是卡片消失、卸载接口返回「该组件来自安装包」。改成「看模块来源是否在 pack 目录内、且只探测一次」，
+   补测试 `test_installed_pack_is_installable_not_bundled`。
+3. **瞬时断线毁掉整次安装**：本机第一次真实跑就撞上
+   `SSL: UNEXPECTED_EOF_WHILE_READING`（第 3 个 wheel），整包直接失败。改为单文件 3 次重试
+   （退避 2 s/4 s），并补 `test_transient_failure_is_retried` / `test_persistent_failure_reports_error`。
+
+**顺带修掉一个与瘦身相关的回归**：精简包不再携带 cuBLAS/cuDNN，而 `_best_device()` 只要检测到
+显卡就返回 `cuda`。本机实测 `WhisperModel(device="cuda")` 在只有 pack 的环境里直接抛
+`RuntimeError: Library cublas64_12.dll is not found`，而模型构造原本不在任何回退保护内——
+**有 N 卡的用户会加载失败**。已改为「构造失败且属于 CUDA 类错误 → 回退 CPU int8」，
+并补 `test_whisper_cuda_load_failure_falls_back_to_cpu` / `test_whisper_load_error_is_not_hidden`。
+
+**测试**：`backend/tests/test_asr_pack.py` 17 项（本地 HTTP 服务器喂假 wheel，不联网；覆盖 SHA256/大小
+不符拒绝、zip 逃逸拒绝、`.data/purelib` 归位、失败保留旧包、staging 清理、幂等、卸载、进度上报、
+断线重试），`backend/tests/test_stt_whisper_cpu_fallback.py` +2；
+前端 `LocalAsrPackCard.test.tsx` 6 项。全量：backend **1558 passed**（0 failed），前端 `tsc -b` 通过、vitest **437 passed**。
+
+**未执行（不得视为通过）**：真实麦克风/真人录音（无设备与授权素材）；旧版本升级到本版本的升级路径安装
+（本机无旧安装包）；**本机没有重新构建安装包**——本轮改动落在 backend（新的 pack 模块与路由）与
+frontend（设置面板），sidecar 必须重新编译后才进入安装包，§8.5 的 138.9 MB / 体积数字仍成立，
+但那份已交付的 exe 不含此功能，需要 CI 重新打包；
+「应用正在运行时替换组件」只按代码路径处理（会提示退出后重试），未实测文件占用场景。
 
 ## 9. 仍未执行项（不得视为通过）
 

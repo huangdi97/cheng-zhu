@@ -75,7 +75,7 @@ export default function GoalPrepare({ goal, reload }: { goal: GoalDetail; reload
   return (
     <div className="grid gap-x-6 lg:grid-cols-[1.3fr_1fr]">
       <div>
-        <Section title="下一步"><NextFocusList goalId={goal.id} items={data.next_focus} onChanged={reload} /></Section>
+        <Section title="下一步重点"><NextFocusList goalId={goal.id} items={data.next_focus} onChanged={reload} /></Section>
         {!data.has_jd ? (
           <Section title="补充 JD">
             <Field label="JD 只属于这个目标；补充后会生成准备缺口和可能追问。">
@@ -99,7 +99,7 @@ export default function GoalPrepare({ goal, reload }: { goal: GoalDetail; reload
             </ul>
           ) : <EmptyState title={data.has_jd ? '没有发现明显缺口' : '补充 JD 后显示'} />}
         </Section>
-        <Section title="可能被深挖">
+        <Section title="最可能被深挖的经历">
           {data.attack_surface.length ? (
             <ul className="space-y-2">
               {data.attack_surface.map((a) => (
@@ -117,7 +117,7 @@ export default function GoalPrepare({ goal, reload }: { goal: GoalDetail; reload
         </Section>
       </div>
       <div>
-        <Section title="能力与故事">
+        <Section title="技能与故事">
           <div className="flex flex-wrap gap-1.5">
             {data.stories.coverage.categories.map((c) => (
               <StatusBadge key={c.key} tone={c.story_ids.length ? 'ok' : 'muted'}>{c.label}</StatusBadge>
@@ -152,12 +152,12 @@ export default function GoalPrepare({ goal, reload }: { goal: GoalDetail; reload
             </ul>
           ) : <EmptyState title="还没有项目资料" action={<SecondaryButton onClick={() => navigate(paths.library('materials'))}>添加资料</SecondaryButton>} />}
         </Section>
-        <Section title="速记（本场可用）">
+        <Section title="速记（带入本场）">
           <QuickNotesPanel goalId={goal.id} context="goal" compact selectedIds={noteIds}
             onSelectionChange={(ids) => { setNoteIds(ids); void productApi.patchGoal(goal.id, { selected_quick_note_ids: ids }).then(() => void reloadPrep()) }} />
         </Section>
-        <Section title="本场材料预览">
-          <p className="text-[11px] text-text-muted">上场检查时会冻结这一场要用的内容。只有「就绪」的资料会进入；速记只是「你的提醒」，不是证据。</p>
+        <Section title="本场上下文预览（InterviewPack）">
+          <p className="text-[11px] text-text-muted">点击「上场」后会在上场检查中冻结。只有「就绪」的资料会进入；速记以「你的提醒」身份进入，不是证据。</p>
           <ul className="mt-1.5 space-y-1 text-xs">
             <li>速记：{data.pack_preview.quick_notes.length ? data.pack_preview.quick_notes.map((n) => n.title || n.content.slice(0, 12)).join('、') : '未选择（默认带上置顶速记）'}</li>
             <li>资料：{data.pack_preview.materials.length ? data.pack_preview.materials.map((m) => m.title).join('、') : '未选择'}</li>

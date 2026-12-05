@@ -74,7 +74,7 @@ export default function HomePage() {
       ) : null}
 
       {goalId ? (
-        <Section title={`下一步 · ${data.focus_goal?.title ?? ''}`}>
+        <Section title={`下一步重点 · ${data.focus_goal?.title ?? ''}`}>
           <NextFocusList goalId={goalId} items={data.next_focus} onChanged={reload} />
         </Section>
       ) : null}

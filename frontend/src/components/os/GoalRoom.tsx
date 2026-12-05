@@ -20,11 +20,19 @@ const OFFER_STATES: Array<[string, string]> = [
   ['NONE', '暂无'], ['PENDING', '等待结果'], ['RECEIVED', '已收到'], ['NEGOTIATING', '谈判中'], ['ACCEPTED', '已接受'], ['DECLINED', '已拒绝'],
 ]
 
-const GOAL_STATUS_LABELS: Record<string, string> = {
-  ACTIVE: '进行中',
-  PAUSED: '已暂停',
-  COMPLETED: '已结束',
-  ARCHIVED: '已归档',
+const ROUND_LABELS: Record<string, string> = {
+  TECHNICAL: '技术面',
+  PROJECT_DEEP_DIVE: '项目深挖',
+  SYSTEM_DESIGN: '系统设计',
+  HIRING_MANAGER: 'Hiring Manager',
+  HR: 'HR',
+  BEHAVIORAL: '行为面',
+  PRODUCT_CASE: '产品 / Case',
+}
+
+function roundLabel(value?: string | null) {
+  if (!value) return ''
+  return ROUND_LABELS[value] ?? value
 }
 
 export default function GoalRoom({ goalId, tab }: { goalId: string; tab: GoalTab }) {
@@ -40,7 +48,7 @@ export default function GoalRoom({ goalId, tab }: { goalId: string; tab: GoalTab
   if (error) return <Page><ErrorState message={error} onRetry={reload} extra={<SecondaryButton onClick={() => navigate(paths.goals())}>返回目标列表</SecondaryButton>} /></Page>
   if (!goal) return null
 
-  const nextLine = goal.next_interview_at ? `${formatInterviewRound(goal.interview_round) || '下一轮'} · ${formatWhen(goal.next_interview_at)}` : (goal.stage || '还没有安排下一轮')
+  const nextLine = goal.next_interview_at ? `${roundLabel(goal.interview_round) || '下一轮'} · ${formatWhen(goal.next_interview_at)}` : (goal.stage || '还没有安排下一轮')
   const setStatus = (status: string) => void productApi.patchGoal(goal.id, { status } as never).then(reload)
 
   return (
@@ -71,10 +79,8 @@ export default function GoalRoom({ goalId, tab }: { goalId: string; tab: GoalTab
           ]} />
         </div>
       </header>
-      <div className="pt-1">
-        <Tabs<GoalTab> label="目标视图" value={tab} onChange={(t) => navigate(paths.goal(goal.id, t), { replace: true })}
-          tabs={[['overview', '概览'], ['prepare', '准备'], ['interviews', '会话', goal.interviews.filter((i) => i.status === 'UPCOMING').length]]} />
-      </div>
+      <Tabs<GoalTab> label="目标视图" value={tab} onChange={(t) => navigate(paths.goal(goal.id, t), { replace: true })}
+        tabs={[['overview', '概览'], ['prepare', '准备'], ['interviews', '面试', goal.interviews.filter((i) => i.status === 'UPCOMING').length], ['offer', '录用']]} />
       <div className="pt-3">
         {tab === 'overview' ? <Overview goal={goal} reload={reload} /> : null}
         {tab === 'prepare' ? <GoalPrepare goal={goal} reload={reload} /> : null}
@@ -94,7 +100,7 @@ function Overview({ goal, reload }: { goal: GoalDetail; reload: () => void }) {
   return (
     <div className="grid gap-x-6 md:grid-cols-[1.4fr_1fr]">
       <div>
-        <Section title="下一步">
+        <Section title="下一步重点">
           <NextFocusList goalId={goal.id} items={goal.next_focus} onChanged={reload} />
         </Section>
         <Section title="最近的会话" action={<SecondaryButton onClick={() => navigate(paths.goal(goal.id, 'interviews'))}>全部</SecondaryButton>}>
@@ -111,13 +117,13 @@ function Overview({ goal, reload }: { goal: GoalDetail; reload: () => void }) {
         <Section title="下一场">
           {upcoming.length ? (
             <ul className="space-y-1 text-sm">
-              {upcoming.slice(0, 2).map((i) => <li key={i.id} className="text-text-primary">{formatInterviewRound(i.round) || '面试'} · <span className="text-text-secondary">{formatWhen(i.scheduled_at) || '时间待定'}</span></li>)}
+              {upcoming.slice(0, 2).map((i) => <li key={i.id} className="text-text-primary">{roundLabel(i.round) || '面试'} · <span className="text-text-secondary">{formatWhen(i.scheduled_at) || '时间待定'}</span></li>)}
             </ul>
           ) : (
             <SecondaryButton onClick={() => navigate(paths.goal(goal.id, 'interviews'))}>安排下一轮</SecondaryButton>
           )}
         </Section>
-        <Section title="目标简介">
+        <Section title="已知信息">
           <dl className="space-y-1.5 text-xs">
             <div><dt className="inline text-text-muted">岗位：</dt><dd className="inline text-text-primary">{goal.role || '未填写'}</dd></div>
             <div><dt className="inline text-text-muted">阶段：</dt><dd className="inline text-text-primary">{goal.stage || '未记录'}</dd></div>
@@ -220,7 +226,7 @@ function Interviews({ goal, reload }: { goal: GoalDetail; reload: () => void }) 
         <ul className="space-y-1.5">
           {goal.interviews.filter((i) => i.status === 'UPCOMING').map((i) => (
             <li key={i.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-bg-hover/50 px-3 py-2">
-              <span className="text-sm text-text-primary">{formatInterviewRound(i.round) || '面试'} · <span className="text-text-secondary">{formatWhen(i.scheduled_at) || '时间待定'}</span></span>
+              <span className="text-sm text-text-primary">{roundLabel(i.round) || '面试'} · <span className="text-text-secondary">{formatWhen(i.scheduled_at) || '时间待定'}</span></span>
               <span className="flex items-center gap-1">
                 <SecondaryButton onClick={() => goLive(goal.id)}>上场检查</SecondaryButton>
                 <ActionMenu label="轮次操作" actions={[

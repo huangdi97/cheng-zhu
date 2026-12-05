@@ -1131,18 +1131,15 @@ export default function ConversationSpacePage({ spaceId, tab }: { spaceId: strin
                   <span>STT {preflight.pack_preview.processing_runtime.data_path.stt}</span>
                   <span>Inference {preflight.pack_preview.processing_runtime.data_path.inference}</span>
                   <span>Write-back {preflight.pack_preview.processing_runtime.data_path.writeback}</span>
-                  <span>Screen {preflight.pack_preview.screen_runtime.mode} / {preflight.pack_preview.screen_runtime.route}</span>
-                  <span>Vision {preflight.pack_preview.screen_runtime.model_id || preflight.pack_preview.screen_runtime.model_name || '—'}</span>
+                  <span>Screen {preflight.pack_preview.screen_runtime.mode === 'MANUAL' ? `${preflight.pack_preview.screen_runtime.route} · ${preflight.pack_preview.screen_runtime.fingerprint.slice(0, 8)}` : preflight.pack_preview.screen_runtime.mode}</span>
+                  <span>Share Privacy {preflight.pack_preview.share_privacy_runtime.requested === 'PRIVATE_OVERLAY' ? 'verify at start' : 'off'}</span>
+                  <span>Connectors {preflight.pack_preview.connector_runtime.grants.length}/{preflight.pack_preview.connector_runtime.requested.length}</span>
+                  <span>Raw image {preflight.pack_preview.screen_runtime.raw_image_persisted ? 'stored' : 'not stored'}</span>
                 </div>
                 {preflight.pack_preview.connector_runtime.grants.length ? <div className="mt-3">
                   <div className="text-[10px] font-semibold uppercase tracking-wide text-text-muted">Frozen connector grants</div>
-                  <div className="mt-1 space-y-1">{preflight.pack_preview.connector_runtime.grants.map((grant) => <div key={`${grant.connection_id}:${grant.capability}`} className="text-[11px] text-text-secondary">• {grant.capability} · {grant.provider_id}{grant.account_hint ? ` · ${grant.account_hint}` : ''} · connection {grant.connection_id.slice(0, 8)}</div>)}</div>
-                  <p className="mt-1 text-[10px] text-text-muted">这是 exact read grant + exact connection；不会顺带允许 email/task/issue write execution。</p>
-                </div> : null}
-                {preflight.pack_preview.connector_snapshots.length ? <div className="mt-3">
-                  <div className="text-[10px] font-semibold uppercase tracking-wide text-text-muted">Frozen external snapshots · reference only</div>
-                  <div className="mt-1 space-y-1">{preflight.pack_preview.connector_snapshots.map((snapshot) => <div key={snapshot.id} className="text-[11px] text-text-secondary">• {snapshot.title || snapshot.external_id} · {snapshot.external_kind} · {snapshot.capability} · hash {snapshot.content_hash.slice(0, 8)}</div>)}</div>
-                  <p className="mt-1 text-[10px] text-text-muted">External snapshot 永远是 REFERENCE_SOURCE，不会因为来自 Google / Microsoft / GitHub 就自动升级成 Decision / Commitment truth。</p>
+                  <div className="mt-1 space-y-1">{preflight.pack_preview.connector_runtime.grants.map((grant) => <div key={grant.capability} className="text-[11px] text-text-secondary">• {grant.capability} · {grant.provider_id}{grant.account_label ? ` · ${grant.account_label}` : ''}</div>)}</div>
+                  <p className="mt-1 text-[10px] text-text-muted">这里只是 read capability grant；不会顺带允许 email/task/issue write execution。</p>
                 </div> : null}
                 {preflight.pack_preview.sources.length ? <div className="mt-3">
                   <div className="text-[10px] font-semibold uppercase tracking-wide text-text-muted">Frozen sources</div>

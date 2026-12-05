@@ -471,76 +471,9 @@ export interface ConversationResolvedAiBehavior {
   engine: string
 }
 
-export interface ConversationConnectorCatalogItem {
-  provider_id: string
-  label: string
-  capabilities: string[]
-  read_capabilities: string[]
-  write_capabilities: string[]
-  external_kinds: string[]
-  provider_scopes: Record<string, string>
-  sync: string
-  adapter_available: boolean
-  adapter_capabilities: string[]
-}
-
-export interface ConversationConnectorConnection {
-  id: string
-  provider_id: string
-  display_name: string
-  status: 'DISCONNECTED' | 'CONNECTED' | 'ERROR' | 'REVOKED' | string
-  auth_mode: string
-  granted_capabilities: string[]
-  provider_scopes: string[]
-  account_hint: string
-  sync_cursor: string
-  sync_cursors: Record<string, string>
-  last_sync_at: number | null
-  last_error: string
-  created_at: number
-  updated_at: number
-  credential_ref_present: boolean
-  adapter_available: boolean
-}
-
-export interface ConversationConnectorSnapshot {
-  id: string
-  connection_id: string
-  space_id: string
-  capability: string
-  external_kind: string
-  external_id: string
-  title: string
-  excerpt: string
-  content_hash: string
-  source_url: string
-  occurred_at: number | null
-  visibility: string
-  metadata: Record<string, unknown>
-  provider_id?: string
-  created_at: number
-}
-
-export interface ConversationExternalExecution {
-  id: string
-  draft_action_id: string
-  connection_id: string
-  capability: string
-  operation: string
-  target: string
-  idempotency_key: string
-  status: 'PENDING' | 'EXECUTING' | 'SUCCEEDED' | 'FAILED' | 'UNKNOWN_OUTCOME' | 'BLOCKED' | 'CANCELLED' | string
-  request: Record<string, unknown>
-  response: Record<string, unknown>
-  error: string
-  created_at: number
-  updated_at: number
-  executed_at: number | null
-}
-
 export interface ConversationConnectorRuntime {
   requested: string[]
-  grants: Array<{ capability: string; provider_id: string; connection_id: string; account_hint: string }>
+  grants: Array<{ capability: string; provider_id: string; account_label: string }>
   blocked: Array<{ capability: string; reason: string }>
   ok: boolean
   providers: Array<{ provider_id: string; capabilities: string[]; health: string; account_label: string }>
@@ -568,6 +501,7 @@ export interface ConversationPreflight {
   resolved_ai_behavior: ConversationResolvedAiBehavior
   processing_runtime: ConversationProcessingRuntime
   screen_runtime: ConversationScreenRuntime
+  connector_runtime: ConversationConnectorRuntime
   share_privacy_runtime: ConversationSharePrivacyRuntime
   connector_runtime: {
     requested: string[]
@@ -601,6 +535,7 @@ export interface ConversationPreflight {
     resolved_ai_behavior: ConversationResolvedAiBehavior
     processing_runtime: ConversationProcessingRuntime
     screen_runtime: ConversationScreenRuntime
+    connector_runtime: ConversationConnectorRuntime
     share_privacy_runtime: ConversationSharePrivacyRuntime
     connector_runtime: {
       requested: string[]
@@ -846,6 +781,8 @@ export interface ConversationSessionContext {
   resolved_ai_behavior: ConversationResolvedAiBehavior
   processing_runtime: Partial<ConversationProcessingRuntime>
   screen_runtime: Partial<ConversationScreenRuntime>
+  connector_runtime: Partial<ConversationConnectorRuntime>
+  share_privacy_runtime: Partial<ConversationSharePrivacyRuntime>
   policy: ConversationSessionPolicy
   pack_digest: string
 }

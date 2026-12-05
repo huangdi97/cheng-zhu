@@ -5,7 +5,7 @@ import threading
 
 import pytest
 
-from services.product import conversation_capture, conversation_connectors, conversation_integrations, conversation_screen, conversations, materials
+from services.product import conversation_capture, conversation_connectors, conversation_screen, conversations, materials
 from services.storage import product as store
 
 
@@ -1180,8 +1180,13 @@ def test_connector_permission_remains_a_real_preflight_blocker(product_env):
 
 
 def test_registered_read_connector_is_granted_frozen_and_visible_in_live_context(product_env):
-    connection = _connect_calendar_read_adapter("Work Calendar")
+    conversation_connectors.clear_registry()
     try:
+        conversation_connectors.register_provider(
+            "calendar-local",
+            ["calendar.read"],
+            account_label="Work Calendar",
+        )
         space = conversations.create_space("Connector Grant", "PROJECT_SYNC")
         session = conversations.create_session(
             space["id"],
@@ -1193,24 +1198,23 @@ def test_registered_read_connector_is_granted_frozen_and_visible_in_live_context
         assert check["connector_runtime"]["ok"] is True
         assert check["connector_runtime"]["grants"] == [{
             "capability": "calendar.read",
-            "provider_id": "MCP",
-            "connection_id": connection["id"],
-            "account_hint": "Work Calendar",
+            "provider_id": "calendar-local",
+            "account_label": "Work Calendar",
         }]
 
         started = conversations.start_session(session["id"])
         frozen = started["pack"]["payload"]["connector_runtime"]
-        assert frozen["grants"][0]["provider_id"] == "MCP"
-        assert frozen["grants"][0]["connection_id"] == connection["id"]
+        assert frozen["grants"][0]["provider_id"] == "calendar-local"
         live = conversations.session_context(session["id"])
         assert live["connector_runtime"]["grants"][0]["capability"] == "calendar.read"
     finally:
-        conversation_integrations.clear_adapters_for_tests()
+        conversation_connectors.clear_registry()
 
 
-def test_connector_connection_change_after_preflight_invalidates_context_fingerprint(product_env):
-    connection = _connect_calendar_read_adapter("Calendar A")
+def test_connector_registry_change_after_preflight_invalidates_context_fingerprint(product_env):
+    conversation_connectors.clear_registry()
     try:
+        conversation_connectors.register_provider("calendar-a", ["calendar.read"])
         space = conversations.create_space("Connector Drift", "PROJECT_SYNC")
         session = conversations.create_session(
             space["id"],
@@ -1220,15 +1224,12 @@ def test_connector_connection_change_after_preflight_invalidates_context_fingerp
         first = conversations.preflight(session["id"])
         assert first["blockers"] == []
 
-        store.update(
-            "conversation_connector_connection",
-            connection["id"],
-            {"account_hint": "Calendar B", "updated_at": store.now()},
-        )
+        conversation_connectors.clear_registry()
+        conversation_connectors.register_provider("calendar-b", ["calendar.read"])
         with pytest.raises(ValueError, match="上下文自上次 Preflight 后已变化"):
             conversations.start_session(session["id"])
     finally:
-        conversation_integrations.clear_adapters_for_tests()
+        conversation_connectors.clear_registry()
 
 
 def test_session_connector_permissions_cannot_grant_write_execution(product_env):

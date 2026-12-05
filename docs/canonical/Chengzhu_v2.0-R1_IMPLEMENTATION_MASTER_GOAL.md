@@ -949,10 +949,11 @@ PR #19 后，以下已经进入 main，不再列为未来项：
 4. 只有真实证据满足门槛后，才决定是否进入 stable v2 发布门禁；
 5. 根据真实使用再决定六类 Profile 的专属行为优化优先级；
 6. 外部依赖按独立能力推进：
-   - provider-specific Calendar / Docs / Mail / project-tracker adapters 与账户授权；
-   - real-provider email/task/issue/decision-log execution evidence；
+   - Calendar / Docs / Mail / project-tracker read connectors：必须遵循 [Connector Capability Contract](Chengzhu_v2.0-R1_CONNECTOR_CAPABILITY_CONTRACT.md)，默认空 registry / fail-closed；
+   - actual external email/task/issue/decision-log execution：必须走 reviewed DraftAction → explicit target/provider → capability re-check → execute → audit；
    - participant automatic chat notice / watermark；
    - Organization / shared team truth registry；
    - code signing、macOS signing/notarization 等发布治理。
+7. stable v2 不再使用“感觉可以了”作为升级条件：真实 pilot + human-label 指标先通过 [Stable Promotion Evidence Gate](Chengzhu_v2.0-R1_STABLE_PROMOTION_GATE.md)，再进入独立 release review；PASS 不等于 PMF。
 
 后四类不是“源码里再补几个字段就能完成”的缺口，而是需要真实 runtime、外部权限或真实用户证据才能合法升级状态。

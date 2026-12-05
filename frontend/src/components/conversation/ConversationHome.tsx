@@ -1,5 +1,4 @@
-import { Bell, BellOff, Clock3, Play, Plus } from 'lucide-react'
-import { useState } from 'react'
+import { ArrowRight, MessageSquareText, Plus, Clock3, CircleHelp, CheckCircle2, Play, Bell, BellOff } from 'lucide-react'
 import { conversationApi } from '@/lib/conversationApi'
 import { navigate, paths } from '@/lib/router'
 import { EmptyState, ErrorState, Loading, Page, PageHeader, PrimaryButton, SecondaryButton, formatWhen, useAsync } from '@/components/os/ui'
@@ -21,7 +20,6 @@ export default function ConversationHome() {
     try { return window.localStorage.getItem('chengzhu-conversation-reminders') === '1' }
     catch { return false }
   })
-
   const toggleReminders = () => {
     if (!reminderSupported) return
     const next = !remindersEnabled
@@ -29,7 +27,6 @@ export default function ConversationHome() {
     try { window.localStorage.setItem('chengzhu-conversation-reminders', next ? '1' : '0') } catch { /* storage unavailable */ }
     window.dispatchEvent(new Event('chengzhu-conversation-reminders-changed'))
   }
-
   const startAdhoc = async () => {
     setStarting(true); setStartError('')
     try {
@@ -65,17 +62,13 @@ export default function ConversationHome() {
       <PageHeader
         eyebrow="Personal Conversation Intelligence"
         title="对话"
-        subtitle="把上一场留下的事实、承诺和决策带进下一场；不是把每次谈话都做成一份会议纪要。"
+        subtitle="不是会议纪要。把过去真正发生过的事带进下一场对话，并在值得开口时提醒你。"
         actions={<div className="flex flex-wrap gap-2">
           <SecondaryButton disabled={!reminderSupported} onClick={toggleReminders} icon={remindersEnabled ? <Bell className="h-3.5 w-3.5" /> : <BellOff className="h-3.5 w-3.5" />}>
-            {reminderSupported ? (remindersEnabled ? '提醒已开' : '开启提醒') : '提醒仅桌面端'}
+            {reminderSupported ? (remindersEnabled ? '桌面提醒已开' : '开启桌面提醒') : '桌面提醒仅桌面端'}
           </SecondaryButton>
-          <SecondaryButton disabled={starting} onClick={startAdhoc} icon={<Play className="h-3.5 w-3.5" />}>
-            {starting ? '启动中…' : '开始临时会话'}
-          </SecondaryButton>
-          <PrimaryButton onClick={() => navigate(paths.conversationSpaces(undefined, { new: '1' }))} icon={<Plus className="h-3.5 w-3.5" />}>
-            新建对话空间
-          </PrimaryButton>
+          <SecondaryButton disabled={starting} onClick={startAdhoc} icon={<Play className="h-3.5 w-3.5" />}>{starting ? '启动中…' : '开始临时会话'}</SecondaryButton>
+          <PrimaryButton onClick={() => navigate(paths.conversationSpaces(undefined, { new: '1' }))} icon={<Plus className="h-3.5 w-3.5" />}>新建对话空间</PrimaryButton>
         </div>}
       />
 
@@ -88,25 +81,65 @@ export default function ConversationHome() {
           action={<PrimaryButton onClick={() => navigate(paths.conversationSpaces(undefined, { new: '1' }))}>创建第一个空间</PrimaryButton>}
         />
       ) : (
-        <div className="space-y-6">
-          <section aria-labelledby="conversation-next-heading" className="border-y border-bg-tertiary/70 py-4">
-            <div className="grid gap-5 lg:grid-cols-[minmax(0,1.35fr)_minmax(260px,0.65fr)]">
-              <div>
-                <p className="text-[10px] font-semibold tracking-[0.14em] text-text-muted">NEXT CONVERSATION</p>
-                <h2 id="conversation-next-heading" className="mt-1 text-base font-semibold text-text-primary">下一场</h2>
-                {data.next_session ? (
-                  <button type="button" onClick={() => navigate(paths.conversationSpace(data.next_session!.space_id, 'prepare'))}
-                    className="mt-3 flex w-full items-start gap-3 text-left group">
-                    <Clock3 className="mt-0.5 h-4 w-4 flex-shrink-0 text-accent-blue" aria-hidden />
-                    <span className="min-w-0">
-                      <span className="block text-lg font-semibold text-text-primary group-hover:underline group-hover:underline-offset-4">{data.next_session.title}</span>
-                      <span className="mt-1 block text-xs text-text-secondary">{formatWhen(data.next_session.scheduled_at)} · 进入准备</span>
-                      <span className="mt-1 block text-[11px] text-text-muted">帮助方式：{MODE_LABEL[data.next_session.assistance_mode] ?? data.next_session.assistance_mode}</span>
-                    </span>
-                  </button>
-                ) : (
-                  <p className="mt-3 text-sm text-text-secondary">还没有已安排的下一场。可以从任一空间开始临时会话。</p>
-                )}
+        <>
+          <Section title="下一场">
+            {reminderSupported ? <p className="mb-2 text-[11px] text-text-muted">{remindersEnabled ? '本地桌面提醒已开启：默认提前 10 分钟；系统通知不显示会话标题。' : '桌面提醒默认关闭；开启后只使用成竹内已排期 Session，不读取外部 Calendar。'}</p> : null}
+            {data.next_session ? (
+              <button type="button" onClick={() => navigate(paths.conversationSpace(data.next_session!.space_id, 'prepare'))}
+                className="w-full text-left rounded-2xl border border-bg-tertiary bg-bg-secondary/40 p-4 hover:bg-bg-hover/40 transition-colors">
+                <div className="flex items-center gap-2">
+                  <Clock3 className="h-4 w-4 text-accent-blue" />
+                  <span className="font-medium text-text-primary">{data.next_session.title}</span>
+                  <StatusBadge tone="info">{data.next_session.assistance_mode}</StatusBadge>
+                </div>
+                <div className="mt-1 text-xs text-text-muted">{formatWhen(data.next_session.scheduled_at)} · 点击准备下一场</div>
+              </button>
+            ) : <p className="text-xs text-text-muted">没有已安排的下一场；可以从任一 Space 开始临时会话。</p>}
+          </Section>
+
+          <Section title="Next Focus">
+            {data.next_focus ? (
+              <button type="button" onClick={() => navigate(paths.conversationSpace(data.next_focus!.space_id, 'overview'))}
+                className="group flex w-full items-center justify-between rounded-xl px-2 py-2 text-left hover:bg-bg-hover/50">
+                <div>
+                  <div className="text-sm font-medium text-text-primary">{data.next_focus.title}</div>
+                  <div className="mt-0.5 text-[11px] text-text-muted">{data.next_focus.kind}</div>
+                </div>
+                <ArrowRight className="h-4 w-4 text-text-muted group-hover:text-text-primary" />
+              </button>
+            ) : <p className="text-xs text-text-muted">当前没有需要优先处理的开放事项。</p>}
+          </Section>
+
+          <div className="grid gap-4 md:grid-cols-2">
+            <Section title="我欠的">
+              {data.owed_by_me.length ? data.owed_by_me.map((item) => (
+                <div key={item.id} className="flex items-start gap-2 py-1.5">
+                  <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 text-status-inferred" />
+                  <div className="min-w-0">
+                    <p className="text-xs text-text-primary">{item.title}</p>
+                    <p className="text-[11px] text-text-muted">{item.due_at || '未设截止时间'} · {item.state}</p>
+                  </div>
+                </div>
+              )) : <p className="text-xs text-text-muted">目前没有由你确认的未完成承诺。</p>}
+            </Section>
+            <Section title="等待 / 未解决">
+              {data.open_questions.length ? data.open_questions.map((item) => (
+                <div key={item.id} className="flex items-start gap-2 py-1.5">
+                  <CircleHelp className="mt-0.5 h-3.5 w-3.5 text-accent-blue" />
+                  <div>
+                    <p className="text-xs text-text-primary">{item.title}</p>
+                    <p className="text-[11px] text-text-muted">{item.review_status === 'AI_EXTRACTED' ? '待确认' : item.state}</p>
+                  </div>
+                </div>
+              )) : <p className="text-xs text-text-muted">没有开放问题。</p>}
+            </Section>
+          </div>
+
+          <Section title="最近变化" action={<SecondaryButton onClick={() => navigate(paths.conversationSpaces())}>查看全部空间</SecondaryButton>}>
+            {data.recent_change ? (
+              <div className="rounded-xl border border-bg-tertiary/70 px-3 py-2">
+                <div className="flex items-center gap-2"><MessageSquareText className="h-4 w-4 text-accent-blue" /><span className="text-sm text-text-primary">{data.recent_change.title}</span></div>
+                <p className="mt-1 text-[11px] text-text-muted">{data.recent_change.type} · {data.recent_change.state} · {data.recent_change.review_status}</p>
               </div>
 
               <div className="lg:border-l lg:border-bg-tertiary/70 lg:pl-6">

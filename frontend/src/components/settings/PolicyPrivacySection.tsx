@@ -4,7 +4,6 @@ import { useInterviewStore } from '@/stores/configStore'
 import { updateConfigAndRefresh } from '@/lib/configSync'
 import { Field, Section } from './shared'
 import { COACH_LAN_COPY, LOCAL_DATA_COPY, SHARE_PRIVACY_COPY } from '@/lib/privacyCopy'
-import ExposureCheck from './ExposureCheck'
 
 declare const __APP_VERSION__: string
 
@@ -22,9 +21,6 @@ const HUMAN_OPTIONS: Array<[string, string]> = [
   ['HUMAN_FORBIDDEN', '禁止'],
   ['HUMAN_ALLOWED', '允许（需面试方明确允许外部协助）'],
 ]
-
-export const SHARE_PRIVACY_COPY =
-  '用于减少成竹中的私人资料意外出现在受支持的屏幕共享或录制路径中。不同系统和捕获方式行为不同，这不是安全或“不可检测”保证。'
 
 export default function PolicyPrivacySection({ mode = 'full' }: { mode?: 'full' | 'about' }) {
   const config = useInterviewStore((s) => s.config)
@@ -63,7 +59,6 @@ export default function PolicyPrivacySection({ mode = 'full' }: { mode?: 'full' 
             {COACH_LAN_COPY}
           </p>
         </div>
-        <ExposureCheck />
         <div className="flex items-center justify-between gap-3">
           <div>
             <p className="text-xs font-medium text-text-secondary">正式场次的语速 / cue 采纳分析</p>

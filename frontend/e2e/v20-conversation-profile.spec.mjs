@@ -593,9 +593,14 @@ test.describe('v2.0 Conversation Profile', () => {
     await page.getByTestId('conversation-end-session').click()
     await expect(page.getByText('这场之后')).toBeVisible()
     await expect(page.getByText('Next Focus · rollback owner 还没有明确')).toBeVisible()
-    await expect(page.getByTestId('session-dogfood-feedback')).toBeVisible()
-    await page.getByRole('button', { name: '愿意继续用这个 Space' }).click()
-    await expect(page.getByText('已本地记录 · WOULD_REUSE_SPACE')).toBeVisible()
+    const debrief = page.getByTestId('conversation-post-session-debrief')
+    await expect(debrief).toBeVisible()
+    await expect(debrief.getByText('这场刚结束，先留 20 秒反馈')).toBeVisible()
+    await expect(debrief.getByText('会后快速回顾')).toBeVisible()
+    await expect(debrief.getByText('LOCAL ONLY')).toBeVisible()
+    await expect(debrief.getByText('NO TELEMETRY')).toBeVisible()
+    await expect(debrief.getByRole('button', { name: '准确', exact: true })).toBeVisible()
+    await expect(debrief.getByRole('button', { name: '愿意', exact: true })).toBeVisible()
   })
 
   test('Manual Ask is source-aware and user speaking produces SILENT', async ({ context, page }) => {

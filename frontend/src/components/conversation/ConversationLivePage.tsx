@@ -5,6 +5,9 @@ import { conversationApi } from '@/lib/conversationApi'
 import type { AssistanceMode, ConversationAskResult, ConversationCaptureStatus, ConversationContinue, ConversationGuidance, ConversationGuidanceFeedbackLabel, ConversationItemType, ConversationMissedMomentLabel, ConversationSessionFeedbackLabel, ConversationTranscriptSegment } from '@/lib/conversationContracts'
 import { navigate, paths } from '@/lib/router'
 import { ErrorState, Field, Loading, Page, PageHeader, PrimaryButton, SecondaryButton, StatusBadge, inputCls, useAsync } from '@/components/os/ui'
+import CoachPanel from '@/components/coach/CoachPanel'
+import CoachCues from '@/components/coach/CoachCues'
+import ConversationPilotFeedbackPanel from './ConversationPilotFeedbackPanel'
 
 type AudioDevice = { id: number; name: string; is_loopback?: boolean }
 type DevicePayload = { devices?: AudioDevice[] }
@@ -439,17 +442,7 @@ export default function ConversationLivePage({ sessionId }: { sessionId: string 
         <h2 className="text-sm font-semibold text-text-primary">这场之后</h2>
         <div className="mt-3 grid gap-3 sm:grid-cols-4"><div><div className="text-2xl font-semibold">{summary.decisions.length}</div><div className="text-[11px] text-text-muted">Decisions</div></div><div><div className="text-2xl font-semibold">{summary.commitments.length}</div><div className="text-[11px] text-text-muted">Commitments</div></div><div><div className="text-2xl font-semibold">{summary.open_questions.length}</div><div className="text-[11px] text-text-muted">Open Questions</div></div><div><div className="text-2xl font-semibold">{summary.review_required}</div><div className="text-[11px] text-text-muted">待确认</div></div></div>
         {summary.next_focus ? <p className="mt-4 text-sm text-text-primary">Next Focus · {summary.next_focus.title}</p> : null}
-        <div className="mt-4 rounded-xl border border-bg-tertiary/70 bg-bg-primary/55 p-3" data-testid="session-dogfood-feedback">
-          <div className="text-[10px] font-semibold uppercase tracking-wide text-text-muted">Dogfood · 会后人工标签</div>
-          <div className="mt-2 flex flex-wrap gap-2">
-            <button type="button" onClick={() => void saveSessionFeedback('CONTINUE_HELPED_NEXT_PREP')} className="rounded-lg border border-bg-tertiary px-2 py-1 text-[10px] text-text-secondary">Continue 有帮助</button>
-            <button type="button" onClick={() => void saveSessionFeedback('CONTINUE_PARTLY_HELPED')} className="rounded-lg border border-bg-tertiary px-2 py-1 text-[10px] text-text-secondary">部分有帮助</button>
-            <button type="button" onClick={() => void saveSessionFeedback('CONTINUE_DID_NOT_HELP')} className="rounded-lg border border-bg-tertiary px-2 py-1 text-[10px] text-text-secondary">没帮助</button>
-            <button type="button" onClick={() => void saveSessionFeedback('WOULD_REUSE_SPACE')} className="rounded-lg border border-bg-tertiary px-2 py-1 text-[10px] text-text-secondary">愿意继续用这个 Space</button>
-            <button type="button" onClick={() => void saveSessionFeedback('WOULD_NOT_REUSE_SPACE')} className="rounded-lg border border-bg-tertiary px-2 py-1 text-[10px] text-text-secondary">不想继续用</button>
-          </div>
-          {sessionFeedbackSaved ? <p className="mt-2 text-[10px] text-status-direct">已本地记录 · {sessionFeedbackSaved}</p> : null}
-        </div>
+        <ConversationPilotFeedbackPanel sessionId={summary.session.id} presentation="POST_SESSION" />
         <div className="mt-4"><PrimaryButton onClick={() => navigate(paths.conversationSpace(s.space_id, 'sessions'))}>回到 Space · Continue</PrimaryButton></div>
       </div> : null}
     </Page>

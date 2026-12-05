@@ -82,6 +82,297 @@ RETENTION_PRESETS: dict[str, dict[str, Any]] = {
     },
 }
 
+AI_ASSISTANCE_POLICIES = {"AI_FORBIDDEN", "AI_LIMITED", "AI_ALLOWED", "AI_EXPECTED"}
+HUMAN_ASSISTANCE_POLICIES = {"HUMAN_FORBIDDEN", "HUMAN_PRACTICE_ONLY", "HUMAN_ALLOWED"}
+SCREEN_CONTEXT_POLICIES = {"OFF", "MANUAL", "AUTO"}
+SHARE_PRIVACY_POLICIES = {"OFF", "PRIVATE_OVERLAY"}
+EXTERNAL_WRITEBACK_POLICIES = {"OFF", "REVIEW_REQUIRED"}
+PARTICIPANT_CONSENT_STATUSES = {"NOT_RECORDED", "USER_REPORTS_ALLOWED", "USER_REPORTS_CONSENTED", "NOT_APPLICABLE"}
+PARTICIPANT_TRANSPARENCY_PLANS = {
+    "NOT_RECORDED",
+    "USER_WILL_NOTIFY_VERBALLY",
+    "USER_WILL_NOTIFY_IN_CHAT",
+    "USER_REPORTS_ALREADY_NOTIFIED",
+    "NOT_APPLICABLE",
+}
+DEFAULT_SESSION_POLICY: dict[str, Any] = {
+    "transcript_retention": "SPACE_POLICY",
+    "screen_context": "OFF",
+    "ai_assistance": "AI_ALLOWED",
+    "human_assistance": "HUMAN_PRACTICE_ONLY",
+    "share_privacy": "OFF",
+    "external_writeback": "REVIEW_REQUIRED",
+    "participant_consent_status": "NOT_RECORDED",
+    "participant_transparency_plan": "NOT_RECORDED",
+    "connector_permissions": [],
+    "speaker_biometric_identity": "OFF",
+    "emotion_sentiment_profiling": "OFF",
+    "hidden_intent_claims": "OFF",
+}
+
+TIME_AMBIGUITY_STATES = {"EXACT", "AMBIGUOUS", "UNSPECIFIED_TIMEZONE", "NOT_PARSED", "NOT_APPLICABLE"}
+
+
+def _normalize_time_semantics(
+    raw: Optional[dict[str, Any]],
+    *,
+    original_text: str = "",
+    normalized_datetime: str = "",
+    timezone: str = "",
+    ambiguity: str = "",
+) -> dict[str, str]:
+    source = dict(raw or {})
+    original = str(source.get("original_text") or original_text or "")[:1200]
+    normalized = str(source.get("normalized_datetime") or normalized_datetime or "")[:160]
+    zone = str(source.get("timezone") or timezone or "")[:120]
+    state = str(source.get("ambiguity") or ambiguity or "").upper().strip()
+    if not state:
+        if not original and not normalized:
+            state = "NOT_APPLICABLE"
+        elif normalized and zone:
+            state = "EXACT"
+        elif normalized:
+            state = "UNSPECIFIED_TIMEZONE"
+        else:
+            state = "AMBIGUOUS"
+    if state not in TIME_AMBIGUITY_STATES:
+        raise ValueError("时间歧义状态不支持")
+    return {
+        "original_text": original,
+        "normalized_datetime": normalized,
+        "timezone": zone,
+        "ambiguity": state,
+    }
+
+
+def _time_semantics_resolved(value: Optional[dict[str, Any]]) -> bool:
+    ts = _normalize_time_semantics(value)
+    return bool(
+        ts["ambiguity"] == "EXACT"
+        and ts["normalized_datetime"]
+        and ts["timezone"]
+    )
+
+
+
+
+def _normalize_session_policy(raw: Optional[dict[str, Any]], base: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    source = {**DEFAULT_SESSION_POLICY, **dict(base or {}), **dict(raw or {})}
+    source["screen_context"] = _require_choice(str(source.get("screen_context") or "OFF"), SCREEN_CONTEXT_POLICIES, "屏幕上下文")
+    source["ai_assistance"] = _require_choice(str(source.get("ai_assistance") or "AI_ALLOWED"), AI_ASSISTANCE_POLICIES, "AI Assistance")
+    source["human_assistance"] = _require_choice(str(source.get("human_assistance") or "HUMAN_PRACTICE_ONLY"), HUMAN_ASSISTANCE_POLICIES, "Human Assistance")
+    source["share_privacy"] = _require_choice(str(source.get("share_privacy") or "OFF"), SHARE_PRIVACY_POLICIES, "Share Privacy")
+    source["external_writeback"] = _require_choice(str(source.get("external_writeback") or "REVIEW_REQUIRED"), EXTERNAL_WRITEBACK_POLICIES, "外部写回")
+    source["participant_consent_status"] = _require_choice(
+        str(source.get("participant_consent_status") or "NOT_RECORDED"),
+        PARTICIPANT_CONSENT_STATUSES,
+        "参与者同意状态",
+    )
+    source["participant_transparency_plan"] = _require_choice(
+        str(source.get("participant_transparency_plan") or "NOT_RECORDED"),
+        PARTICIPANT_TRANSPARENCY_PLANS,
+        "参与者透明告知计划",
+    )
+    source["transcript_retention"] = str(source.get("transcript_retention") or "SPACE_POLICY")[:80]
+    source["connector_permissions"] = [str(x)[:160] for x in (source.get("connector_permissions") or [])][:50]
+    # These three policy guarantees are deliberately not user-relaxable in v2.
+    source["speaker_biometric_identity"] = "OFF"
+    source["emotion_sentiment_profiling"] = "OFF"
+    source["hidden_intent_claims"] = "OFF"
+    return source
+
+
+SHARE_PRIVACY_RUNTIME_PROOF = "ELECTRON_CONTENT_PROTECTION_ACTIVE"
+
+
+def share_privacy_runtime_status(
+    session: dict[str, Any],
+    runtime_proof: str = "",
+) -> dict[str, Any]:
+    """Resolve the desktop runtime needed by the Session Share Privacy policy.
+
+    PRIVATE_OVERLAY is Electron's best-effort setContentProtection on the
+    Chengzhu windows.  It reduces accidental exposure on supported capture
+    paths; it is not a security / stealth / undetectability guarantee.
+    """
+    policy = _normalize_session_policy(session.get("policy"))
+    requested = str(policy.get("share_privacy") or "OFF")
+    if requested == "OFF":
+        return {
+            "requested": "OFF",
+            "available": True,
+            "requires_desktop": False,
+            "proof_required": False,
+            "verified": True,
+            "runtime": "OFF",
+            "proof_kind": "",
+            "note": "本场未请求 Share Privacy。",
+        }
+
+    verified = str(runtime_proof or "") == SHARE_PRIVACY_RUNTIME_PROOF
+    return {
+        "requested": "PRIVATE_OVERLAY",
+        "available": True,
+        "requires_desktop": True,
+        "proof_required": True,
+        "verified": verified,
+        "runtime": "ELECTRON_SET_CONTENT_PROTECTION",
+        "proof_kind": SHARE_PRIVACY_RUNTIME_PROOF,
+        "note": (
+            "Electron content protection 只用于降低成竹窗口在受支持屏幕共享/录制路径中的意外暴露；"
+            "不同 OS / 捕获方式行为不同，这不是安全或“不可检测”保证。"
+        ),
+    }
+
+
+def resolved_ai_behavior(policy: dict[str, Any]) -> dict[str, Any]:
+    level = str(policy.get("ai_assistance") or "AI_ALLOWED")
+    automatic = level in {"AI_ALLOWED", "AI_EXPECTED"}
+    manual = level != "AI_FORBIDDEN"
+    return {
+        "policy": level,
+        "manual_ask": manual,
+        "manual_guidance": manual,
+        "automatic_transcript_guidance": automatic,
+        "automatic_candidate_extraction": automatic,
+        "expected_by_user_report": level == "AI_EXPECTED",
+        "engine": "LOCAL_DETERMINISTIC",
+    }
+
+
+def processing_runtime_status(session: dict[str, Any], *, include_self_mic: bool = False) -> dict[str, Any]:
+    """Resolve whether the shared STT transport satisfies this Session policy.
+
+    LOCAL is fail-closed because the mature shared pipeline may auto-open
+    Doubao streaming when credentials exist even when stt_provider=whisper.
+    Capture start calls this again so a config change after Preflight cannot
+    silently violate the frozen policy.
+    """
+    from core.config import get_config
+
+    cfg = get_config()
+    mode = str(session.get("processing_mode") or "LOCAL").upper()
+    capture_mode = str(session.get("capture_mode") or "NOTES_ONLY").upper()
+    policy = _normalize_session_policy(session.get("policy"))
+    provider = str(getattr(cfg, "stt_provider", "whisper") or "whisper").strip().lower()
+    has_doubao = bool(
+        getattr(cfg, "doubao_stt_api_key", "")
+        or getattr(cfg, "doubao_stt_access_token", "")
+    )
+    main_remote_possible = provider in {"doubao", "generic"} or (provider == "whisper" and has_doubao)
+
+    candidate_provider = str(getattr(cfg, "candidate_stt_provider", "whisper") or "whisper").strip().lower()
+    candidate_remote_enabled = bool(getattr(cfg, "candidate_remote_stt_enabled", False))
+    self_mic_remote_possible = include_self_mic and (
+        candidate_remote_enabled or candidate_provider in {"doubao", "generic"}
+    )
+
+    blockers: list[str] = []
+    if mode == "OFF":
+        if capture_mode == "TRANSCRIPT":
+            blockers.append("Processing=OFF 时不能启用 TRANSCRIPT")
+        if policy["ai_assistance"] != "AI_FORBIDDEN":
+            blockers.append("Processing=OFF 时 AI Assistance 必须为 AI_FORBIDDEN")
+    elif mode == "LOCAL":
+        if capture_mode == "TRANSCRIPT" and main_remote_possible:
+            blockers.append(
+                "Local Processing 要求主音频 STT 确定留在设备；当前共享 STT 配置存在远程路径"
+            )
+        if self_mic_remote_possible:
+            blockers.append(
+                "Local Processing 下所选自麦路径存在远程 ASR；请关闭远程候选人 ASR 或改用本地 Whisper"
+            )
+
+    if capture_mode == "TRANSCRIPT":
+        capture_path = "LOCAL_DEVICE_CAPTURE"
+        stt_path = "REMOTE_POSSIBLE" if main_remote_possible else "LOCAL_ONLY"
+    elif capture_mode == "NO_CAPTURE":
+        capture_path = "NO_CAPTURE"
+        stt_path = "NOT_USED"
+    else:
+        capture_path = "STRUCTURED_NOTES_ONLY"
+        stt_path = "NOT_USED"
+
+    # Current Conversation reasoning/arbiter/manual retrieval is deterministic
+    # inside the local backend. No LLM provider is invoked by this v2 runtime
+    # path. If/when cloud inference is introduced, this field must change based
+    # on the resolved provider rather than the requested policy label.
+    inference_path = "LOCAL_DETERMINISTIC"
+
+    retention_path = "LOCAL_PRODUCT_DB"
+    if policy["external_writeback"] == "OFF":
+        writeback_path = "DISABLED"
+        external_execution_path = "DISABLED"
+    else:
+        # Reviewing a DraftAction is always local. Any provider side effect is a
+        # separate, explicit second-step execution against one exact connected
+        # account. Keep these two paths distinct so Preflight/Session Pulse do
+        # not imply that APPROVED already means externally written.
+        writeback_path = "LOCAL_REVIEWED_DRAFT"
+        external_execution_path = "EXPLICIT_SECOND_STEP_PROVIDER"
+
+    return {
+        "mode": mode,
+        "capture_mode": capture_mode,
+        "configured_stt_provider": provider,
+        "main_audio_remote_possible": main_remote_possible,
+        "self_mic_remote_possible": self_mic_remote_possible,
+        "data_path": {
+            "capture": capture_path,
+            "stt": stt_path,
+            "inference": inference_path,
+            "retention": retention_path,
+            "writeback": writeback_path,
+            "external_execution": external_execution_path,
+            "audio_retention": "OFF",
+            "transcript_retention": policy["transcript_retention"],
+        },
+        "blockers": blockers,
+    }
+
+
+def _expression_profile() -> dict[str, Any]:
+    """Reuse the user's existing '我的表达' preferences for Conversation.
+
+    This is intentionally the same profile Interview uses; Conversation does
+    not create a second voice/style truth store.
+    """
+    row = intelligence_store.get_voice_profile("local")
+    profile = (row or {}).get("profile") if row else {}
+    if not isinstance(profile, dict):
+        return {}
+    prefs = profile.get("explicit_preferences") or {}
+    return dict(prefs) if isinstance(prefs, dict) else {}
+
+
+def _counterparty_state(
+    *,
+    explicit_priority: str = "",
+    explicit_concern: str = "",
+    stated_position: str = "",
+    decision_authority: str = "",
+    relationship_context: str = "",
+    source_refs: Optional[list[dict[str, Any]]] = None,
+) -> dict[str, Any]:
+    explicit = {
+        "priority": str(explicit_priority or "")[:800],
+        "concern": str(explicit_concern or "")[:1200],
+        "stated_position": str(stated_position or "")[:1600],
+        "decision_authority": str(decision_authority or "")[:500],
+        "relationship_context": str(relationship_context or "")[:800],
+    }
+    known = {k: v for k, v in explicit.items() if v}
+    refs = list(source_refs or [])[:20]
+    if known and not refs:
+        refs = [{"kind": "USER_INPUT", "excerpt": "用户明确录入的 Counterparty State"}]
+    return {
+        "known_explicit": known,
+        "source_refs": refs,
+        "confidence": 1.0 if known else 0.0,
+        "temporary_inferences": [],
+        "unknown": [key for key, value in explicit.items() if not value],
+    }
+
 ITEM_TYPES = {t.value for t in ConversationItemType}
 ITEM_STATES = {s.value for s in ConversationItemState}
 REVIEW_STATUSES = {"AI_EXTRACTED", "USER_CONFIRMED", "USER_EDITED", "USER_REJECTED", "SOURCE_CONFIRMED"}

@@ -772,7 +772,7 @@ PR 合并后至少要有：
 
 ## Public Conversation Beta Prerelease Gate
 
-`v2.0.0-beta.2`、`v2.0.0-beta.3`、`v2.0.0-beta.4`、`v2.0.0-beta.5` 与 `v2.0.0-beta.6` 均按同一 exact-SHA / clean-install / download-back / provenance 门禁公开为 prerelease；后续 Beta 不能因为版本递增而降低门禁：
+`v2.0.0-beta.2` 本次公开发布沿用以下门禁：
 
 - exact green main SHA；
 - Windows installer + portable；
@@ -788,12 +788,12 @@ PR 合并后至少要有：
 - `latest=false`；
 - GitHub Stable Latest 仍不是该 Beta tag。
 
-当前公开 release truth：
+公开 prerelease 已于 2026-10-09 完成，允许：
 
 ```text
 V2_BETA_PRERELEASE_PUBLISHED = TRUE
-PUBLISHED_BETA_TAG = v2.0.0-beta.6
-PUBLISHED_BETA_SOURCE_SHA = 38a70b719b2d5b0c9e8273e6a908fed9229ab706
+BETA_TAG = v2.0.0-beta.2
+BETA_SOURCE_SHA = cac605edf413ec248babf02ea9f73da708d156f8
 STABLE_LATEST = v1.4.2
 ```
 

@@ -1,6 +1,6 @@
 # Chengzhu v2.0-R1 — Design / Runtime Reality Report
 
-> **Updated:** 2026-10-10
+> **Updated:** 2026-10-09
 >
 > **Status:** DESIGN_COMPLETE / CONTRACT_COMPLETE / CONVERSATION_BETA_RUNTIME_AVAILABLE / BETA_2_PRERELEASE_PUBLISHED
 >

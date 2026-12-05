@@ -1,23 +1,20 @@
 # Chengzhu v2 Real Pilot Operator Runbook
 
-**Status**: BETA.9 PUBLISHED · REAL-PILOT OPERATOR WORKFLOW · STABLE POLICY v8 · WORKSPACE v5  
-**Public Beta**: v2.0.0-beta.9  
-**Published source/tag SHA**: `146db913a4467e179d547b37fc006753f64655bb`  
+**Status**: SOURCE-SIDE OPERATOR WORKFLOW  
+**Public Beta**: v2.0.0-beta.5  
 **Stable v2**: NOT CLAIMED  
 **REAL_USER_VALIDATED**: FALSE  
 **PMF_PROVEN**: FALSE
 
 This runbook defines the operator path from a real Conversation pilot to a Stable Promotion evidence review.
 
-For a continuous local-Agent execution handoff that preserves the same evidence and release boundaries, use [`V2_BETA10_REAL_PILOT_LOCAL_AGENT_GOAL.md`](./V2_BETA10_REAL_PILOT_LOCAL_AGENT_GOAL.md). The GOAL is subordinate to this runbook and current repository/release truth.
-
 It does not change any release or evidence claim by itself.
 
 ## 1. Preconditions
 
-Use the published `v2.0.0-beta.9` runtime/source with product schema >= v12 for new Stable-readiness pilots.
+Use the current source tree with product schema >= v12.
 
-The currently published participant-facing/runtime product is `v2.0.0-beta.9`. It packages Stable Policy v8 **and** Pilot Workspace contract v5 / evaluator-toolchain fingerprint contract v1. Policy v8 requires complete frozen Stable metric population coverage across self-report, independent-review, and metrics that allow either source, while retaining the v7 same-user longitudinal Space binding. Workspace v5 additionally freezes the SHA256 of the evaluator implementation used at initialization and fails closed on later toolchain drift. beta.8 remains immutable historical prerelease evidence and must not be rewritten as containing workspace-v5 toolchain provenance. Historical workspaces remain historical evidence; do not upgrade their frozen policy/evaluator semantics in place. Create a fresh beta.9 workspace for new Stable review. This runbook represents an operator workflow, not ordinary participant-facing Conversation UI, and its availability does not turn structurally selectable Sessions into authorized real use.
+The participant-facing/runtime product may still be public beta.5, but the operator tooling in this runbook is post-beta.5 source-side tooling and is not claimed to exist inside the beta.5 installer.
 
 Required launch profiles:
 
@@ -29,8 +26,7 @@ Stable policy currently requires each profile to satisfy:
 - >= 5 distinct pseudonymous users;
 - >= 20 authorized real Sessions;
 - >= 3 cross-session Spaces;
-- each qualifying cross-session Space contains >= 3 authorized Sessions **for the same pseudonymous user_ref**;
-- one Space mapped to multiple pilot user_ref values is a cohort-integrity failure, not longitudinal evidence.
+- each qualifying cross-session Space contains >= 3 authorized Sessions.
 
 These are acceptance floors, not scientific sample-size claims.
 
@@ -60,56 +56,7 @@ Stable release != PMF
 
 Raw review material may contain transcript/source excerpts and must stay local.
 
-## 3. Inspect machine-verifiable Session structure
-
-Before choosing a cohort, first inspect the local database without opening transcript text or manually querying SQLite:
-
-```bash
-python scripts/v2_conversation_pilot_workspace.py inspect \
-  --db <CHENGZHU_HOME>/data/product.db
-```
-
-To show only rows that pass the manifest builder's machine-verifiable structural checks:
-
-```bash
-python scripts/v2_conversation_pilot_workspace.py inspect \
-  --db <CHENGZHU_HOME>/data/product.db \
-  --eligible-only
-```
-
-The inventory intentionally exposes only:
-
-- `session_id`;
-- `space_id`;
-- frozen profile;
-- Session status and UTC start/end time;
-- whether Session consent acknowledgement is recorded;
-- whether the matching Frozen Session Pack is verifiable;
-- structural blockers;
-- explicit local self-report counts and 3-field Quick Debrief completion.
-
-It intentionally does **not** export:
-
-- Session / Space titles;
-- participant names;
-- transcript text;
-- Guidance text;
-- source excerpts;
-- user pseudonyms.
-
-Important:
-
-```text
-structurally_selectable
-!= authorized real use
-!= verified identity
-!= independently verified participant consent
-!= real-user validation
-```
-
-The inventory never assigns `user_ref`; that mapping remains an explicit operator action.
-
-## 4. Select the pilot cohort
+## 3. Select the pilot cohort
 
 Only select real, ended Project Sync / Design Review Sessions that you are authorized to use for evaluation.
 
@@ -123,14 +70,6 @@ pilot-user-03
 
 Do not use names, email addresses or other direct identifiers as `user_ref`.
 
-For longitudinal evidence, keep the mapping stable at the Space level:
-
-```text
-one space_id → exactly one pseudonymous user_ref
-```
-
-If different pilot participants used the same local Space, do not combine those Sessions as one continuity Space. Create/separate participant-specific Spaces or exclude the mixed Space from that cohort; the current builder/evaluator fail closed on mixed-user assignment.
-
 A Session may be selected only when the local database confirms:
 
 - Session status = ENDED;
@@ -138,7 +77,7 @@ A Session may be selected only when the local database confirms:
 - Session consent acknowledgement exists;
 - Frozen Session Pack exists and belongs to that Session.
 
-## 5. Initialize a frozen workspace
+## 4. Initialize a frozen workspace
 
 Recommended command:
 
@@ -153,13 +92,10 @@ python scripts/v2_conversation_pilot_workspace.py init \
 
 The command creates a new directory and refuses to overwrite an existing one.
 
-Policy is frozen into each workspace. A workspace initialized under policy v6 remains historical v6 evidence; do **not** edit its frozen policy to v7. For new pilots, create a fresh workspace using published beta.7/current source so `stable-promotion-policy.json` freezes packaged policy v7 and the same-user Space binding is auditable from initialization onward.
-
 Expected files:
 
 ```text
 workspace.json
-selected-cohort.snapshot.json
 stable-promotion-policy.json
 pilot-manifest.draft.json
 independent-review.seed.jsonl
@@ -172,16 +108,13 @@ Important properties:
 - only explicitly selected Sessions enter the seed/export;
 - unrelated Sessions are not copied;
 - the absolute product.db path is not recorded;
-- `selected-cohort.snapshot.json` freezes selected Session structure + local pseudonymous `user_ref` + Frozen Session Pack identity/digest（并重新计算 payload canonical digest 校验 stored digest）, without transcript / participant / Guidance / source text;
-- the SQLite main-file SHA256 is advisory only; Chengzhu uses WAL, so the main file alone is not the logical database-state anchor;
+- source DB SHA256 is recorded;
 - the exact Stable Promotion policy bytes are frozen;
-- workspace contract v5 freezes SHA256 fingerprints for the workspace orchestrator plus label-seed, self-report export, human-eval, pilot-manifest and stable-readiness tools;
-- finalize/evaluate fail closed if that evaluator toolchain differs from the one used at workspace initialization;
 - the draft manifest is deliberately not Stable-eligible;
 - self-report remains explicit local self-report only;
 - `REAL_USER_VALIDATED`, `V2_STABLE_RELEASE` and `PMF_PROVEN` remain false.
 
-## 6. Independent review
+## 5. Independent review
 
 Never edit `independent-review.seed.jsonl` in place.
 
@@ -196,30 +129,9 @@ The reviewer must fill:
 
 - `reviewer`;
 - `label_source=INDEPENDENT_HUMAN_REVIEW` where policy requires it;
-- the metric-specific actual/quality labels;
-- optional human `notes`.
+- the metric-specific actual/quality labels.
 
-The reviewer must **not** change or invent any frozen seed provenance. In particular, keep unchanged:
-
-- `session_id / space_id / profile / event_id / timestamp`;
-- `predicted / predicted_type / predicted_state / prediction_unavailable`;
-- Guidance class and all `system` provenance, including transcript/runtime origin;
-- source refs, detector version and frozen prediction payloads.
-
-At `evaluate`, Chengzhu re-verifies the byte hash of `independent-review.seed.jsonl`, binds every independent-review row to the exact frozen `(session_id, kind, event_id)` seed row, and compares every non-human field. An invented event, altered prediction, altered runtime origin, unknown extra field, changed profile/Space, or edited source provenance fails closed before aggregation.
-
-Policy v8 additionally computes the complete Stable-eligible event×metric population from that frozen seed **before** inspecting labels. Every eligible event must be covered by at least one label source already allowed for that metric. This applies to independent-review metrics, self-report-only metrics, and metrics allowing either source. Do not stop labeling when a favorable subset reaches `min_n`; omitted rows, null required fields, or disallowed sources make Stable readiness `NO_GO`.
-
-The seed is not evidence until reviewed, and a reviewer file is not accepted merely because its Session belongs to the authorized cohort.
-
-Stable Policy v8 preserves the v7 cohort/sample-unit rules and adds complete frozen Stable metric coverage:
-
-```text
-min_n = unique product event × metric observations
-not reviewer annotation rows
-```
-
-Different reviewers may annotate the same event for inter-rater analysis, but the same event cannot contribute the same Stable metric twice. Duplicate event/metric labels across reviewers or label sources fail closed and must be resolved/selected before Stable aggregation. Different metric dimensions on the same event may still be reviewed separately.
+The seed is not evidence until reviewed.
 
 Stable live-guidance metrics use only v12 TRANSCRIPT_AUTO provenance.
 
@@ -227,7 +139,7 @@ Direct Question metrics use only v11 capture-time frozen predictions.
 
 Reviewed post-hoc truth must never be copied back into prediction fields.
 
-## 7. Finalize the authorized cohort
+## 6. Finalize the authorized cohort
 
 Review the draft cohort locally first.
 
@@ -262,11 +174,11 @@ It does not system-verify:
 - the truth of operator attestations;
 - PMF.
 
-If any frozen policy/draft/selected-cohort snapshot hash has changed, finalization fails closed.
+If any frozen policy/draft hash has changed, finalization fails closed.
 
-Finalization also recomputes the selected cohort's logical structure from current SQLite rows and requires exact equality with the frozen snapshot. Unrelated new Sessions or WAL activity are allowed; changes to a selected Session's Space/profile/status/start/end/consent or Frozen Session Pack identity/digest（并重新计算 payload canonical digest 校验 stored digest） are rejected.
+If cohort membership or attestations must change, create a new workspace instead of rewriting the old one.
 
-## 8. Run the evidence gate
+## 7. Run the evidence gate
 
 After independent review files are complete:
 
@@ -284,7 +196,7 @@ explicit local self-report
 +
 independent human review
 → human-label report
-→ frozen Stable policy v8
+→ frozen Stable policy v5
 → stable-readiness report
 ```
 
@@ -303,30 +215,22 @@ The evaluation directory is immutable-by-convention: the tool refuses to overwri
 
 To rerun with changed labels/cohort/rules, preserve the old workspace and create a new one.
 
-## 9. Hash and mutation rules
+## 8. Hash and mutation rules
 
 Workspace provenance protects against accidental evidence drift.
 
-For new workspace contract v5 workspaces, provenance freezes both evidence inputs **and the evaluator implementation**. The workflow refuses to continue when the evaluator toolchain SHA256 set differs from initialization; use the exact original checkout/toolchain or create a new workspace rather than silently recalculating old evidence under changed code.
+The workflow refuses to continue when any frozen input hash changes:
 
-The workflow also refuses to continue when any frozen input hash changes:
-
-- `selected-cohort.snapshot.json`;
 - `stable-promotion-policy.json`;
 - `pilot-manifest.draft.json`;
-- `independent-review.seed.jsonl`;
 - `self-report.jsonl`;
 - `pilot-manifest.final.json`.
 
-The selected-cohort snapshot is additionally recomputed from logical SQLite rows at finalization. This avoids false drift from unrelated WAL-backed database changes while still failing closed on selected Session/Pack drift.
-
-Independent reviewer files are external inputs and their SHA256 values are recorded in `evaluation-manifest.json`. The manifest also records the frozen seed SHA256, seed row count, verified independent-review row count, and `EVENT_LEVEL_IMMUTABLE_PROVENANCE_VERIFIED`.
-
-The reviewer binding proves only that the human label is attached to a real frozen local review event/prediction. It does **not** prove the reviewer's identity, independence, competence, authorization, or honesty.
+Independent reviewer files are external inputs and their SHA256 values are recorded in `evaluation-manifest.json`.
 
 This is tamper-evident local provenance, not a cryptographic identity/authorization system.
 
-## 10. Retention interaction
+## 9. Retention interaction
 
 Guidance/Silence feedback follows its Guidance target lifecycle.
 
@@ -340,7 +244,7 @@ Pilot operators should export/review privacy-sensitive transcript-dependent evid
 
 Do not disable privacy retention merely to increase metric sample size.
 
-## 11. Interpreting NO_GO
+## 10. Interpreting NO_GO
 
 `NO_GO` is the expected result until the real pilot is large and strong enough.
 
@@ -356,7 +260,7 @@ Do not respond to NO_GO by:
 
 Fix the product or gather more legitimate evidence.
 
-## 12. Interpreting PASS
+## 11. Interpreting PASS
 
 A PASS means only:
 
@@ -374,84 +278,19 @@ REAL_USER_VALUE_UNIVERSALLY_PROVEN = TRUE
 
 A separate release review must still verify current main, current packaged artifacts, privacy/security incidents, installer provenance, rollback and release notes.
 
-## 13. Current product truth
+## 12. Current product truth
 
-After beta.9 publication:
+As of the source state introducing this orchestrator:
 
 ```text
-PUBLIC_BETA = v2.0.0-beta.9
-PUBLIC_BETA_SOURCE_SHA = 146db913a4467e179d547b37fc006753f64655bb
+PUBLIC_BETA = v2.0.0-beta.5
 PILOT_RUNTIME_AVAILABLE = TRUE
 PILOT_EVIDENCE_CAPTURE_RUNTIME = TRUE
 AUTHORIZED_PILOT_MANIFEST_BUILDER = TRUE
 PILOT_WORKSPACE_ORCHESTRATOR = SOURCE_SIDE
-PILOT_SESSION_INVENTORY = SOURCE_SIDE_PRIVACY_MINIMIZED
 STABLE_POLICY = v2.0-R1-stable-promotion-5
 PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW = FALSE
 V2_STABLE_RELEASE = FALSE
 REAL_USER_VALIDATED = FALSE
 PMF_PROVEN = FALSE
 ```
-
-Publication provenance: `docs/releases/V2_0_0_BETA_9_PUBLICATION_PROVENANCE.md`.
-
-Workspace contract v5 and evaluator-toolchain SHA256 provenance are now **published beta.9 truth**. beta.8 remains immutable historical evidence and must not be rewritten as containing that later change.
-
-
-### Finalize 的双重 cohort revalidation
-
-`finalize` 不是“先检查一次、然后相信后续 live DB 不再变化”。它会：
-
-```text
-revalidate selected cohort against frozen snapshot
-→ build final manifest from live DB
-→ revalidate selected cohort again
-→ only then persist pilot-manifest.final.json / finalization.json
-```
-
-因此，如果选中 Session / Frozen Session Pack 在 final manifest 的独立 DB 读取窗口内发生漂移，finalize 必须失败，而且不能留下半成品 final evidence。与 cohort 无关的其他 Session/WAL 增长仍允许。
-
-
----
-
-## Stable release review → publication authorization
-
-当 Stable evaluator 返回 `PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW` 后，仍不能直接把版本改成 Stable 并依赖 generic publisher。当前 release governance 强制把最后的人类决策与发布动作拆开：
-
-```text
-PASS workspace
-→ v2_conversation_stable_review_handoff.py
-→ v2_stable_release_review_decision.py init
-→ human reviews every required check
-→ finalize
-→ GO / NO_GO
-```
-
-GO 必须绑定：
-
-- exact candidate source SHA；
-- stable SemVer（无 prerelease suffix）；
-- handoff JSON/Markdown/checksum provenance；
-- 完整 release-review check set；
-- 每项 PASS 的非敏感 evidence_ref；
-- clean candidate checkout + version match。
-
-GO 只会生成本地 privacy-minimized `stable-release-authorization.b64`。它不包含 transcript、Guidance text 或 reviewer notes，也不自动发布。
-
-Stable v2+ 的 generic publisher 被硬编码为 no-op。真正发布必须由人工手动触发 `Release` workflow，并将该 authorization token 作为 `stable_review_authorization_b64` 输入；workflow 在构建前与最终 publish 前都会 fail-closed 复核 source SHA / version / GO 状态，并把 `RELEASE_AUTHORIZATION.json` 纳入 SHA256 + download-back audit。
-
-因此：
-
-```text
-PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW = prerequisite
-HUMAN_STABLE_RELEASE_REVIEW_GO = publication authorization
-V2_STABLE_RELEASE = only after verified public Stable Release
-PMF_PROVEN = still FALSE unless separately established
-```
-
-
-### Stable release source invariant
-
-When the pilot/evaluation chain eventually produces a PASS handoff and a human GO authorization, do not dispatch Stable from an arbitrary checkout. The authorized SHA must already be the current `main` tip and must have a successful main push CI run.
-
-The Release workflow checks this before packaging and again immediately before publication. Any intervening main commit invalidates the release attempt; review/release must be rebound to the new exact candidate rather than publishing a stale SHA.

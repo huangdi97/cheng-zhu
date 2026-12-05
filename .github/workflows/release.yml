@@ -525,6 +525,35 @@ jobs:
           $tag = "${{ github.ref_name }}"
           if (-not $tag.StartsWith('v')) { $tag = "v$version" }
           $sourceSha = $env:CHENGZHU_RELEASE_SOURCE_SHA
+          $draftTarget = (gh release view $tag --json targetCommitish,isDraft --jq 'select(.isDraft == true) | .targetCommitish').Trim()
+          if (-not $draftTarget) {
+            throw "refusing to publish: $tag is not the expected verified draft"
+          }
+          if ($draftTarget -ne $sourceSha) {
+            throw "refusing to publish: draft $tag targets $draftTarget but binaries were built from $sourceSha"
+          }
+
+          # Publishing the draft is the operation that materializes the git tag.
+          # SemVer prereleases are public Beta artifacts, never the stable Latest.
+          $isPrerelease = $version.Contains('-')
+          if ($isPrerelease) {
+            gh release edit $tag --draft=false --prerelease --latest=false --target $sourceSha
+          } else {
+            gh release edit $tag --draft=false --latest --target $sourceSha
+          }
+          $releaseState = gh release view $tag --json isDraft,isPrerelease --jq '{isDraft: .isDraft, isPrerelease: .isPrerelease}' | ConvertFrom-Json
+          if ($releaseState.isDraft) { throw "verified release $tag did not publish" }
+          if ([bool]$releaseState.isPrerelease -ne $isPrerelease) {
+            throw "release channel mismatch for ${tag}: expected prerelease=$isPrerelease"
+          }
+          if ($isPrerelease) {
+            $latestStable = (gh api "repos/${{ github.repository }}/releases/latest" --jq '.tag_name').Trim()
+            if ($latestStable -eq $tag) {
+              throw "prerelease $tag incorrectly replaced the stable Latest release"
+            }
+            Write-Host "prerelease channel invariant: $tag is prerelease; stable Latest remains $latestStable"
+          }
+
           $tagSha = (gh api "repos/${{ github.repository }}/git/ref/tags/$tag" --jq '.object.sha').Trim()
           if ($tagSha -ne $sourceSha) {
             throw "refusing to publish: tag $tag points to $tagSha but binaries were built from $sourceSha"

@@ -2280,6 +2280,101 @@ def _retention_cutoff(days: int, now: float) -> float:
     return now if days <= 0 else now - days * 86400.0
 
 
+def _retention_candidates(space_id: str, policy: dict[str, Any], now_value: float) -> dict[str, list[dict[str, Any]]]:
+    space = require_space(space_id)
+    transcript_cutoff = _retention_cutoff(int(policy.get("transcript_days", 30) or 0), now_value)
+    guidance_cutoff = _retention_cutoff(int(policy.get("guidance_days", 30) or 0), now_value)
+    draft_cutoff = _retention_cutoff(int(policy.get("draft_days", 30) or 0), now_value)
+    connector_cutoff = _retention_cutoff(int(policy.get("connector_snapshot_days", 30) or 0), now_value)
+
+    transcript_rows = store.select(
+        "conversation_transcript_segment",
+        where="space_id = ? AND created_at <= ?",
+        params=(space_id, transcript_cutoff),
+    )
+    screen_rows = store.select(
+        "conversation_screen_context",
+        where="space_id = ? AND created_at <= ?",
+        params=(space_id, transcript_cutoff),
+    )
+    guidance_rows = store.rows(
+        "SELECT g.* FROM conversation_guidance_event g "
+        "JOIN conversation_session s ON s.id = g.session_id "
+        "WHERE s.space_id = ? AND g.created_at <= ?",
+        (space_id, guidance_cutoff),
+    )
+    expiring_guidance_ids = {str(row.get("id") or "") for row in guidance_rows if row.get("id")}
+    dependent_feedback_rows = [
+        row
+        for row in store.select(
+            "conversation_human_feedback",
+            where="space_id = ?",
+            params=(space_id,),
+            order="created_at ASC",
+        )
+        if (
+            str(row.get("kind") or "") in {"GUIDANCE", "SILENCE"}
+            and str(row.get("target_id") or "") in expiring_guidance_ids
+        )
+    ]
+    # Repair pre-fix local databases that may already contain feedback whose
+    # Guidance target was deleted by an older retention run. Such rows cannot
+    # be evaluated or audited and should be previewed before explicit cleanup.
+    orphan_feedback_rows = store.rows(
+        "SELECT hf.* FROM conversation_human_feedback hf "
+        "LEFT JOIN conversation_guidance_event g "
+        "ON g.id = hf.target_id AND g.session_id = hf.session_id "
+        "WHERE hf.space_id = ? AND hf.kind IN ('GUIDANCE','SILENCE') AND g.id IS NULL "
+        "ORDER BY hf.created_at ASC",
+        (space_id,),
+    )
+
+    # Drafts that already have an external execution audit are retained.  The
+    # audit row is evidence of an attempted real-world side effect and must not
+    # disappear under ordinary cleanup.
+    audited_draft_ids = {
+        str(row.get("draft_action_id") or "")
+        for row in store.select("conversation_connector_execution")
+        if row.get("draft_action_id")
+    }
+    draft_rows = [
+        row for row in store.select(
+            "conversation_draft_action",
+            where="space_id = ? AND created_at <= ?",
+            params=(space_id, draft_cutoff),
+        )
+        if row["id"] not in audited_draft_ids
+    ]
+
+    selected_snapshot_ids = {
+        str(value)
+        for value in (space.get("selected_connector_snapshot_ids") or [])
+        if str(value)
+    }
+    connector_rows = [
+        row for row in store.select(
+            "conversation_connector_snapshot",
+            where="space_id = ? AND created_at <= ?",
+            params=(space_id, connector_cutoff),
+        )
+        if row["id"] not in selected_snapshot_ids
+    ]
+    return {
+        "transcript_segments": transcript_rows,
+        # Pre-fix orphan labels are a separate preview category so cleanup is
+        # visible rather than silently hidden inside another retention count.
+        "orphan_human_feedback": orphan_feedback_rows,
+        # Guidance/Silence feedback has meaning only while its target Guidance
+        # event exists. Delete it in the same confirmed retention transaction
+        # boundary instead of leaving an orphan label that exporters must skip.
+        "dependent_human_feedback": dependent_feedback_rows,
+        "guidance_events": guidance_rows,
+        "draft_actions": draft_rows,
+        "screen_context_observations": screen_rows,
+        "connector_snapshots": connector_rows,
+    }
+
+
 def retention_preview(space_id: str, now: Optional[float] = None) -> dict[str, Any]:
     space = require_space(space_id)
     policy = dict(space.get("retention_policy") or RETENTION_PRESETS["STANDARD"])
@@ -2318,7 +2413,13 @@ def retention_preview(space_id: str, now: Optional[float] = None) -> dict[str, A
             "confirmed_items": "KEEP",
             "session_packs": "KEEP",
             "provenance_tombstones": "KEEP",
-            "dogfood_feedback": "KEEP_UNTIL_SESSION_OR_SPACE_DELETE",
+            "selected_connector_snapshots": "KEEP",
+            "external_execution_audit": "KEEP",
+            "drafts_with_external_execution_audit": "KEEP",
+            "session_level_human_feedback": "KEEP_UNTIL_SESSION_OR_SPACE_DELETE",
+        },
+        "dependent_cleanup": {
+            "guidance_or_silence_feedback": "DELETE_WITH_TARGET_GUIDANCE",
         },
         "destructive": any((transcript_count, guidance_count, draft_count, screen_count)),
     }
@@ -2332,38 +2433,19 @@ def apply_retention(space_id: str, *, confirm: bool = False) -> dict[str, Any]:
     now_value = store.now()
     deleted = {"transcript_segments": 0, "guidance_events": 0, "draft_actions": 0, "screen_context_observations": 0}
 
-    transcript_cutoff = _retention_cutoff(int(policy.get("transcript_days", 30) or 0), now_value)
-    for row in store.select(
-        "conversation_transcript_segment",
-        where="space_id = ? AND created_at <= ?",
-        params=(space_id, transcript_cutoff),
-    ):
-        deleted["transcript_segments"] += int(store.delete("conversation_transcript_segment", row["id"]))
-
-    for row in store.select(
-        "conversation_screen_context",
-        where="space_id = ? AND created_at <= ?",
-        params=(space_id, transcript_cutoff),
-    ):
-        deleted["screen_context_observations"] += int(store.delete("conversation_screen_context", row["id"]))
-
-    guidance_cutoff = _retention_cutoff(int(policy.get("guidance_days", 30) or 0), now_value)
-    guidance_rows = store.rows(
-        "SELECT g.* FROM conversation_guidance_event g "
-        "JOIN conversation_session s ON s.id = g.session_id "
-        "WHERE s.space_id = ? AND g.created_at <= ?",
-        (space_id, guidance_cutoff),
-    )
-    for row in guidance_rows:
-        deleted["guidance_events"] += int(store.delete("conversation_guidance_event", row["id"]))
-
-    draft_cutoff = _retention_cutoff(int(policy.get("draft_days", 30) or 0), now_value)
-    for row in store.select(
-        "conversation_draft_action",
-        where="space_id = ? AND created_at <= ?",
-        params=(space_id, draft_cutoff),
-    ):
-        deleted["draft_actions"] += int(store.delete("conversation_draft_action", row["id"]))
+    table_by_category = {
+        "transcript_segments": "conversation_transcript_segment",
+        "orphan_human_feedback": "conversation_human_feedback",
+        "dependent_human_feedback": "conversation_human_feedback",
+        "guidance_events": "conversation_guidance_event",
+        "draft_actions": "conversation_draft_action",
+        "screen_context_observations": "conversation_screen_context",
+        "connector_snapshots": "conversation_connector_snapshot",
+    }
+    for category, rows in candidates.items():
+        table = table_by_category[category]
+        for row in rows:
+            deleted[category] += int(store.delete(table, row["id"]))
     return {"space_id": space_id, "deleted": deleted, "policy": policy}
 
 
@@ -2621,6 +2703,12 @@ def diagnostics() -> dict[str, Any]:
     feedback_sessions = int(store.scalar(
         "SELECT COUNT(DISTINCT session_id) FROM conversation_human_feedback"
     ) or 0)
+    orphan_guidance_feedback = int(store.scalar(
+        "SELECT COUNT(*) FROM conversation_human_feedback hf "
+        "LEFT JOIN conversation_guidance_event g "
+        "ON g.id = hf.target_id AND g.session_id = hf.session_id "
+        "WHERE hf.kind IN ('GUIDANCE','SILENCE') AND g.id IS NULL"
+    ) or 0)
     duplicate_suppressed = int(store.scalar(
         "SELECT COUNT(*) FROM conversation_guidance_event WHERE status = 'SUPPRESSED' "
         "AND reason = 'DUPLICATE_GUIDANCE'"
@@ -2673,6 +2761,7 @@ def diagnostics() -> dict[str, Any]:
             "guidance_dismissed": dismissed_guidance,
             "explicit_human_feedback_rows": human_feedback,
             "sessions_with_explicit_feedback": feedback_sessions,
+            "orphan_guidance_feedback_rows": orphan_guidance_feedback,
             "duplicate_suppressed": duplicate_suppressed,
             "policy_suppressed": policy_suppressed,
             "feedback_events": feedback_total,
@@ -2728,10 +2817,25 @@ def diagnostics() -> dict[str, Any]:
             "capture": "AVAILABLE" if not capture["active"] else "IN_USE",
             "continuity": "AVAILABLE" if spaces > 0 else "LIMITED",
             "review_queue": "NEEDS_ACTION" if pending_items > 0 else "AVAILABLE",
-            "external_connectors": "NOT_CONFIGURED",
-            "conversation_screen_context": "MANUAL_AVAILABLE_AUTO_BLOCKED",
-            "conversation_human_coach": "BLOCKED_NOT_WIRED",
-            "external_writeback_execution": "DRAFT_ONLY_NO_CONNECTOR_EXECUTION",
+            "human_feedback_integrity": "NEEDS_RETENTION_CLEANUP" if orphan_guidance_feedback > 0 else "AVAILABLE",
+            "session_pack_context": "AVAILABLE",
+            "retrieval": "AVAILABLE",
+            "state_engine": "AVAILABLE",
+            "guidance_arbiter": "AVAILABLE",
+            "export_delete_integrity": "AVAILABLE",
+            "processing_policy": "AVAILABLE",
+            "speaker_diarization": "LIMITED_CHANNEL_ONLY",
+            "external_connectors": (
+                "CONNECTED"
+                if integration["connected_count"] > 0
+                else "ADAPTER_AVAILABLE_NOT_CONNECTED"
+                if integration["registered_adapters"]
+                else "NOT_CONFIGURED"
+            ),
+            "conversation_screen_context": "MANUAL_AND_EXPLICIT_AUTO_RUNTIME_AVAILABLE",
+            "conversation_share_privacy": "DESKTOP_RUNTIME_AVAILABLE_VERIFY_AT_START",
+            "conversation_human_coach": "RUNTIME_CANDIDATE_EXPLICIT_SESSION_LINK",
+            "external_writeback_execution": "REVIEWED_SECOND_EXPLICIT_EXECUTION_BOUNDARY",
         },
         "evidence": {
             "engineering": "SYNTHETIC_AND_LOCAL_RUNTIME",

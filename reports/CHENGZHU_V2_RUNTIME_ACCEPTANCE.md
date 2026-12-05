@@ -501,7 +501,7 @@ ctranslate2/onnxruntime 与 2.2.x 的 numpy 运行时兼容（不依赖侧车版
   `Invoke-WebRequest` 直接下好（合计 ~40 s），再用 `ELECTRON_BUILDER_BINARIES_DOWNLOAD_OVERRIDE_URL`
   指到本地 HTTP 服务；electron-builder 自带下载器会在同样网络下 600 s 超时。
 
-**卡点（同一个原因，两种工具链都试过）**
+**第一次尝试卡住：Electron 运行时下载**
 
 ```
 downloading url=https://github.com/electron/electron/releases/download/v41.10.7/electron-v41.10.7-win32-x64.zip size=143 MB parts=8
@@ -509,26 +509,38 @@ Timeout awaiting 'request' for 600000ms
 %LOCALAPPDATA%\electron\Cache -> 9.2 MB 的 .zip + 7 个 .part，合计约 57 MB / 143 MB
 ```
 
-Electron 运行时本体 143 MB，本机每次拉到 57 MB 附近就断。试过两次独立工具链：工作树 junction 的
-electron 41.10.7（electron-builder 25.1.8）、C: 干净 `npm ci` 的 electron 42.11.18
-（与 `desktop/package-lock.json` 一致，electron-builder 26.17.0），两次都停在同一个下载。
-所以本机**没有**产出 Setup.exe / Portable zip；带此功能的安装包只能来自 CI Release artifact
-（提交 `9eecdb0`、`3a94051` 上已成功产出）。
+GitHub release 资产在这台机器上只有 **6 KB/s**（实测 128 MB 请求 45 s 只到 0.28 MB），
+两套工具链（junction 的 electron 41.10.7 / 干净 `npm ci` 的 42.11.18）都停在同一处。
 
-**改为在真实冻结产物上验证这个功能（比模拟更有价值）**
+**换镜像后打通（本次做法，可复用）**
+
+- Electron 42.11.18 从 `npmmirror.com/mirrors/electron/` 取：**142.5 MB / 14 s（10.6 MB/s）**，
+  解包后 `electron.exe` 版本确认为 42.11.18，再用 `--config.electronDist=` 直接指向解包目录，
+  electron-builder 不再自己下载。
+- NSIS / winCodeSign 从 GitHub 单线程 `Invoke-WebRequest` 下载（1.29 / 0.73 / 5.37 MB，共约 40 s），
+  用 `7za` 解包后通过 `ELECTRON_BUILDER_NSIS_DIR` 与 `ELECTRON_BUILDER_NSIS_RESOURCES_DIR` 指给
+  electron-builder（`elevate.exe` 在 NSIS bundle 根目录、`plugins/x64-unicode/` 在 resources 目录）。
+  注意：用 `ELECTRON_BUILDER_BINARIES_DOWNLOAD_OVERRIDE_URL` 指向 `http://127.0.0.1:8791` 会失败在
+  `mkdir ...\eb-cache\127.0.0.1:8791\...`——缓存目录名里不能有冒号。
+
+**本机产物与完整验收（全部真实执行）**
 
 ```
-目标：electron-builder 已生成的 win-unpacked 里的 chengzhu-backend.exe（PyInstaller 冻结）
-GET  /api/stt/local-pack     -> bundled=false, wheels=17, pack_bytes=78032643, installed=false
-POST /api/stt/local-pack/install {"model":"tiny"}
-     403.5 s 后 state=ready, importable=True, files=17, bytes=78032643
-     site-packages/ 实际内容：av, ctranslate2, faster_whisper, filelock, colorama, flatbuffers, ...
-POST /api/stt/local-pack/uninstall -> 409（当前进程已加载 DLL）
+Chengzhu-Setup-x64.exe      150.10 MB  sha256 2a1424fab4268b1048b894faaf1ebb01c92a22d06e6b90c91a8b336c545b0701
+Chengzhu-Portable-x64.zip   187.70 MB  sha256 f8a30f2658339ea5eede582613d2c49786cc20a37e8a53ceb95710c7f6b13e85
+静默安装  /S /D=...         exit=0, 29.5 s, 425.8 MB / 936 文件, Chengzhu.exe 产品版本 42.11.18
+安装布局                    resources\backend\chengzhu-backend.exe + resources\frontend-dist\index.html
+                            + resources\LICENSE + resources\THIRD_PARTY_NOTICES.md 全部存在
+scripts/packaged_smoke.py   针对**已安装**目录跑：passed=true，license_bundled=true，third_party_notices_bundled=true
+启动应用                    窗口标题「成竹」，进程 Chengzhu ×5 + chengzhu-backend，用户数据目录生成（79 -> 90 文件）
+已安装后端的本功能           GET  /api/stt/local-pack -> bundled=false, wheels=17, pack_bytes=78032643
+                            POST /api/stt/test -> 「…一键下载安装，或改用外部流式 ASR 提供方。」
+                            （不含「约 91 MB」——文案修复确实进了产物）
+静默卸载  /S                 exit=0, 6.7 s, 安装目录消失、0 残留文件, 用户数据 90 文件保留
 ```
 
-`importable=True` 意味着 `verify_runtime()` 在**冻结进程**里真的 import 成功：pack 提供
-faster_whisper/ctranslate2/onnxruntime/av/tokenizers，numpy 由侧车提供。
-**PyInstaller 冻结解释器 + 外部 site-packages 这条路线由此从「推算」变成「实测可行」。**
+安装包未签名（`signAndEditExecutable: false`，本机无证书），SmartScreen 行为取决于用户环境；
+正式分发仍应走 CI 的签名流程。
 
 **这次实测又暴露一个真缺陷（已修）**：`uninstall()` 原来是「先 `rmtree` 再校验」，被占用时已经把
 pack 删掉一半——`pack.json` 被删 → `installed=False`，但文件还在（正是我在 ADR 里禁止的「静默半删」）。

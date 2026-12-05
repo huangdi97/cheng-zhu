@@ -1,8 +1,8 @@
 # Chengzhu v2 Real Pilot Operator Runbook
 
-**Status**: BETA.9 PUBLISHED · NEXT STABLE-PILOT BASELINE PENDING · STABLE POLICY v8 · SOURCE WORKSPACE v7  
-**Public Beta**: v2.0.0-beta.9  
-**Published source/tag SHA**: `146db913a4467e179d547b37fc006753f64655bb`  
+**Status**: BETA.7 RELEASE CANDIDATE · REAL-PILOT OPERATOR WORKFLOW · STABLE POLICY v7  
+**Public Beta**: v2.0.0-beta.6  
+**Published source/tag SHA**: `38a70b719b2d5b0c9e8273e6a908fed9229ab706`  
 **Stable v2**: NOT CLAIMED  
 **REAL_USER_VALIDATED**: FALSE  
 **PMF_PROVEN**: FALSE
@@ -15,22 +15,7 @@ It does not change any release or evidence claim by itself.
 
 The currently published participant-facing/runtime product remains `v2.0.0-beta.9`. **Do not start a new Stable-readiness pilot on beta.9 if you expect that evidence to enter the current source Stable handoff.** beta.9 predates packaged runtime provenance v13 and the wheel-artifact SHA256 baseline required by current source.
 
-Current source requires the next canonical Stable-pilot prerelease to package all of the following together:
-
-```text
-Stable Policy = v2.0-R1-stable-promotion-8
-Product schema >= v13
-Pilot Workspace = v2.0-R1-pilot-workspace-7
-Pilot Toolchain = v2.0-R1-pilot-toolchain-3
-Pilot Runtime Baseline = v2.0-R1-pilot-runtime-baseline-2
-Python Artifact Provenance = v2.0-R1-python-artifact-provenance-1
-Stable Handoff = v2.0-R1-stable-review-handoff-4
-Stable Authorization = v2.0-R1-stable-release-authorization-3
-```
-
-Workspace v7 freezes evaluator implementation, exact packaged runtime/source provenance, resolved Python package versions **and the SHA256 of every installed wheel artifact**. A pre-v7 workspace or pre-artifact packaged Session remains valid historical evidence but cannot be upgraded after the fact into this baseline. The next prerelease that actually packages these contracts (target: beta.10; publication not yet claimed here) should be used to create fresh Stable-readiness evidence.
-
-This runbook represents an operator workflow, not ordinary participant-facing Conversation UI, and its availability does not turn structurally selectable Sessions into authorized real use.
+The currently published participant-facing/runtime product remains `v2.0.0-beta.6`, which is immutable and packages Stable Policy v6. The repository is now freezing `v2.0.0-beta.7` so the downloadable prerelease and operator source both use Stable Policy v7 before new Stable-readiness evidence is accepted. Until beta.7 actually publishes, operators must use current source for Policy v7 evaluation rather than treating packaged beta.6 Policy v6 as authoritative. This runbook represents an operator workflow, not ordinary participant-facing Conversation UI, and its availability does not turn structurally selectable Sessions into authorized real use.
 
 Required launch profiles:
 
@@ -499,8 +484,10 @@ PILOT_EVIDENCE_CAPTURE_RUNTIME = TRUE
 AUTHORIZED_PILOT_MANIFEST_BUILDER = TRUE
 PILOT_WORKSPACE_ORCHESTRATOR = AVAILABLE
 PILOT_SESSION_INVENTORY = PRIVACY_MINIMIZED
-PUBLIC_BETA_PACKAGED_STABLE_POLICY = v2.0-R1-stable-promotion-7
-CURRENT_OPERATOR_STABLE_POLICY = v2.0-R1-stable-promotion-8
+PUBLIC_BETA_PACKAGED_STABLE_POLICY = v2.0-R1-stable-promotion-6
+NEXT_BETA_CANDIDATE = v2.0.0-beta.7
+CANDIDATE_PACKAGED_STABLE_POLICY = v2.0-R1-stable-promotion-7
+CURRENT_OPERATOR_STABLE_POLICY = v2.0-R1-stable-promotion-7
 PRODUCT_VALIDATION_INFRA_COMPLETE = TRUE
 PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW = FALSE
 V2_STABLE_RELEASE = FALSE

@@ -4,9 +4,7 @@ import type {
   CaptureMode,
   ConversationAskResult,
   ConversationCaptureStatus,
-  ConversationConnectorCatalogItem,
-  ConversationConnectorConnection,
-  ConversationConnectorSnapshot,
+  ConversationConnector,
   ConversationContinue,
   ConversationDraftAction,
   ConversationExternalExecution,
@@ -51,51 +49,7 @@ export const conversationApi = {
     `${B}/search?query=${encodeURIComponent(query)}&item_type=${encodeURIComponent(itemType)}&limit=${limit}`,
   ),
   diagnostics: () => request<Record<string, unknown>>(`${B}/diagnostics`),
-  integrationCatalog: () => request<unknown>(`${B}/integrations/catalog`).then((p) => list<ConversationConnectorCatalogItem>(p)),
-  integrationConnections: () => request<unknown>(`${B}/integrations/connections`).then((p) => list<ConversationConnectorConnection>(p)),
-  createIntegrationConnection: (body: {
-    provider_id: string
-    display_name?: string
-    granted_capabilities: string[]
-    provider_scopes?: string[]
-    credential_ref?: string
-    account_hint?: string
-  }) => request<ConversationConnectorConnection>(`${B}/integrations/connections`, json('POST', body)),
-  verifyIntegrationConnection: (id: string) =>
-    request<ConversationConnectorConnection>(`${B}/integrations/connections/${encodeURIComponent(id)}/verify`, json('POST')),
-  disconnectIntegrationConnection: (id: string) =>
-    request<ConversationConnectorConnection>(`${B}/integrations/connections/${encodeURIComponent(id)}/disconnect`, json('POST')),
-  revokeIntegrationConnection: (id: string) =>
-    request<ConversationConnectorConnection>(`${B}/integrations/connections/${encodeURIComponent(id)}/revoke`, json('POST')),
-  syncIntegrationConnection: (id: string, body: { space_id: string; capabilities?: string[]; query?: Record<string, unknown>; limit?: number }) =>
-    request<{ connection: ConversationConnectorConnection; snapshots: ConversationConnectorSnapshot[] }>(
-      `${B}/integrations/connections/${encodeURIComponent(id)}/sync`,
-      json('POST', body),
-    ),
-  connectorSnapshots: (spaceId: string, connectionId = '', limit = 200) =>
-    request<unknown>(
-      `${B}/spaces/${encodeURIComponent(spaceId)}/connector-snapshots?connection_id=${encodeURIComponent(connectionId)}&limit=${limit}`,
-    ).then((p) => list<ConversationConnectorSnapshot>(p)),
-  requestExternalExecution: (draftId: string, connection_id: string, target = '') =>
-    request<ConversationExternalExecution>(
-      `${B}/draft-actions/${encodeURIComponent(draftId)}/execution`,
-      json('POST', { connection_id, target }),
-    ),
-  externalExecutions: (draftId = '', limit = 200) =>
-    request<unknown>(
-      `${B}/integrations/executions?draft_action_id=${encodeURIComponent(draftId)}&limit=${limit}`,
-    ).then((p) => list<ConversationExternalExecution>(p)),
-  executeExternalRequest: (id: string) =>
-    request<ConversationExternalExecution>(`${B}/integrations/executions/${encodeURIComponent(id)}/execute`, json('POST')),
-  reconcileExternalRequest: (
-    id: string,
-    outcome: 'CONFIRMED_SUCCEEDED' | 'CONFIRMED_NOT_APPLIED',
-    note: string,
-    provider_reference = '',
-  ) => request<ConversationExternalExecution>(
-    `${B}/integrations/executions/${encodeURIComponent(id)}/reconcile`,
-    json('POST', { outcome, note, provider_reference }),
-  ),
+  connectors: () => request<{ items: ConversationConnector[]; providers: Array<{ provider: string; capabilities: string[]; health: Record<string, unknown> }> }>(`${B}/connectors`),
   demo: () => request<{
     evidence: 'SYNTHETIC_DEMO'
     scenario: string
@@ -288,4 +242,8 @@ export const conversationApi = {
     request<unknown>(`${B}/spaces/${encodeURIComponent(spaceId)}/draft-actions`).then((p) => list<ConversationDraftAction>(p)),
   reviewDraftAction: (id: string, action: 'APPROVE' | 'DISMISS' | 'RESET') =>
     request<ConversationDraftAction>(`${B}/draft-actions/${encodeURIComponent(id)}/review`, json('POST', { action })),
+  draftExecutions: (id: string) =>
+    request<unknown>(`${B}/draft-actions/${encodeURIComponent(id)}/executions`).then((p) => list<ConversationExternalExecution>(p)),
+  executeDraftAction: (id: string, connectorId: string) =>
+    request<ConversationExternalExecution>(`${B}/draft-actions/${encodeURIComponent(id)}/execute`, json('POST', { connector_id: connectorId })),
 }

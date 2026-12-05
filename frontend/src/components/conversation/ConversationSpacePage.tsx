@@ -97,6 +97,7 @@ export default function ConversationSpacePage({ spaceId, tab }: { spaceId: strin
   const integrationConnections = useAsync(() => conversationApi.integrationConnections(), [])
   const connectorSnapshots = useAsync(() => conversationApi.connectorSnapshots(spaceId), [spaceId])
   const retention = useAsync(() => conversationApi.retentionPreview(spaceId), [spaceId])
+  const connectors = useAsync(() => conversationApi.connectors(), [])
   const [sessionTitle, setSessionTitle] = useState('')
   const [scheduledAt, setScheduledAt] = useState('')
   const [capture, setCapture] = useState<CaptureMode>('NOTES_ONLY')
@@ -109,6 +110,7 @@ export default function ConversationSpacePage({ spaceId, tab }: { spaceId: strin
   const [externalWriteback, setExternalWriteback] = useState<'OFF' | 'REVIEW_REQUIRED'>('REVIEW_REQUIRED')
   const [participantConsent, setParticipantConsent] = useState<'NOT_RECORDED' | 'USER_REPORTS_ALLOWED' | 'USER_REPORTS_CONSENTED' | 'NOT_APPLICABLE'>('NOT_RECORDED')
   const [participantTransparency, setParticipantTransparency] = useState<'NOT_RECORDED' | 'USER_WILL_NOTIFY_VERBALLY' | 'USER_WILL_NOTIFY_IN_CHAT' | 'USER_REPORTS_ALREADY_NOTIFIED' | 'NOT_APPLICABLE'>('NOT_RECORDED')
+  const [connectorPermissions, setConnectorPermissions] = useState<string[]>([])
   const [consent, setConsent] = useState(false)
   const [preflight, setPreflight] = useState<ConversationPreflight | null>(null)
   const [sessionId, setSessionId] = useState('')
@@ -129,8 +131,6 @@ export default function ConversationSpacePage({ spaceId, tab }: { spaceId: strin
   const [editingGoalId, setEditingGoalId] = useState('')
   const [sourceSaving, setSourceSaving] = useState(false)
   const [draft, setDraft] = useState<ConversationDraftAction | null>(null)
-  const [integrationBusy, setIntegrationBusy] = useState(false)
-  const [executionConnectionId, setExecutionConnectionId] = useState('')
   const [execution, setExecution] = useState<ConversationExternalExecution | null>(null)
   const [lifecycleMessage, setLifecycleMessage] = useState('')
 
@@ -189,6 +189,7 @@ export default function ConversationSpacePage({ spaceId, tab }: { spaceId: strin
           external_writeback: externalWriteback,
           participant_consent_status: participantConsent,
           participant_transparency_plan: participantTransparency,
+          connector_permissions: connectorPermissions,
         },
       })
       setSessionId(session.id)
@@ -460,40 +461,12 @@ export default function ConversationSpacePage({ spaceId, tab }: { spaceId: strin
     finally { setSessionBusy(false) }
   }
 
-  const requestExecution = async () => {
-    if (!draft || draft.status !== 'APPROVED' || !executionConnectionId) return
-    setIntegrationBusy(true); setSessionError('')
-    try {
-      setExecution(await conversationApi.requestExternalExecution(draft.id, executionConnectionId, draft.target || ''))
-    } catch (e) { setSessionError(e instanceof Error ? e.message : String(e)) }
-    finally { setIntegrationBusy(false) }
-  }
-
-  const executeExternal = async () => {
-    if (!execution || !executionCanExecute) return
-    setIntegrationBusy(true); setSessionError('')
-    try { setExecution(await conversationApi.executeExternalRequest(execution.id)) }
+  const executeDraft = async (connectorId: string) => {
+    if (!draft || draft.status !== 'APPROVED') return
+    setSessionBusy(true); setSessionError('')
+    try { setExecution(await conversationApi.executeDraftAction(draft.id, connectorId)) }
     catch (e) { setSessionError(e instanceof Error ? e.message : String(e)) }
-    finally { setIntegrationBusy(false) }
-  }
-
-  const reconcileExternal = async (outcome: 'CONFIRMED_SUCCEEDED' | 'CONFIRMED_NOT_APPLIED') => {
-    if (!execution || execution.status !== 'UNKNOWN_OUTCOME') return
-    const note = window.prompt(
-      outcome === 'CONFIRMED_SUCCEEDED'
-        ? '请记录你在 provider 侧核对到的成功证据/说明。不会自动读取 provider。'
-        : '请记录你在 provider 侧核对“没有发生外部副作用”的证据/说明。只有这种结果才允许安全重试。',
-      '',
-    )?.trim()
-    if (!note) return
-    const providerReference = outcome === 'CONFIRMED_SUCCEEDED'
-      ? (window.prompt('可选：provider message/task/issue/reference id', '') ?? '').trim()
-      : ''
-    setIntegrationBusy(true); setSessionError('')
-    try {
-      setExecution(await conversationApi.reconcileExternalRequest(execution.id, outcome, note, providerReference))
-    } catch (e) { setSessionError(e instanceof Error ? e.message : String(e)) }
-    finally { setIntegrationBusy(false) }
+    finally { setSessionBusy(false) }
   }
 
   const start = async () => {
@@ -731,6 +704,19 @@ export default function ConversationSpacePage({ spaceId, tab }: { spaceId: strin
               <Field label="Human Assistance"><select className={inputCls} value={humanPolicy} onChange={(e) => setHumanPolicy(e.target.value as typeof humanPolicy)}><option value="HUMAN_FORBIDDEN">Forbidden</option><option value="HUMAN_PRACTICE_ONLY">Practice only</option><option value="HUMAN_ALLOWED">Allowed（runtime 未接线，会阻止开始）</option></select></Field>
               <Field label="屏幕共享保护"><select className={inputCls} value={sharePrivacy} onChange={(e) => setSharePrivacy(e.target.value as typeof sharePrivacy)}><option value="OFF">Off</option><option value="PRIVATE_OVERLAY">Private overlay（桌面开始时验证）</option></select></Field>
               <Field label="外部写回"><select className={inputCls} value={externalWriteback} onChange={(e) => setExternalWriteback(e.target.value as typeof externalWriteback)}><option value="REVIEW_REQUIRED">只生成草稿，必须确认</option><option value="OFF">完全关闭</option></select></Field>
+              <div className="rounded-xl border border-bg-tertiary/70 bg-bg-secondary/20 p-3 sm:col-span-2">
+                <div className="text-xs font-semibold text-text-secondary">Connector permissions</div>
+                <p className="mt-1 text-[11px] text-text-muted">这里只能选择后端真实注册且已连接的 capability。勾选会冻结进本场；没有真实 adapter 时不会显示“可连接”的假选项。</p>
+                {connectors.loading ? <div className="mt-2"><Loading /></div> : connectors.data?.items?.some((item) => item.available) ? <div className="mt-2 flex flex-wrap gap-2">
+                  {Array.from(new Set((connectors.data.items ?? []).filter((item) => item.available).flatMap((item) => item.capabilities))).map((cap) => {
+                    const checked = connectorPermissions.includes(cap)
+                    return <label key={cap} className="inline-flex items-center gap-1.5 rounded-lg border border-bg-tertiary px-2.5 py-1.5 text-[11px] text-text-secondary">
+                      <input type="checkbox" checked={checked} onChange={() => setConnectorPermissions((current) => checked ? current.filter((x) => x !== cap) : [...current, cap])} />
+                      {cap}
+                    </label>
+                  })}
+                </div> : <p className="mt-2 text-[11px] text-text-muted">当前没有可用 connector runtime；Calendar / Docs / Mail / project tracker 不会被伪装为已连接。</p>}
+              </div>
               <Field label="参与者同意状态（仅用户报告）"><select className={inputCls} value={participantConsent} onChange={(e) => setParticipantConsent(e.target.value as typeof participantConsent)}><option value="NOT_RECORDED">未记录 / 未确认</option><option value="USER_REPORTS_ALLOWED">用户报告当前场景允许</option><option value="USER_REPORTS_CONSENTED">用户报告已取得所需参与者同意</option><option value="NOT_APPLICABLE">不适用</option></select></Field>
               <Field label="透明告知计划（仅用户报告）"><select className={inputCls} value={participantTransparency} onChange={(e) => setParticipantTransparency(e.target.value as typeof participantTransparency)}><option value="NOT_RECORDED">尚未记录</option><option value="USER_WILL_NOTIFY_VERBALLY">我会口头告知</option><option value="USER_WILL_NOTIFY_IN_CHAT">我会在会议聊天中告知</option><option value="USER_REPORTS_ALREADY_NOTIFIED">我报告已完成告知</option><option value="NOT_APPLICABLE">不适用</option></select></Field>
               <div className="rounded-xl border border-bg-tertiary/70 bg-bg-secondary/25 p-3 text-[11px] text-text-muted">Speaker biometric identity、emotion/sentiment profiling、hidden-intent claims 在 v2 中固定为 OFF，不能由会话设置放开。</div>
@@ -842,40 +828,20 @@ export default function ConversationSpacePage({ spaceId, tab }: { spaceId: strin
               <SecondaryButton disabled={sessionBusy || continueData.session.policy?.external_writeback === 'OFF' || !continueData.decisions.length} onClick={() => makeDerivedDraft(continueData.session.id, 'UPDATE_DECISION_LOG_DRAFT')}>Decision Log Draft</SecondaryButton>
             </div>
             {continueData.session.policy?.external_writeback === 'OFF' ? <p className="mt-2 text-[11px] text-text-muted">本场 External Write-back = OFF，因此不会生成 follow-up / task / issue 草稿。</p> : null}
-            {draft ? <div className="mt-3 rounded-xl border border-bg-tertiary bg-bg-primary/60 p-3" data-testid="conversation-draft-action">
-              <div className="flex items-center gap-2"><StatusBadge tone={draft.status === 'APPROVED' ? 'ok' : draft.status === 'DISMISSED' ? 'muted' : 'warn'}>{draft.status}</StatusBadge><span className="text-xs font-semibold text-text-primary">{draft.title}</span><span className="text-[10px] text-text-muted">{DRAFT_EXECUTION_CAPABILITY[draft.kind]}</span></div>
+            {draft ? <div className="mt-3 rounded-xl border border-bg-tertiary bg-bg-primary/60 p-3">
+              <div className="flex items-center gap-2"><StatusBadge tone={draft.status === 'APPROVED' ? 'ok' : draft.status === 'DISMISSED' ? 'muted' : 'warn'}>{draft.status}</StatusBadge><span className="text-xs font-semibold text-text-primary">{draft.title}</span></div>
               <pre className="mt-2 whitespace-pre-wrap text-xs leading-relaxed text-text-secondary">{draft.content}</pre>
               {draft.status === 'DRAFT' ? <div className="mt-3 flex gap-2"><SecondaryButton onClick={() => reviewDraft('APPROVE')}>确认草稿</SecondaryButton><SecondaryButton onClick={() => reviewDraft('DISMISS')}>丢弃</SecondaryButton></div> : null}
-              {draft.status === 'APPROVED' ? <div className="mt-3 rounded-xl border border-bg-tertiary/70 bg-bg-secondary/30 p-3">
-                <div className="text-xs font-semibold text-text-secondary">External Execution · 第二次显式动作</div>
-                <p className="mt-1 text-[11px] text-text-muted">APPROVED 只代表本地草稿已审核。下面先创建 Execution Request；只有随后再次点击执行且 provider 返回成功，才可显示 SUCCEEDED。</p>
-                {compatibleExecutionConnections.length ? <>
-                  <select className={inputCls + ' mt-2'} aria-label="外部执行连接" value={executionConnectionId} onChange={(e) => { setExecutionConnectionId(e.target.value); setExecution(null) }}>
-                    <option value="">选择兼容的真实连接</option>
-                    {compatibleExecutionConnections.map((connection) => <option key={connection.id} value={connection.id}>{connection.display_name} · {connection.provider_id} · {connection.account_hint || connection.id.slice(0, 8)}</option>)}
-                  </select>
-                  {!execution ? <div className="mt-2"><SecondaryButton disabled={integrationBusy || !executionConnectionId} onClick={requestExecution}>创建 Execution Request</SecondaryButton></div> : <div className="mt-3 rounded-lg bg-bg-primary/60 px-3 py-2">
-                    <div className="flex flex-wrap items-center gap-2"><StatusBadge tone={execution.status === 'SUCCEEDED' ? 'ok' : ['FAILED', 'UNKNOWN_OUTCOME', 'BLOCKED'].includes(execution.status) ? 'warn' : 'muted'}>{execution.status}</StatusBadge><span className="text-[10px] text-text-muted">{execution.operation} · {execution.capability} · idempotency {execution.idempotency_key.slice(0, 8)}</span></div>
-                    {execution.error ? <div className="mt-2 text-[11px] text-status-risk">{execution.error}</div> : null}
-                    {executionCanExecute ? <div className="mt-2"><PrimaryButton disabled={integrationBusy} onClick={executeExternal}>{execution.status === 'FAILED' ? '安全重试外部动作' : '执行外部动作'}</PrimaryButton></div> : null}
-                    {execution.status === 'FAILED' && !executionRetrySafe ? <div className="mt-2 text-[11px] text-status-inferred">Provider 明确返回失败，但没有声明 retry_safe；成竹不会直接重试。</div> : null}
-                    {execution.status === 'UNKNOWN_OUTCOME' ? <div className="mt-2 rounded-lg border border-status-risk/30 bg-status-risk/5 px-2.5 py-2 text-[11px] text-status-risk">
-                      <div>结果不确定：外部副作用可能已经发生。请先到 provider 侧核对；此 audit row 禁止直接重试。</div>
-                      <div className="mt-2 flex flex-wrap gap-2">
-                        <SecondaryButton disabled={integrationBusy} onClick={() => reconcileExternal('CONFIRMED_SUCCEEDED')}>已核对：确实执行</SecondaryButton>
-                        <SecondaryButton disabled={integrationBusy} onClick={() => reconcileExternal('CONFIRMED_NOT_APPLIED')}>已核对：未执行，可安全重试</SecondaryButton>
-                      </div>
-                      <div className="mt-2 text-[10px] text-text-muted">这两个动作只记录你在 provider 侧的核对结果，不会自动假设或重放外部动作。</div>
-                    </div> : null}
-                    {execution.status === 'SUCCEEDED' ? <div className="mt-2">
-                      <div className="text-[11px] font-semibold text-status-direct">{executionReconciliation?.source === 'USER_REPORTED_PROVIDER_CHECK' ? '你已记录 provider-side reconciliation：确认外部动作已发生。实际执行时间未知；这不是原 adapter 的 ok=true 响应。' : 'Provider 已明确返回 ok=true；这条 execution audit 会保留，并与用户事后 reconciliation 明确区分。'}</div>
-                      {executionReconciliation?.note ? <div className="mt-1 text-[10px] text-text-muted">核对说明 · {executionReconciliation.note}</div> : null}
-                      {Object.keys(execution.response ?? {}).length ? <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap text-[10px] text-text-muted">{JSON.stringify(execution.response, null, 2)}</pre> : null}
-                    </div> : null}
-                  </div>}
-                </> : <p className="mt-2 text-[11px] text-status-inferred">当前没有同时满足 adapter available + CONNECTED + {draftCapability} grant 的账户。本地 APPROVED 草稿会保留，但不会伪装成已发送/已创建。</p>}
-              </div> : null}
-              <p className="mt-2 text-[11px] text-text-muted">确认草稿 ≠ 外部执行。Execution Request ≠ 执行成功。直接成功必须来自 provider adapter 明确 ok=true；UNKNOWN_OUTCOME 只能通过 provider-side reconciliation 记录“已确认发生”或“已确认未发生”。两类成功证据在 audit 中保持可区分，只有“确认未发生”才会把该 row 变成 retry_safe。</p>
+              {draft.status === 'APPROVED' ? (() => {
+                const capability = draft.kind === 'FOLLOWUP_EMAIL_DRAFT' ? 'mail.send' : draft.kind === 'CREATE_TASK_DRAFT' ? 'task.create' : draft.kind === 'CREATE_ISSUE_DRAFT' ? 'issue.create' : 'decision_log.write'
+                const targets = connectors.data?.items?.filter((item) => item.available && item.capabilities.includes(capability)) ?? []
+                return <div className="mt-3">
+                  <div className="text-[11px] font-semibold text-text-secondary">External execution · {capability}</div>
+                  {targets.length ? <div className="mt-2 flex flex-wrap gap-2">{targets.map((item) => <SecondaryButton key={item.id} disabled={sessionBusy} onClick={() => executeDraft(item.id)}>执行到 {item.label || item.provider}</SecondaryButton>)}</div> : <p className="mt-1 text-[11px] text-text-muted">没有已连接且获得该 capability 的 provider；草稿会继续保留在本地。</p>}
+                  {execution ? <div className="mt-2 text-[11px] text-text-muted">Execution · <span className={execution.status === 'SUCCEEDED' ? 'text-status-direct' : execution.status === 'FAILED' ? 'text-status-risk' : 'text-status-inferred'}>{execution.status}</span>{execution.external_ref ? ` · ref ${execution.external_ref}` : ''}{execution.error ? ` · ${execution.error}` : ''}</div> : null}
+                </div>
+              })() : null}
+              <p className="mt-2 text-[11px] text-text-muted">确认只代表你审核了本地草稿；只有上方 External execution 明确返回 SUCCEEDED 才表示外部系统执行成功。</p>
             </div> : null}
             {continueData.candidates.length ? <div className="mt-4 space-y-2"><div className="text-xs font-semibold text-text-secondary">逐项确认 AI / 会中提取</div>{continueData.candidates.map((item) => <ItemRow key={item.id} item={item} onChanged={async () => { setContinueData(await conversationApi.continue(continueData.session.id)); await detail.reload(); await prepare.reload() }} />)}</div> : <p className="mt-3 text-xs text-status-direct">没有未确认事项。</p>}
           </div> : null}

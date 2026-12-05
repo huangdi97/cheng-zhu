@@ -7,7 +7,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
 from api.product.common import domain_errors
-from services.product import conversation_capture, conversation_integrations, conversation_screen, conversations
+from services.product import conversation_capture, conversation_connectors, conversation_screen, conversations
 
 router = APIRouter(prefix="/conversation", tags=["product-conversation"])
 
@@ -111,127 +111,36 @@ def diagnostics():
     return conversations.diagnostics()
 
 
-class IntegrationConnectionCreate(BaseModel):
-    provider_id: str = Field(max_length=100)
-    display_name: str = Field(default="", max_length=200)
-    granted_capabilities: list[str] = Field(default_factory=list)
-    provider_scopes: list[str] = Field(default_factory=list)
-    credential_ref: str = Field(default="", max_length=300)
-    account_hint: str = Field(default="", max_length=300)
-
-
-class IntegrationSync(BaseModel):
-    space_id: str = Field(max_length=200)
+class ConnectorConnect(BaseModel):
+    provider: str = Field(max_length=100)
+    label: str = Field(default="", max_length=200)
     capabilities: list[str] = Field(default_factory=list)
-    query: dict[str, Any] = Field(default_factory=dict)
-    limit: int = Field(default=100, ge=1, le=500)
+    scopes: list[str] = Field(default_factory=list)
+    metadata: dict[str, Any] = Field(default_factory=dict)
 
 
-class IntegrationExecutionRequest(BaseModel):
-    connection_id: str = Field(max_length=200)
-    target: str = Field(default="", max_length=1000)
+class ConnectorExecute(BaseModel):
+    connector_id: str = Field(max_length=200)
 
 
-class IntegrationReconcileRequest(BaseModel):
-    outcome: str = Field(max_length=80)
-    note: str = Field(min_length=1, max_length=4000)
-    provider_reference: str = Field(default="", max_length=1000)
+@router.get("/connectors")
+def connectors():
+    return {
+        "items": conversation_connectors.list_connectors(),
+        "providers": conversation_connectors.registered_providers(),
+    }
 
 
-@router.get("/integrations/catalog")
-def integration_catalog():
-    return {"items": conversation_integrations.catalog()}
-
-
-@router.get("/integrations/connections")
-def integration_connections():
-    return {"items": conversation_integrations.list_connections()}
-
-
-@router.post("/integrations/connections")
-def create_integration_connection(body: IntegrationConnectionCreate):
+@router.post("/connectors/connect")
+def connect_connector(body: ConnectorConnect):
     with domain_errors():
-        return conversation_integrations.create_connection(**body.model_dump())
+        return conversation_connectors.connect(**body.model_dump())
 
 
-@router.post("/integrations/connections/{connection_id}/verify")
-def verify_integration_connection(connection_id: str):
+@router.post("/connectors/{connector_id}/disconnect")
+def disconnect_connector(connector_id: str):
     with domain_errors():
-        return conversation_integrations.verify_and_connect(connection_id)
-
-
-@router.post("/integrations/connections/{connection_id}/disconnect")
-def disconnect_integration_connection(connection_id: str):
-    with domain_errors():
-        return conversation_integrations.disconnect(connection_id)
-
-
-@router.post("/integrations/connections/{connection_id}/revoke")
-def revoke_integration_connection(connection_id: str):
-    with domain_errors():
-        return conversation_integrations.revoke(connection_id)
-
-
-@router.post("/integrations/connections/{connection_id}/sync")
-def sync_integration_connection(connection_id: str, body: IntegrationSync):
-    with domain_errors():
-        return conversation_integrations.sync_connection(
-            connection_id,
-            body.space_id,
-            capabilities=body.capabilities,
-            query=body.query,
-            limit=body.limit,
-        )
-
-
-@router.get("/spaces/{space_id}/connector-snapshots")
-def connector_snapshots(space_id: str, connection_id: str = "", limit: int = 200):
-    with domain_errors():
-        return {
-            "items": conversation_integrations.list_snapshots(
-                space_id,
-                connection_id=connection_id,
-                limit=limit,
-            )
-        }
-
-
-@router.post("/draft-actions/{action_id}/execution")
-def request_external_execution(action_id: str, body: IntegrationExecutionRequest):
-    with domain_errors():
-        return conversation_integrations.request_execution(
-            action_id,
-            body.connection_id,
-            target=body.target,
-        )
-
-
-@router.get("/integrations/executions")
-def integration_executions(draft_action_id: str = "", limit: int = 200):
-    with domain_errors():
-        return {
-            "items": conversation_integrations.list_executions(
-                draft_action_id=draft_action_id,
-                limit=limit,
-            )
-        }
-
-
-@router.post("/integrations/executions/{execution_id}/execute")
-def execute_integration_request(execution_id: str):
-    with domain_errors():
-        return conversation_integrations.execute_request(execution_id)
-
-
-@router.post("/integrations/executions/{execution_id}/reconcile")
-def reconcile_integration_request(execution_id: str, body: IntegrationReconcileRequest):
-    with domain_errors():
-        return conversation_integrations.reconcile_unknown_outcome(
-            execution_id,
-            body.outcome,
-            note=body.note,
-            provider_reference=body.provider_reference,
-        )
+        return conversation_connectors.disconnect(connector_id)
 
 
 @router.get("/demo")
@@ -623,32 +532,16 @@ def review_draft_action(action_id: str, body: DraftActionReview):
         return conversations.review_draft_action(action_id, body.action)
 
 
-class ConversationFeedbackBody(BaseModel):
-    kind: str = Field(max_length=40)
-    target_id: str = Field(default="", max_length=200)
-    labels: dict[str, Any] = Field(default_factory=dict)
-    note: str = Field(default="", max_length=2000)
-
-
-@router.get("/sessions/{session_id}/feedback-review")
-def feedback_review(session_id: str, limit: int = 40):
+@router.get("/draft-actions/{action_id}/executions")
+def draft_executions(action_id: str):
     with domain_errors():
-        return conversation_feedback.review_queue(session_id, limit=limit)
+        return {"items": conversation_connectors.list_executions(action_id)}
 
 
-@router.post("/sessions/{session_id}/feedback")
-def record_feedback(session_id: str, body: ConversationFeedbackBody):
+@router.post("/draft-actions/{action_id}/execute")
+def execute_draft_action(action_id: str, body: ConnectorExecute):
     with domain_errors():
-        # Reviewer provenance is fixed server-side. The public product API
-        # cannot claim an external/verified human identity.
-        return conversation_feedback.upsert_feedback(
-            session_id,
-            kind=body.kind,
-            target_id=body.target_id,
-            labels=body.labels,
-            note=body.note,
-            reviewer_kind="SELF_USER",
-        )
+        return conversation_connectors.execute_draft_action(action_id, body.connector_id)
 
 
 class GuidanceBody(BaseModel):

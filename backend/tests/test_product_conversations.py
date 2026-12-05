@@ -41,7 +41,7 @@ def _connect_calendar_read_adapter(label: str = "Work Calendar"):
 
 
 def test_v2_schema_is_additive_and_keeps_v1_tables(product_env):
-    assert store.schema_version() == 9
+    assert store.schema_version() == 8
     conn = sqlite3.connect(store.DB_PATH)
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     conn.close()
@@ -60,9 +60,8 @@ def test_v2_schema_is_additive_and_keeps_v1_tables(product_env):
         "conversation_transcript_segment",
         "conversation_provenance_tombstone",
         "conversation_screen_context",
-        "conversation_connector_connection",
-        "conversation_connector_snapshot",
-        "conversation_connector_execution",
+        "conversation_connector",
+        "conversation_external_execution",
     } <= tables
     conn = sqlite3.connect(store.DB_PATH)
     try:
@@ -3899,7 +3898,7 @@ def test_conversation_diagnostics_reports_local_engineering_not_pmf(product_env)
         "created_at": 3.0,
     })
     diag = conversations.diagnostics()
-    assert diag["schema_version"] == 9
+    assert diag["schema_version"] == 8
     assert diag["runtime"]["spaces"] == 1
     assert diag["runtime"]["sessions"] == 1
     assert diag["runtime"]["pending_review_items"] == 1
@@ -3920,6 +3919,11 @@ def test_conversation_diagnostics_reports_local_engineering_not_pmf(product_env)
     assert diag["health"]["export_delete_integrity"] == "AVAILABLE"
     assert diag["health"]["processing_policy"] == "AVAILABLE"
     assert diag["health"]["speaker_diarization"] == "LIMITED_CHANNEL_ONLY"
+    assert diag["health"]["external_connectors"] == "NOT_CONFIGURED"
+    assert diag["health"]["external_writeback_execution"] == "DRAFT_ONLY_NO_CONNECTED_PROVIDER"
+    assert diag["runtime"]["connected_connectors"] == 0
+    assert diag["runtime"]["external_execution_succeeded"] == 0
+    assert diag["runtime"]["external_execution_failed"] == 0
 
 
 

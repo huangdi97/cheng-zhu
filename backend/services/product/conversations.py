@@ -16,7 +16,7 @@ import json
 import re
 from typing import Any, Optional
 
-from services.product import conversation_connectors, conversation_integrations, conversation_screen, materials
+from services.product import conversation_connectors, conversation_screen, materials
 from services.product.future_profile import (
     AssistanceMode,
     ConversationItemState,
@@ -1202,6 +1202,7 @@ def _preflight_context_fingerprint(
     policy: dict[str, Any],
     processing_runtime: dict[str, Any],
     screen_runtime: dict[str, Any],
+    connector_runtime: Optional[dict[str, Any]] = None,
 ) -> str:
     """Hash every mutable input that can materially change the eventual Pack.
 
@@ -1292,6 +1293,12 @@ def _preflight_context_fingerprint(
         },
         "processing_runtime": processing_runtime,
         "screen_runtime": screen_runtime,
+        "connector_runtime": {
+            "requested": list((connector_runtime or {}).get("requested") or []),
+            "resolved": dict((connector_runtime or {}).get("resolved") or {}),
+            "missing": list((connector_runtime or {}).get("missing") or []),
+            "ok": bool((connector_runtime or {}).get("ok", True)),
+        },
     }
     raw = json.dumps(snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
@@ -1325,10 +1332,18 @@ def preflight(session_id: str, *, record_fingerprint: bool = True) -> dict[str, 
             "message": message,
         })
 
-    connector_runtime = conversation_integrations.resolve_session_permissions(
-        list(policy.get("connector_permissions") or [])
-    )
-    connector_ok = bool(connector_runtime["ok"])
+    connector_permissions = list(policy.get("connector_permissions") or [])
+    try:
+        connector_runtime = conversation_connectors.capability_status(connector_permissions)
+    except ValueError as exc:
+        connector_runtime = {
+            "requested": connector_permissions,
+            "resolved": {},
+            "missing": connector_permissions,
+            "ok": False,
+            "error": str(exc),
+        }
+    connector_ok = bool(connector_runtime.get("ok", False))
     if not connector_ok:
         blocked_names = ", ".join(
             f"{item['capability']}:{item['reason']}" for item in connector_runtime["blocked"]
@@ -1337,8 +1352,9 @@ def preflight(session_id: str, *, record_fingerprint: bool = True) -> dict[str, 
             "key": "connector_runtime",
             "label": "连接器权限",
             "message": (
-                "本场请求的 connector capability 没有真实 adapter + 已连接账户 + exact grant；"
-                f"{blocked_names or 'NO_CONNECTED_ACCOUNT'}。不会用 provider catalog 或 placeholder 放行。"
+                str(connector_runtime.get("error") or "")
+                or "以下 connector capability 尚无真实已连接 runtime："
+                + ", ".join(connector_runtime.get("missing") or [])
             ),
         })
 
@@ -1417,7 +1433,7 @@ def preflight(session_id: str, *, record_fingerprint: bool = True) -> dict[str, 
         })
 
     context_fingerprint = _preflight_context_fingerprint(
-        session, space, pack_inputs, policy, processing_runtime, screen_runtime
+        session, space, pack_inputs, policy, processing_runtime, screen_runtime, connector_runtime
     )
     if record_fingerprint and session["status"] == "UPCOMING":
         state = dict(session.get("state") or {})
@@ -1459,10 +1475,10 @@ def preflight(session_id: str, *, record_fingerprint: bool = True) -> dict[str, 
         {"key": "retention", "label": "转写保留", "value": f"{retention.get('preset', 'STANDARD')} · {retention.get('transcript_days', 30)}d", "ok": True},
         {"key": "sources", "label": "带入来源", "value": f"{ready_source_count}/{selected_source_count} Ready", "ok": ready_source_count == selected_source_count},
         {"key": "quick_notes", "label": "Quick Notes", "value": f"{ready_note_count}/{selected_note_count} available", "ok": ready_note_count == selected_note_count},
-        {"key": "connector_snapshots", "label": "外部来源快照", "value": f"{ready_connector_count}/{selected_connector_count} frozen", "ok": ready_connector_count == selected_connector_count},
         {"key": "connectors", "label": "连接器权限", "value": (
-            "0" if not policy.get("connector_permissions")
-            else f"{len(connector_runtime.get('grants') or [])}/{len(policy.get('connector_permissions') or [])} connected"
+            "0"
+            if not connector_permissions
+            else f"{len(connector_runtime.get('resolved') or {})}/{len(connector_permissions)} available"
         ), "ok": connector_ok},
         {"key": "participant_consent", "label": "参与者同意状态（用户报告）", "value": policy["participant_consent_status"], "ok": participant_consent_ok},
         {"key": "participant_transparency", "label": "参与者透明告知（用户计划）", "value": policy["participant_transparency_plan"], "ok": participant_transparency_ok},
@@ -1499,6 +1515,7 @@ def preflight(session_id: str, *, record_fingerprint: bool = True) -> dict[str, 
         "screen_runtime": screen_runtime,
         "integration_runtime": integration_runtime,
         "share_privacy_runtime": share_privacy_runtime,
+        "connector_runtime": connector_runtime,
         "pack_preview": {
             "goal_ids": list(session.get("goal_ids") or []),
             "selected_source_ids": list(space.get("selected_source_ids") or []),
@@ -1545,6 +1562,8 @@ def preflight(session_id: str, *, record_fingerprint: bool = True) -> dict[str, 
             "resolved_ai_behavior": ai_behavior,
             "processing_runtime": processing_runtime,
             "screen_runtime": screen_runtime,
+            "share_privacy_runtime": share_privacy_runtime,
+            "connector_runtime": connector_runtime,
             "policy": {
                 **policy,
                 "capture_mode": session["capture_mode"],
@@ -1581,6 +1600,19 @@ def freeze_pack(
     participants = store.select("conversation_participant", where="space_id = ?", params=(space["id"],), order="created_at ASC")
     prepared = prepare_space(space["id"])
     frozen_goals = _goals_for_session(session)
+    policy = _normalize_session_policy(session.get("policy"))
+    connector_permissions = list(policy.get("connector_permissions") or [])
+    connector_context = conversation_connectors.collect_read_context(
+        connector_permissions,
+        query={
+            "space_id": space["id"],
+            "space_title": space.get("title") or "",
+            "profile": space.get("profile") or "",
+            "session_id": session_id,
+            "session_title": session.get("title") or "",
+            "goal": frozen_goals[0]["title"] if frozen_goals else "",
+        },
+    ) if any(cap in conversation_connectors.READ_CAPABILITIES for cap in connector_permissions) else []
 
     payload = {
         "contract": "v2.0-R1",
@@ -1627,7 +1659,9 @@ def freeze_pack(
             "contribution_candidates": list(prepared.get("contribution_candidates") or []),
         },
         "expression_profile": _expression_profile(),
-        "resolved_ai_behavior": resolved_ai_behavior(_normalize_session_policy(session.get("policy"))),
+        "connector_context": connector_context,
+        "connector_runtime": conversation_connectors.capability_status(connector_permissions),
+        "resolved_ai_behavior": resolved_ai_behavior(policy),
         "processing_runtime": processing_runtime_status(session),
         "screen_runtime": conversation_screen.vision_runtime_status(session),
         "connector_runtime": conversation_integrations.resolve_session_permissions(
@@ -1639,7 +1673,7 @@ def freeze_pack(
             else share_privacy_runtime_status(session)
         ),
         "policy": {
-            **_normalize_session_policy(session.get("policy")),
+            **policy,
             "capture_mode": session["capture_mode"],
             "processing_mode": session["processing_mode"],
             "assistance_mode": session["assistance_mode"],
@@ -1848,6 +1882,18 @@ def session_context(session_id: str) -> dict[str, Any]:
                 "unknown": list(counterparty.get("unknown") or []),
             },
         })
+    connector_context = [
+        {
+            "connector_id": item.get("connector_id") or "",
+            "provider": item.get("provider") or "",
+            "capability": item.get("capability") or "",
+            "external_id": item.get("external_id") or "",
+            "title": item.get("title") or "",
+            "content_hash": item.get("content_hash") or "",
+            "visibility": item.get("visibility") or "PRIVATE",
+        }
+        for item in payload.get("connector_context") or []
+    ]
     return {
         "session_id": session_id,
         "conversation_state": conversation_state(session_id),
@@ -1858,6 +1904,8 @@ def session_context(session_id: str) -> dict[str, Any]:
         "quick_notes": notes,
         "connector_snapshots": connector_snapshots,
         "participants": participants,
+        "connector_context": connector_context,
+        "connector_runtime": payload.get("connector_runtime") or {"requested": [], "resolved": {}, "missing": [], "ok": True},
         "expression_profile": payload.get("expression_profile") or {},
         "resolved_ai_behavior": payload.get("resolved_ai_behavior") or resolved_ai_behavior(_normalize_session_policy(session.get("policy"))),
         "processing_runtime": payload.get("processing_runtime") or {},
@@ -2017,36 +2065,33 @@ def ask(session_id: str, question: str) -> dict[str, Any]:
                 }],
             }))
 
-    # 3) Explicitly selected external connector snapshots are frozen references.
-    # They remain REFERENCE_SOURCE regardless of provider; external systems do
-    # not bypass Conversation review/truth promotion.
-    for snapshot in pack.get("connector_snapshots") or []:
+    # 3) External read-only context was fetched through a real connector and
+    # frozen into this Session Pack. It is reference context, never confirmed
+    # Conversation truth merely because a provider returned it.
+    for external in pack.get("connector_context") or []:
         haystack = " ".join([
-            str(snapshot.get("title") or ""),
-            str(snapshot.get("excerpt") or ""),
+            str(external.get("title") or ""),
+            str(external.get("excerpt") or ""),
         ])
         lexical = _text_match_score(question, haystack)
         if lexical:
-            ranked.append((lexical + 4, float(snapshot.get("occurred_at") or snapshot.get("created_at") or 0), {
-                "id": str(snapshot.get("id") or ""),
-                "kind": "CONNECTOR_SNAPSHOT",
-                "authority": "REFERENCE_SOURCE",
-                "title": str(snapshot.get("title") or "External Context")[:300],
-                "excerpt": str(snapshot.get("excerpt") or "")[:500],
+            ranked.append((lexical + 4, 0.0, {
+                "id": str(external.get("external_id") or external.get("content_hash") or ""),
+                "kind": "CONNECTOR_CONTEXT",
+                "authority": "EXTERNAL_REFERENCE",
+                "title": str(external.get("title") or external.get("provider") or "External context")[:300],
+                "excerpt": str(external.get("excerpt") or "")[:500],
                 "item_type": "",
                 "state": "",
                 "review_status": "",
                 "source_refs": [{
-                    "kind": "CONNECTOR_SNAPSHOT",
-                    "id": str(snapshot.get("id") or ""),
-                    "provider_id": str(snapshot.get("provider_id") or ""),
-                    "connection_id": str(snapshot.get("connection_id") or ""),
-                    "capability": str(snapshot.get("capability") or ""),
-                    "external_kind": str(snapshot.get("external_kind") or ""),
-                    "external_id": str(snapshot.get("external_id") or ""),
-                    "content_hash": str(snapshot.get("content_hash") or ""),
-                    "occurred_at": snapshot.get("occurred_at"),
-                    "visibility": str(snapshot.get("visibility") or "PRIVATE"),
+                    "kind": "CONNECTOR_CONTEXT",
+                    "id": str(external.get("external_id") or ""),
+                    "provider": str(external.get("provider") or ""),
+                    "connector_id": str(external.get("connector_id") or ""),
+                    "capability": str(external.get("capability") or ""),
+                    "content_hash": str(external.get("content_hash") or ""),
+                    "visibility": str(external.get("visibility") or "PRIVATE"),
                 }],
             }))
 
@@ -2136,6 +2181,7 @@ def ask(session_id: str, question: str) -> dict[str, Any]:
         "CONFIRMED_TRUTH": "已确认历史",
         "PERSONAL_EVIDENCE": "本场个人证据",
         "REFERENCE_SOURCE": "本场参考来源",
+        "EXTERNAL_REFERENCE": "本场外部参考",
         "USER_NOTE_NOT_EVIDENCE": "本场 Quick Note",
         "OBSERVED_NOT_CONFIRMED": "本场观察",
     }.get(top["authority"], "可追溯来源")
@@ -3276,6 +3322,7 @@ def guidance_from_transcript(
                 "CONFIRMED_TRUTH": "已确认历史",
                 "PERSONAL_EVIDENCE": "本场个人证据",
                 "REFERENCE_SOURCE": "本场参考来源",
+                "EXTERNAL_REFERENCE": "本场外部参考",
                 "USER_NOTE_NOT_EVIDENCE": "本场 Quick Note（非证据）",
             }.get(str(useful.get("authority") or ""), "可追溯来源")
             cue = f"{answer_text}：{useful.get('title') or ''}"
@@ -3350,7 +3397,7 @@ def guidance_from_transcript(
     useful = next(
         (
             match for match in result.get("matches") or []
-            if match.get("authority") in {"CONFIRMED_TRUTH", "PERSONAL_EVIDENCE", "REFERENCE_SOURCE"}
+            if match.get("authority") in {"CONFIRMED_TRUTH", "PERSONAL_EVIDENCE", "REFERENCE_SOURCE", "EXTERNAL_REFERENCE"}
         ),
         None,
     )
@@ -3733,6 +3780,12 @@ def export_session(session_id: str) -> dict[str, Any]:
         params=(session_id,),
         order="created_at ASC",
     )
+    draft_ids = [draft["id"] for draft in drafts]
+    executions = [
+        row
+        for draft_id in draft_ids
+        for row in conversation_connectors.list_executions(draft_id)
+    ]
     packs = store.select(
         "conversation_session_pack",
         where="session_id = ?",
@@ -3744,10 +3797,17 @@ def export_session(session_id: str) -> dict[str, Any]:
         if item["review_status"] in {"USER_CONFIRMED", "USER_EDITED", "SOURCE_CONFIRMED"}
     ]
     candidates = [item for item in items if item["review_status"] == "AI_EXTRACTED"]
+    connector_ids = {str(row.get("connector_id") or "") for row in executions if row.get("connector_id")}
     source_manifest: list[dict[str, Any]] = []
     quick_notes: list[dict[str, Any]] = []
     for pack in packs:
         payload = dict(pack.get("payload") or {})
+        connector_ids.update(str(x) for x in (payload.get("connector_runtime") or {}).get("resolved", {}).values() if str(x))
+        connector_ids.update(
+            str(item.get("connector_id") or "")
+            for item in payload.get("connector_context") or []
+            if item.get("connector_id")
+        )
         for source in payload.get("sources") or []:
             source_manifest.append({
                 "material_id": source.get("material_id") or "",
@@ -3783,8 +3843,8 @@ def export_session(session_id: str) -> dict[str, Any]:
         "export_manifest": {
             "categories": [
                 "session", "transcript", "screen_context_observations", "quick_notes", "confirmed_items",
-                "unconfirmed_candidates", "guidance", "draft_actions", "source_manifest",
-                "connector_snapshots", "connector_connections", "external_execution_audit", "session_packs",
+                "unconfirmed_candidates", "guidance", "draft_actions", "external_executions",
+                "connector_metadata", "source_manifest", "session_packs",
             ],
             "privacy": "LOCAL_EXPORT",
             "contains_external_secrets": False,
@@ -3802,9 +3862,10 @@ def export_session(session_id: str) -> dict[str, Any]:
         "unconfirmed_candidates": candidates,
         "guidance": guidance,
         "draft_actions": drafts,
-        "external_execution_audit": [
-            row for row in store.select("conversation_connector_execution", order="created_at ASC")
-            if row["draft_action_id"] in {draft["id"] for draft in drafts}
+        "external_executions": executions,
+        "connector_metadata": [
+            row for connector_id in sorted(connector_ids)
+            if (row := store.get("conversation_connector", connector_id)) is not None
         ],
         "source_manifest": source_manifest,
         "connector_snapshots": integration["connector_snapshots"],
@@ -4372,6 +4433,19 @@ def diagnostics() -> dict[str, Any]:
         "SELECT COUNT(*) FROM conversation_guidance_event WHERE status = 'SUPPRESSED' "
         "AND reason IN ('POLICY_AI_FORBIDDEN','SOURCE_VISIBILITY_BLOCKED','SOCIAL_RISK','STALE_CONTEXT','SUGGESTION_BUDGET')"
     ) or 0)
+    connector_rows = conversation_connectors.list_connectors()
+    connector_connected = sum(1 for row in connector_rows if row.get("available"))
+    connector_capabilities = sorted({
+        capability
+        for row in connector_rows if row.get("available")
+        for capability in (row.get("capabilities") or [])
+    })
+    external_succeeded = int(store.scalar(
+        "SELECT COUNT(*) FROM conversation_external_execution WHERE status = 'SUCCEEDED'"
+    ) or 0)
+    external_failed = int(store.scalar(
+        "SELECT COUNT(*) FROM conversation_external_execution WHERE status = 'FAILED'"
+    ) or 0)
     capture = conversation_capture.status()
     integration = conversation_integrations.diagnostics()
     return {
@@ -4400,9 +4474,10 @@ def diagnostics() -> dict[str, Any]:
             "orphan_guidance_feedback_rows": orphan_guidance_feedback,
             "duplicate_suppressed": duplicate_suppressed,
             "policy_suppressed": policy_suppressed,
-            "connector_snapshots": connector_snapshots,
-            "connector_execution_requests": connector_executions,
-            "connector_execution_succeeded": successful_executions,
+            "connected_connectors": connector_connected,
+            "connector_capabilities": connector_capabilities,
+            "external_execution_succeeded": external_succeeded,
+            "external_execution_failed": external_failed,
         },
         "integrations": integrations,
         "evaluation": {
@@ -4458,17 +4533,11 @@ def diagnostics() -> dict[str, Any]:
             "export_delete_integrity": "AVAILABLE",
             "processing_policy": "AVAILABLE",
             "speaker_diarization": "LIMITED_CHANNEL_ONLY",
-            "external_connectors": (
-                "CONNECTED"
-                if integration["connected_count"] > 0
-                else "ADAPTER_AVAILABLE_NOT_CONNECTED"
-                if integration["registered_adapters"]
-                else "NOT_CONFIGURED"
-            ),
+            "external_connectors": "AVAILABLE" if connector_connected else "NOT_CONFIGURED",
             "conversation_screen_context": "MANUAL_AND_EXPLICIT_AUTO_RUNTIME_AVAILABLE",
             "conversation_share_privacy": "DESKTOP_RUNTIME_AVAILABLE_VERIFY_AT_START",
             "conversation_human_coach": "RUNTIME_CANDIDATE_EXPLICIT_SESSION_LINK",
-            "external_writeback_execution": "REVIEWED_SECOND_EXPLICIT_EXECUTION_BOUNDARY",
+            "external_writeback_execution": "CONNECTOR_RUNTIME_AVAILABLE" if connector_connected else "DRAFT_ONLY_NO_CONNECTED_PROVIDER",
         },
         "evidence": {
             "engineering": "SYNTHETIC_AND_LOCAL_RUNTIME",
@@ -4547,17 +4616,38 @@ def export_space(space_id: str) -> dict[str, Any]:
         params=(space_id,),
         order="deleted_at ASC",
     )
-    integration = _space_integration_export(space_id)
-    packs = store.select("conversation_session_pack", where="space_id = ?", params=(space_id,), order="created_at ASC")
+    space_packs = store.select(
+        "conversation_session_pack", where="space_id = ?", params=(space_id,), order="created_at ASC"
+    )
+    space_executions = store.rows(
+        "SELECT e.* FROM conversation_external_execution e "
+        "JOIN conversation_draft_action d ON d.id = e.draft_action_id "
+        "WHERE d.space_id = ? ORDER BY e.created_at ASC",
+        (space_id,),
+    )
+    space_connector_ids = {
+        str(row.get("connector_id") or "") for row in space_executions if row.get("connector_id")
+    }
+    for pack in space_packs:
+        payload = dict(pack.get("payload") or {})
+        space_connector_ids.update(
+            str(x) for x in (payload.get("connector_runtime") or {}).get("resolved", {}).values() if str(x)
+        )
+        space_connector_ids.update(
+            str(item.get("connector_id") or "")
+            for item in payload.get("connector_context") or []
+            if item.get("connector_id")
+        )
+    # Explicit categories are primary. Legacy aggregate keys stay for tooling
+    # compatibility but point to the same local data, not a second truth store.
     return {
         "kind": "CONVERSATION_SPACE",
         "contract": "v2.0-R1",
         "export_manifest": {
             "categories": [
                 "transcript", "screen_context_observations", "notes", "confirmed_items", "unconfirmed_candidates",
-                "guidance", "source_manifest", "connector_snapshots", "connector_connections",
-                "external_execution_audit", "open_threads", "draft_actions", "session_packs",
-                "provenance_tombstones",
+                "guidance", "source_manifest", "open_threads", "draft_actions", "external_executions", "connector_metadata",
+                "session_packs", "provenance_tombstones",
             ],
             "privacy": "LOCAL_EXPORT",
             "contains_external_secrets": False,
@@ -4579,10 +4669,15 @@ def export_space(space_id: str) -> dict[str, Any]:
         "connector_connections": integration["connections"],
         "external_execution_audit": integration["external_execution_audit"],
         "draft_actions": list_draft_actions(space_id),
+        "external_executions": space_executions,
+        "connector_metadata": [
+            row for connector_id in sorted(space_connector_ids)
+            if (row := store.get("conversation_connector", connector_id)) is not None
+        ],
         "provenance_tombstones": tombstones,
         "items": items,
         "open_threads": detail["threads"],
-        "threads": detail["threads"],
-        "session_packs": packs,
-        "packs": packs,
+        "threads": detail["threads"],  # compatibility alias
+        "session_packs": space_packs,
+        "packs": space_packs,
     }

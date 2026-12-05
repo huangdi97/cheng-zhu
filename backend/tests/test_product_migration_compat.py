@@ -186,11 +186,11 @@ def test_upgrading_an_existing_product_db_snapshots_it_first(v122_env, monkeypat
     product_store.init_db()
     goal_id = goals.create_goal("MindRank", "AIDD Agent Engineer")["id"]
     assert goal_id
-    assert product_store.schema_version() == 9
+    assert product_store.schema_version() == 8
 
     # Simulate the next schema release: the shipped file is now one version
     # behind, which is the only situation where a pre-upgrade snapshot is owed.
-    monkeypatch.setattr(product_store, "LATEST_SCHEMA_VERSION", 10)
+    monkeypatch.setattr(product_store, "LATEST_SCHEMA_VERSION", 9)
     product_store._READY_PATHS.clear()
 
     product_store.init_db()
@@ -239,38 +239,9 @@ def test_v8_integration_migration_preserves_v6_and_v7_runtime_schema():
     finally:
         conn.close()
 
-
-def test_v8_integration_migration_is_additive_over_v7_screen_context():
-    from services.storage import product_migrations
-
-    conn = sqlite3.connect(":memory:")
-    try:
-        for version in range(1, 8):
-            apply_step, _name = product_migrations._MIGRATIONS[version]
-            apply_step(conn)
-            conn.execute(f"PRAGMA user_version = {version}")
-        conn.commit()
-
-        before_tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        before_item_cols = {row[1] for row in conn.execute("PRAGMA table_info(conversation_item)")}
-        before_screen_cols = {row[1] for row in conn.execute("PRAGMA table_info(conversation_screen_context)")}
-        assert "conversation_screen_context" in before_tables
-        assert "time_semantics_json" in before_item_cols
-        assert "text" in before_screen_cols
-        assert "conversation_connector_connection" not in before_tables
-
         before = product_migrations.ensure_schema(conn)
         assert before == 7
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 9
-
-        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        assert {
-            "conversation_connector_connection",
-            "conversation_connector_snapshot",
-            "conversation_connector_execution",
-        } <= tables
-        space_cols = {row[1] for row in conn.execute("PRAGMA table_info(conversation_space)")}
-        assert "selected_connector_snapshot_ids_json" in space_cols
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 8
         assert "time_semantics_json" in {row[1] for row in conn.execute("PRAGMA table_info(conversation_item)")}
         assert "text" in {row[1] for row in conn.execute("PRAGMA table_info(conversation_screen_context)")}
 
@@ -351,13 +322,42 @@ def test_v9_snapshot_rebuild_preserves_existing_v8_rows_and_adds_space_scoped_un
         conn.close()
 
 
+def test_v8_connector_migration_preserves_v7_screen_context():
+    from services.storage import product_migrations
+
+    conn = sqlite3.connect(":memory:")
+    try:
+        for version in range(1, 8):
+            apply_step, _name = product_migrations._MIGRATIONS[version]
+            apply_step(conn)
+            conn.execute(f"PRAGMA user_version = {version}")
+        conn.commit()
+
+        before_tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        assert "conversation_screen_context" in before_tables
+        assert "conversation_connector" not in before_tables
+        assert "conversation_external_execution" not in before_tables
+
+        before = product_migrations.ensure_schema(conn)
+        assert before == 7
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 8
+
+        after_tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        assert "conversation_screen_context" in after_tables
+        assert "conversation_connector" in after_tables
+        assert "conversation_external_execution" in after_tables
+        assert product_migrations.ensure_schema(conn) == 8
+    finally:
+        conn.close()
+
+
 def test_deleting_product_db_is_a_complete_rollback(v122_env):
     from services.product import goals
     from services.storage import product as product_store
 
     seeded = _seed_v122()
     goals.backfill_from_legacy()
-    assert product_store.schema_version() == 9
+    assert product_store.schema_version() == 8
 
     # Rollback: drop the v1.3-owned file only. Nothing else is involved.
     product_store._READY_PATHS.clear()

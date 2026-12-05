@@ -568,14 +568,12 @@ export interface ConversationPreflight {
   processing_runtime: ConversationProcessingRuntime
   screen_runtime: ConversationScreenRuntime
   share_privacy_runtime: ConversationSharePrivacyRuntime
-  integration_runtime: {
-    requested_permissions: string[]
-    available_scopes: string[]
-    connected_provider_ids: string[]
-    missing_permissions: string[]
-    blockers: string[]
-    live_access: 'AVAILABLE' | 'NOT_REQUESTED' | 'BLOCKED' | string
-    snapshot_access: 'EXPLICIT_SELECTION_ONLY' | string
+  connector_runtime: {
+    requested: string[]
+    resolved: Record<string, string>
+    missing: string[]
+    ok: boolean
+    error?: string
   }
   pack_preview: {
     goal_ids: string[]
@@ -602,6 +600,14 @@ export interface ConversationPreflight {
     resolved_ai_behavior: ConversationResolvedAiBehavior
     processing_runtime: ConversationProcessingRuntime
     screen_runtime: ConversationScreenRuntime
+    share_privacy_runtime: ConversationSharePrivacyRuntime
+    connector_runtime: {
+      requested: string[]
+      resolved: Record<string, string>
+      missing: string[]
+      ok: boolean
+      error?: string
+    }
     policy: ConversationSessionPolicy & { capture_mode: CaptureMode; processing_mode: ProcessingMode; assistance_mode: AssistanceMode }
   }
   privacy_note: string
@@ -618,6 +624,38 @@ export interface ConversationContinue {
   pins: ConversationGuidance[]
   next_focus: null | { kind: string; title: string; source_ref: string }
   review_required: number
+}
+
+export interface ConversationConnector {
+  id: string
+  provider: string
+  label: string
+  status: 'CONNECTED' | 'DISCONNECTED' | 'ERROR' | string
+  capabilities: string[]
+  scopes: string[]
+  metadata: Record<string, unknown>
+  last_error: string
+  runtime_registered: boolean
+  runtime_health: Record<string, unknown>
+  available: boolean
+  created_at: number
+  updated_at: number
+}
+
+export interface ConversationExternalExecution {
+  id: string
+  connector_id: string
+  draft_action_id: string
+  operation: string
+  target: string
+  request: Record<string, unknown>
+  result: Record<string, unknown>
+  status: 'PENDING' | 'SUCCEEDED' | 'FAILED'
+  external_ref: string
+  error: string
+  created_at: number
+  completed_at: number | null
+  idempotent_replay?: boolean
 }
 
 export interface ConversationDraftAction {
@@ -719,8 +757,8 @@ export interface ConversationTranscriptSegment {
 
 export interface ConversationAskMatch {
   id: string
-  kind: 'CONFIRMED_ITEM' | 'FROZEN_SOURCE' | 'CONNECTOR_SNAPSHOT' | 'QUICK_NOTE' | 'SCREEN_CONTEXT' | 'TRANSCRIPT_SEGMENT'
-  authority: 'CONFIRMED_TRUTH' | 'PERSONAL_EVIDENCE' | 'REFERENCE_SOURCE' | 'USER_NOTE_NOT_EVIDENCE' | 'OBSERVED_NOT_CONFIRMED'
+  kind: 'CONFIRMED_ITEM' | 'FROZEN_SOURCE' | 'CONNECTOR_CONTEXT' | 'QUICK_NOTE' | 'SCREEN_CONTEXT' | 'TRANSCRIPT_SEGMENT'
+  authority: 'CONFIRMED_TRUTH' | 'PERSONAL_EVIDENCE' | 'REFERENCE_SOURCE' | 'EXTERNAL_REFERENCE' | 'USER_NOTE_NOT_EVIDENCE' | 'OBSERVED_NOT_CONFIRMED'
   title: string
   excerpt: string
   item_type: string
@@ -788,6 +826,21 @@ export interface ConversationSessionContext {
     organization: string
     counterparty_state: CounterpartyState
   }>
+  connector_context: Array<{
+    connector_id: string
+    provider: string
+    capability: string
+    external_id: string
+    title: string
+    content_hash: string
+    visibility: string
+  }>
+  connector_runtime: {
+    requested: string[]
+    resolved: Record<string, string>
+    missing: string[]
+    ok: boolean
+  }
   expression_profile: Record<string, unknown>
   resolved_ai_behavior: ConversationResolvedAiBehavior
   processing_runtime: Partial<ConversationProcessingRuntime>
@@ -831,6 +884,7 @@ export interface ConversationSessionExport {
   unconfirmed_candidates: ConversationItem[]
   guidance: ConversationGuidance[]
   draft_actions: ConversationDraftAction[]
+  external_executions: ConversationExternalExecution[]
   source_manifest: Array<Record<string, unknown>>
   connector_snapshots: Array<Record<string, unknown>>
   connector_connections: ConversationConnectorConnection[]

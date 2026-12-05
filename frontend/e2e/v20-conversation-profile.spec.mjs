@@ -266,10 +266,6 @@ function mocks() {
       threadOpen = false
       return { ...THREAD, status: 'RESOLVED', resolved_at: 4 }
     }
-    if (pathname === `/api/product/conversation/threads/${THREAD.id}/resolve` && method === 'POST') {
-      threadOpen = false
-      return { ...THREAD, status: 'RESOLVED', resolved_at: 4 }
-    }
     if (pathname === `/api/product/conversation/spaces/${SPACE.id}/retention`) return {
       space_id: SPACE.id,
       policy: { preset: 'STANDARD', transcript_days: 30, guidance_days: 30, draft_days: 30 },

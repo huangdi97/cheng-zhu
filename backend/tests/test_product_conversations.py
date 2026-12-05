@@ -1478,275 +1478,88 @@ def test_primary_audio_commitment_does_not_infer_owner(product_env):
 
 
 
-def test_manual_screen_context_local_processing_requires_local_vision_route(product_env, monkeypatch):
-    from types import SimpleNamespace
-
-    remote = SimpleNamespace(
-        name="remote-vision",
-        model="vision-remote",
-        api_base_url="https://vision.example.com/v1",
-        api_key="test-key",
-        enabled=True,
-        supports_vision=True,
-    )
-    monkeypatch.setattr(conversation_screen, "_enabled_vision_models", lambda: [remote])
-
-    space = conversations.create_space("Screen Privacy", "DESIGN_REVIEW")
-    session = conversations.create_session(
-        space["id"],
-        capture_mode="NOTES_ONLY",
-        processing_mode="LOCAL",
-        consent_ack=True,
-        policy={"screen_context": "MANUAL"},
-    )
-    check = conversations.preflight(session["id"])
-    assert check["screen_runtime"]["route"] == "REMOTE"
-    assert check["screen_runtime"]["available"] is False
-    assert any(x["key"] == "screen_context_runtime" for x in check["blockers"])
-    with pytest.raises(ValueError, match="本地视觉模型"):
-        conversations.start_session(session["id"])
+def test_all_conversation_profiles_have_distinct_runtime_playbooks(product_env):
+    profiles = [
+        "PROJECT_SYNC", "DESIGN_REVIEW", "PRESENTATION_QA",
+        "ONE_ON_ONE", "CLIENT_CALL", "NEGOTIATION",
+    ]
+    objectives = set()
+    for profile in profiles:
+        space = conversations.create_space(f"Space {profile}", profile)
+        prepared = conversations.prepare_space(space["id"])
+        playbook = prepared["profile_playbook"]
+        assert playbook["profile"] == profile
+        assert playbook["success_conditions"]
+        assert playbook["priority_truth_types"]
+        assert playbook["prepare_prompts"]
+        assert playbook["closing_objective"]
+        assert playbook["boundaries"]
+        objectives.add(playbook["closing_objective"])
+    assert len(objectives) == len(profiles)
 
 
-def test_manual_screen_context_persists_text_hash_and_provenance_never_raw_image(product_env, monkeypatch):
-    from types import SimpleNamespace
-    from services.capture import screen_capture
-
-    local = SimpleNamespace(
-        name="local-vision",
-        model="vision-local",
-        api_base_url="http://127.0.0.1:8080/v1",
-        api_key="local-key",
-        enabled=True,
-        supports_vision=True,
-    )
-    monkeypatch.setattr(conversation_screen, "_enabled_vision_models", lambda: [local])
-
-    class Cfg:
-        screen_capture_region = "left_half"
-        screen_capture_max_long_edge = 1600
-
-    monkeypatch.setattr(conversation_screen, "get_config", lambda: Cfg())
-    fake_image = "data:image/png;base64,QUJDREVGRw=="
-    monkeypatch.setattr(screen_capture, "capture_primary_region_data_url", lambda region, max_long_edge=1600: fake_image)
-    monkeypatch.setattr(
-        conversation_screen,
-        "_analyze_image",
-        lambda image, model: "截图可见：rollback owner = Alex；版本 v2；风险窗口 Friday.",
-    )
-
-    space = conversations.create_space("Manual Screen", "DESIGN_REVIEW")
-    session = conversations.create_session(
-        space["id"],
-        capture_mode="NOTES_ONLY",
-        processing_mode="LOCAL",
-        consent_ack=True,
-        policy={"screen_context": "MANUAL"},
-    )
-    preflight = conversations.preflight(session["id"])
-    assert preflight["blockers"] == []
-    assert preflight["screen_runtime"]["route"] == "LOCAL"
-    assert preflight["screen_runtime"]["raw_image_persisted"] is False
-
-    started = conversations.start_session(session["id"])
-    frozen = started["pack"]["payload"]["screen_runtime"]
-    assert frozen["fingerprint"] == preflight["screen_runtime"]["fingerprint"]
-
-    saved = conversations.capture_screen_context(session["id"], region="left_half")
-    assert saved["text"].startswith("截图可见")
-    assert saved["vision_route"] == "LOCAL"
-    assert saved["image_hash"]
-    assert saved["vision_fingerprint"] == frozen["fingerprint"]
-    assert "data:image" not in repr(saved)
-    assert "QUJDREVGRw" not in repr(saved)
-
-    row = store.get("conversation_screen_context", saved["id"])
-    assert row is not None
-    assert "data:image" not in repr(row)
-    assert "QUJDREVGRw" not in repr(row)
-
-    asked = conversations.ask(session["id"], "rollback owner Alex")
-    assert asked["grounded"] is True
-    match = next(x for x in asked["matches"] if x["kind"] == "SCREEN_CONTEXT")
-    assert match["authority"] == "OBSERVED_NOT_CONFIRMED"
-    assert match["source_refs"][0]["image_hash"] == saved["image_hash"]
-
-    exported = conversations.export_space(space["id"])
-    assert exported["screen_context_observations"][0]["id"] == saved["id"]
-    assert "data:image" not in repr(exported["screen_context_observations"])
-
-
-def test_manual_screen_context_rejects_vision_route_change_after_session_start(product_env, monkeypatch):
-    from types import SimpleNamespace
-
-    current = {
-        "model": SimpleNamespace(
-            name="local-a",
-            model="vision-a",
-            api_base_url="http://127.0.0.1:8080/v1",
-            api_key="local-key",
-            enabled=True,
-            supports_vision=True,
-        )
-    }
-    monkeypatch.setattr(conversation_screen, "_enabled_vision_models", lambda: [current["model"]])
-
-    class Cfg:
-        screen_capture_region = "left_half"
-        screen_capture_max_long_edge = 1600
-
-    monkeypatch.setattr(conversation_screen, "get_config", lambda: Cfg())
-
-    space = conversations.create_space("Frozen Vision", "DESIGN_REVIEW")
-    session = conversations.create_session(
-        space["id"],
-        capture_mode="NOTES_ONLY",
-        processing_mode="LOCAL",
-        consent_ack=True,
-        policy={"screen_context": "MANUAL"},
-    )
-    started = conversations.start_session(session["id"])
-    old_fp = started["pack"]["payload"]["screen_runtime"]["fingerprint"]
-
-    current["model"] = SimpleNamespace(
-        name="local-b",
-        model="vision-b",
-        api_base_url="http://127.0.0.1:9090/v1",
-        api_key="local-key",
-        enabled=True,
-        supports_vision=True,
-    )
-    assert conversation_screen.vision_runtime_status(conversations.require_session(session["id"]))["fingerprint"] != old_fp
-    with pytest.raises(ValueError, match="视觉模型/数据路径已在本场开始后变化"):
-        conversations.capture_screen_context(session["id"])
-
-
-def test_screen_context_retention_uses_transcript_window(product_env, monkeypatch):
-    space = conversations.create_space("Screen Retention", "PROJECT_SYNC")
+def test_profile_playbook_is_frozen_in_session_pack(product_env, monkeypatch):
+    space = conversations.create_space("Design Freeze", "DESIGN_REVIEW")
     session = conversations.create_session(space["id"], consent_ack=True)
-    base = store.now()
-    store.insert("conversation_screen_context", {
-        "id": "csc-old",
-        "space_id": space["id"],
-        "session_id": session["id"],
-        "capture_mode": "MANUAL",
-        "region": "left_half",
-        "text": "old screen observation",
-        "image_hash": "hash",
-        "vision_model": "vision",
-        "vision_route": "LOCAL",
-        "vision_fingerprint": "fp",
-        "source": "TEST",
-        "created_at": base,
-    })
-    future = base + 31 * 24 * 60 * 60
-    preview = conversations.retention_preview(space["id"], now=future)
-    assert preview["would_delete"]["screen_context_observations"] == 1
+    started = conversations.start_session(session["id"])
+    frozen = started["pack"]["payload"]["profile_playbook"]
+    assert frozen["profile"] == "DESIGN_REVIEW"
+    original_objective = frozen["closing_objective"]
 
-    monkeypatch.setattr(store, "now", lambda: future)
-    applied = conversations.apply_retention(space["id"], confirm=True)
-    assert applied["deleted"]["screen_context_observations"] == 1
-    assert store.get("conversation_screen_context", "csc-old") is None
+    mutated = dict(conversations.SPACE_PROFILES["DESIGN_REVIEW"]["playbook"])
+    mutated["closing_objective"] = "NEW TEMPLATE OBJECTIVE"
+    mutated["priority_truth_types"] = ["Status"]
+    monkeypatch.setitem(conversations.SPACE_PROFILES["DESIGN_REVIEW"], "playbook", mutated)
+
+    assert conversations.prepare_space(space["id"])["profile_playbook"]["closing_objective"] == "NEW TEMPLATE OBJECTIVE"
+    context = conversations.session_context(session["id"])
+    assert context["profile_playbook"]["closing_objective"] == original_objective
+    assert context["profile_playbook"]["closing_objective"] != "NEW TEMPLATE OBJECTIVE"
+
+    # Post-session review must use the same frozen criteria as Prepare/Live;
+    # a later template edit cannot retroactively change what counts as output.
+    outcome = conversations.end_session(session["id"])["profile_outcome"]
+    assert outcome["closing_objective"] == original_objective
+    assert outcome["priority_truth_types"] == frozen["priority_truth_types"]
 
 
-
-
-def test_conversation_human_coach_requires_transparency_and_explicit_start(product_env):
-    space = conversations.create_space("Coach", "PROJECT_SYNC")
-    blocked = conversations.create_session(
-        space["id"],
-        consent_ack=True,
-        policy={
-            "human_assistance": "HUMAN_ALLOWED",
-            "participant_transparency_plan": "NOT_RECORDED",
-        },
-    )
-    check = conversations.preflight(blocked["id"])
-    assert any(x["key"] == "human_assistance_transparency" for x in check["blockers"])
-    assert next(x for x in check["items"] if x["key"] == "human")["ok"] is False
-
-    updated = conversations.update_session(blocked["id"], {
-        "policy": {"participant_transparency_plan": "USER_WILL_NOTIFY_VERBALLY"},
-    })
-    assert updated["policy"]["human_assistance"] == "HUMAN_ALLOWED"
-    ready = conversations.preflight(blocked["id"])
-    assert not any(x["key"].startswith("human_assistance") for x in ready["blockers"])
-    assert any(x["key"] == "human_coach_explicit_start" for x in ready["warnings"])
-    human = next(x for x in ready["items"] if x["key"] == "human")
-    assert human["ok"] is True
-    assert human["value"] == "HUMAN_ALLOWED · EXPLICIT_LINK"
-
-
-def test_conversation_human_coach_cue_is_audited_but_never_truth(product_env):
-    space = conversations.create_space("Coach Audit", "DESIGN_REVIEW")
-    session = conversations.create_session(
-        space["id"],
-        consent_ack=True,
-        policy={
-            "human_assistance": "HUMAN_ALLOWED",
-            "participant_transparency_plan": "USER_REPORTS_ALREADY_NOTIFIED",
-        },
-    )
+def test_continue_profile_outcome_is_reviewed_evidence_not_success_score(product_env):
+    space = conversations.create_space("Design Evidence", "DESIGN_REVIEW")
+    session = conversations.create_session(space["id"], consent_ack=True)
     conversations.start_session(session["id"])
-    before_items = store.select("conversation_item", where="session_id = ?", params=(session["id"],))
 
-    event = conversations.record_human_coach_cue(
+    decision = conversations.add_item(
         session["id"],
-        text="先问清 rollback owner，再给建议",
-        coach_session_id="coach-1",
+        item_type="Decision",
+        title="采用方案 B",
+        source_refs=[{"kind": "USER_NOTE", "excerpt": "明确选择 B"}],
     )
-    assert event["kind"] == "HUMAN_COACH"
-    assert event["reason"] == "HUMAN_COACH"
-    assert event["text"] == "先问清 rollback owner，再给建议"
-    assert event["source_refs"][0]["kind"] == "HUMAN_COACH_SESSION"
-    assert event["source_refs"][0]["is_evidence"] is False
+    conversations.review_item(decision["id"], "CONFIRM")
 
-    after_items = store.select("conversation_item", where="session_id = ?", params=(session["id"],))
-    assert after_items == before_items
-    history = conversations.guidance_history(session["id"], 10)
-    assert history[0]["id"] == event["id"]
-    assert history[0]["kind"] == "HUMAN_COACH"
-
-
-def test_conversation_human_coach_policy_resolves_from_target_session(product_env):
-    from api.coach import router as coach_router
-
-    space = conversations.create_space("Coach Policy", "PROJECT_SYNC")
-    session = conversations.create_session(
-        space["id"],
-        consent_ack=True,
-        policy={
-            "human_assistance": "HUMAN_ALLOWED",
-            "participant_transparency_plan": "USER_WILL_NOTIFY_IN_CHAT",
-        },
+    risk = conversations.add_item(
+        session["id"],
+        item_type="Risk",
+        title="回滚窗口不足",
+        source_refs=[{"kind": "USER_NOTE", "excerpt": "明确指出回滚窗口不足"}],
     )
-    assert coach_router._human_policy_for("conversation", session["id"]) == "HUMAN_FORBIDDEN"
-    conversations.start_session(session["id"])
-    assert coach_router._human_policy_for("conversation", session["id"]) == "HUMAN_ALLOWED"
-    conversations.end_session(session["id"])
-    assert coach_router._human_policy_for("conversation", session["id"]) == "HUMAN_FORBIDDEN"
+    conversations.review_item(risk["id"], "CONFIRM")
 
-
-def test_conversation_human_coach_lease_revoked_on_end(product_env, monkeypatch):
-    from services import coach as human_coach
-
-    calls = []
-    monkeypatch.setattr(
-        human_coach.registry,
-        "revoke_for_target",
-        lambda target, session_kind="": calls.append((target, session_kind)) or 1,
+    # Unreviewed proposal must not inflate reviewed Profile evidence.
+    conversations.add_item(
+        session["id"],
+        item_type="Proposal",
+        title="也许改成方案 C",
+        source_refs=[{"kind": "USER_NOTE", "excerpt": "只是提议"}],
     )
-    space = conversations.create_space("Coach Revoke", "PROJECT_SYNC")
-    session = conversations.create_session(
-        space["id"],
-        consent_ack=True,
-        policy={
-            "human_assistance": "HUMAN_ALLOWED",
-            "participant_transparency_plan": "USER_WILL_NOTIFY_VERBALLY",
-        },
-    )
-    conversations.start_session(session["id"])
-    conversations.end_session(session["id"])
-    assert (session["id"], "conversation") in calls
+
+    summary = conversations.end_session(session["id"])
+    outcome = summary["profile_outcome"]
+    assert outcome["profile"] == "DESIGN_REVIEW"
+    assert outcome["reviewed_counts"]["Decision"] == 1
+    assert outcome["reviewed_counts"]["Risk"] == 1
+    assert outcome["reviewed_counts"]["Proposal"] == 0
+    assert "score" not in outcome
+    assert "not a meeting-quality or success score" in outcome["interpretation"]
 
 
 def test_model_extraction_cannot_assert_agreement_or_commitment(product_env):

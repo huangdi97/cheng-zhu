@@ -643,14 +643,10 @@ reviewed output evidence
 | Conversation AUTO Screen Context | RUNTIME_AVAILABLE | policy 允许 ≠ 自动启动；Live 二次显式 start；ACTIVE/OFF THE RECORD 可见；consent/transparency user-report gate；同帧去重/限频/连续错误 fail-stop；raw image 不持久化；frozen vision route；Session/Space lifecycle 强制 stop |
 | Conversation Human Coach | RUNTIME_AVAILABLE | Conversation-specific session kind/target + frozen HUMAN_ALLOWED policy + transparency gate + per-field permissions + helper-side session scoping + Interview Resume/JD isolation + advice-only audit + lifecycle revoke；beta.2 public prerelease / real-session evidence 仍是独立发布/用户证据门禁 |
 | Conversation Private Overlay / Share Privacy | RUNTIME_AVAILABLE_DESKTOP | 复用 Electron `setContentProtection`，但由 Conversation Session Policy 显式请求；Start 前临时启用并验证 runtime proof，Pack 冻结 verified state，Live 显示 ACTIVE/UNKNOWN，End 后恢复会话前全局默认；Web fallback fail-closed；best-effort only，不声称安全/隐身/不可检测 |
-| Connector capability contract / registry | RUNTIME_AVAILABLE · NO PROVIDER BY DEFAULT | capability registry 默认空且 fail-closed；只回答 capability truth |
-| Local scheduled Conversation reminder | RUNTIME_AVAILABLE_DESKTOP | 只读取 Chengzhu 内手工排期的 UPCOMING Session；用户显式 opt-in；默认提前 10 分钟；通知不泄露 Session/Space 标题；点击进入对应 Space Prepare；不等于 Calendar connector |
-| External Integration Boundary | RUNTIME_AVAILABLE | PR #61 已合入 main：schema v9、opaque credential ref、CONNECTED account、Space-scoped immutable snapshot、canonical hash、per-capability cursor、exact grant、retention/export、Execution Request / audit、UNKNOWN_OUTCOME reconciliation |
-| GitHub project tracker / issue provider | RUNTIME_AVAILABLE_OPT_IN · REAL ACCOUNT EVIDENCE PENDING | 首个真实 REST adapter：project.read + issue.create；默认不注册，需 CHENGZHU_GITHUB_CONNECTOR_ENABLE=1；token 仅经 env credential reference 解析；没有真实账户连接/外部 action evidence 前不得宣称 GITHUB_ACCOUNT_CONNECTED |
-| Google Calendar provider | RUNTIME_AVAILABLE_OPT_IN · REAL ACCOUNT EVIDENCE PENDING | read-only `calendar.read` concrete adapter；native sync token + 410 reset；immutable revision audit；latest-revision import；upstream drift 可见；默认关闭；没有真实 Google account replay 前不得声明 account connected |
-| Mail / Docs / Microsoft / MCP provider | NOT CONFIGURED | catalog/contract 已定义；没有真实 adapter/auth/account/runtime evidence 就不能宣称可用 |
-| External task/email/issue write-back execution boundary | RUNTIME_AVAILABLE | reviewed Draft → exact account → Execution Request → second Execute → provider result；UNKNOWN_OUTCOME 只能经 provider-side reconciliation；GitHub issue.create 已有 opt-in real adapter，其他 provider 仍 fail-closed |
-| Real external action evidence | NOT AVAILABLE | 只有 provider 真连接并返回 SUCCEEDED 后才能形成；mock/FakeAdapter 只证明边界逻辑 |
+| Integration Boundary / connector provenance | RUNTIME_AVAILABLE | schema v8；provider capability + least-privilege scope；opaque credential ref；explicit snapshot selection；Pack freeze；retention/export；无 token/secret 入 product.db |
+| Concrete Google / Microsoft / GitHub / MCP adapters + OAuth provisioning | EXTERNAL_NOT_CONFIGURED | provider dependency；默认没有真实 adapter/credential，不能用 placeholder 伪装 |
+| Reviewed external execution boundary | RUNTIME_AVAILABLE | APPROVED Draft → Execution Request → second explicit Execute → idempotency/provider result audit；缺 connection/scope/adapter 时 BLOCKED |
+| Actual task/email/issue/decision-log provider execution | EXTERNAL_NOT_CONFIGURED | 只有真实 adapter 执行并返回 SUCCEEDED 才能宣称外部动作成功 |
 | 自动 participant chat notice / watermark | NOT WIRED | 当前只记录 user transparency plan |
 | Organization / shared team truth registry | FUTURE | 必须在个人 v2 真实验证后再做 |
 | Native interactive Windows BrowserWindow visual acceptance | EXTERNAL EVIDENCE GATE | hosted runner 可诚实 fallback；真实 `BrowserWindow.capturePage()` / human visual acceptance 仍需本机交互桌面 replay，见 GitHub issue #34 |
@@ -853,11 +849,10 @@ PR #19 合并后的最终仓库审计只关闭**不依赖外部系统、Windows 
 
 以下仍保持 external/productization gate，不得为了“全做完”伪实现：
 
-- Microsoft / MCP adapter + account authorization；
-- GitHub / Google Calendar / Google Drive / Gmail 的真实账户 authorization / real provider replay（adapter code 已存在，真实账户证据仍是 external gate）；
-- external Calendar/meeting discovery；
+- concrete Google / Microsoft / GitHub / MCP provider adapters 与 OAuth provisioning；
+- OS notification/discovery；
 - Human Coach real-session evidence；
-- actual external write-back execution；
+- actual external write-back provider success evidence；
 - participant auto chat notice / watermark；
 - Windows v2 stable packaged release；
 - real-user validation。
@@ -901,7 +896,7 @@ stable packaged/release/security/public-truth review 仍是独立门禁。
 - 不存在“表存在但没有生命周期语义”的一等对象；
 - AI candidate 与 reviewed continuity 明确分层；
 - mutable Space 与 frozen Session Pack 明确分层；
-- external/unwired 能力 fail-closed；
+- external/unwired 能力 fail-closed；Integration Boundary 可用不等于 provider 已连接；
 - README 不夸大 release / validation；
 - CI 全绿。
 

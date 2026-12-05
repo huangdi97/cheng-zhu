@@ -3,7 +3,7 @@ import { Archive, ArrowLeft, Download, Play, Plus, RotateCcw, ShieldCheck, Trash
 import { conversationApi } from '@/lib/conversationApi'
 import { activateConversationSharePrivacy, restoreConversationSharePrivacy } from '@/lib/conversationSharePrivacy'
 import { productApi } from '@/lib/productApi'
-import type { AssistanceMode, CaptureMode, ConversationContinue, ConversationDraftAction, ConversationExternalExecution, ConversationGoal, ConversationItem, ConversationParticipant, ConversationPreflight, ProcessingMode } from '@/lib/conversationContracts'
+import type { AssistanceMode, CaptureMode, ConversationConnectorExecution, ConversationContinue, ConversationDraftAction, ConversationGoal, ConversationItem, ConversationParticipant, ConversationPreflight, ProcessingMode } from '@/lib/conversationContracts'
 import { navigate, paths, type ConversationTab } from '@/lib/router'
 import { EmptyState, ErrorState, Field, Loading, Page, PageHeader, PrimaryButton, SecondaryButton, Section, StatusBadge, Tabs, inputCls, useAsync } from '@/components/os/ui'
 import ConversationPilotFeedbackPanel from './ConversationPilotFeedbackPanel'
@@ -129,17 +129,9 @@ export default function ConversationSpacePage({ spaceId, tab }: { spaceId: strin
   const [editingGoalId, setEditingGoalId] = useState('')
   const [sourceSaving, setSourceSaving] = useState(false)
   const [draft, setDraft] = useState<ConversationDraftAction | null>(null)
-  const [integrationBusy, setIntegrationBusy] = useState(false)
-  const [githubEnvVar, setGithubEnvVar] = useState('CHENGZHU_GITHUB_TOKEN')
-  const [githubRepository, setGithubRepository] = useState('')
-  const [googleCalendarEnvVar, setGoogleCalendarEnvVar] = useState('CHENGZHU_GOOGLE_CALENDAR_ACCESS_TOKEN')
-  const [googleCalendarId, setGoogleCalendarId] = useState('primary')
-  const [githubReadEnabled, setGithubReadEnabled] = useState(true)
-  const [githubWriteEnabled, setGithubWriteEnabled] = useState(true)
-  const [connectorTargets, setConnectorTargets] = useState<Record<string, string>>({})
+  const [execution, setExecution] = useState<ConversationConnectorExecution | null>(null)
   const [executionConnectionId, setExecutionConnectionId] = useState('')
   const [executionTarget, setExecutionTarget] = useState('')
-  const [execution, setExecution] = useState<ConversationExternalExecution | null>(null)
   const [lifecycleMessage, setLifecycleMessage] = useState('')
 
   const resolveThread = async (threadId: string) => {
@@ -166,28 +158,14 @@ export default function ConversationSpacePage({ spaceId, tab }: { spaceId: strin
   if (detail.loading) return <Page><Loading /></Page>
   if (detail.error || !detail.data) return <Page><ErrorState message={detail.error ?? '对话空间不存在'} onRetry={detail.reload} /></Page>
   const space = detail.data
-  const githubProvider = (integrationCatalog.data?.items ?? []).find((provider) => provider.provider_id === 'GITHUB')
-  const googleCalendarProvider = (integrationCatalog.data?.items ?? []).find((provider) => provider.provider_id === 'GOOGLE_CALENDAR')
-  const draftCapability = draft ? DRAFT_EXECUTION_CAPABILITY[draft.kind] : ''
+  const executionScope = draft?.kind === 'FOLLOWUP_EMAIL_DRAFT' ? 'mail.send'
+    : draft?.kind === 'CREATE_TASK_DRAFT' ? 'tasks.write'
+      : draft?.kind === 'CREATE_ISSUE_DRAFT' ? 'issues.write'
+        : draft?.kind === 'UPDATE_DECISION_LOG_DRAFT' ? 'action.execute'
+          : ''
   const compatibleExecutionConnections = (integrationConnections.data?.items ?? []).filter(
-    (connection) => connection.status === 'CONNECTED'
-      && connection.adapter_available
-      && connection.granted_capabilities.includes(draftCapability),
+    (row) => row.status === 'CONNECTED' && row.adapter_available && (!executionScope || row.granted_scopes.includes(executionScope)),
   )
-  const selectedExecutionConnection = compatibleExecutionConnections.find((connection) => connection.id === executionConnectionId)
-  const executionNeedsRepository = selectedExecutionConnection?.provider_id === 'GITHUB' && draftCapability === 'issue.create'
-  const executionNeedsEmail = selectedExecutionConnection?.provider_id === 'GOOGLE_MAIL' && draftCapability === 'email.send'
-  const validExecutionEmail = /^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$/.test(executionTarget.trim())
-  const executionRetrySafe = execution?.status === 'FAILED'
-    && (execution.response as { retry_safe?: boolean } | undefined)?.retry_safe === true
-  const executionReconciliation = (execution?.response as {
-    reconciliation?: { source?: string; outcome?: string; note?: string; provider_reference?: string; recorded_at?: number }
-  } | undefined)?.reconciliation
-  const executionCanExecute = execution?.status === 'PENDING' || executionRetrySafe
-  const outboundRedactionApplied = Boolean(
-    (execution?.request as { outbound_redaction_applied?: boolean } | undefined)?.outbound_redaction_applied,
-  )
-  const gmailRedactionBlocked = selectedExecutionConnection?.provider_id === 'GOOGLE_MAIL' && outboundRedactionApplied
 
   const makePreflight = async () => {
     setSessionBusy(true); setSessionError('')
@@ -320,11 +298,11 @@ export default function ConversationSpacePage({ spaceId, tab }: { spaceId: strin
   const applyRetention = async () => {
     if (!retention.data) return
     const counts = retention.data.would_delete
-    if (!window.confirm(`按当前策略清理本地数据？将删除 transcript ${counts.transcript_segments}、guidance ${counts.guidance_events}、依附 Guidance/SILENCE 的反馈 ${counts.dependent_human_feedback ?? 0}、历史孤儿反馈 ${counts.orphan_human_feedback ?? 0}、draft ${counts.draft_actions}、未选 external snapshot ${counts.connector_snapshots ?? 0}；已确认事项、Session Pack、会话级 Continue/Outcome feedback、已选 snapshot、execution audit 与 provenance 不删除。`)) return
+    if (!window.confirm(`按当前策略清理本地数据？将删除 transcript ${counts.transcript_segments}、guidance ${counts.guidance_events}、draft ${counts.draft_actions}、未选中的 connector snapshot ${counts.connector_snapshots ?? 0}；已确认事项、Session Pack、external execution audit 与当前显式选择的 connector snapshot 不删除。`)) return
     setSessionBusy(true); setSessionError(''); setLifecycleMessage('')
     try {
       const result = await conversationApi.applyRetention(spaceId, true)
-      setLifecycleMessage(`已清理：transcript ${result.deleted.transcript_segments ?? 0} · guidance ${result.deleted.guidance_events ?? 0} · draft ${result.deleted.draft_actions ?? 0} · external snapshot ${result.deleted.connector_snapshots ?? 0}`)
+      setLifecycleMessage(`已清理：transcript ${result.deleted.transcript_segments ?? 0} · guidance ${result.deleted.guidance_events ?? 0} · draft ${result.deleted.draft_actions ?? 0} · connector snapshot ${result.deleted.connector_snapshots ?? 0}`)
       await retention.reload()
     } catch (e) { setSessionError(e instanceof Error ? e.message : String(e)) }
     finally { setSessionBusy(false) }
@@ -375,141 +353,6 @@ export default function ConversationSpacePage({ spaceId, tab }: { spaceId: strin
       await detail.reload(); await prepare.reload()
     } catch (e) { setSessionError(e instanceof Error ? e.message : String(e)) }
     finally { setSourceSaving(false) }
-  }
-
-  const scheduleCalendarSnapshot = async (snapshotId: string) => {
-    setIntegrationBusy(true); setSessionError(''); setLifecycleMessage('')
-    try {
-      const result = await conversationApi.scheduleCalendarSnapshot(spaceId, snapshotId)
-      setLifecycleMessage(result.created
-        ? 'Calendar event 已显式导入为这个 Space 的 UPCOMING Session，并把该 immutable snapshot 选入 Space；后续 Calendar 更新不会静默改写这场。'
-        : '这个 Calendar snapshot 已经导入过；没有重复创建 Session。')
-      await detail.reload(); await prepare.reload(); await connectorSnapshots.reload()
-    } catch (e) { setSessionError(e instanceof Error ? e.message : String(e)) }
-    finally { setIntegrationBusy(false) }
-  }
-
-  const createGitHubConnection = async () => {
-    const envName = githubEnvVar.trim()
-    const repository = githubRepository.trim()
-    const capabilities = [
-      ...(githubReadEnabled ? ['project.read'] : []),
-      ...(githubWriteEnabled ? ['issue.create'] : []),
-    ]
-    if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(envName)) {
-      setSessionError('GitHub credential env 只允许环境变量名，例如 CHENGZHU_GITHUB_TOKEN。')
-      return
-    }
-    if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)) {
-      setSessionError('GitHub repository 必须使用 owner/repo。')
-      return
-    }
-    if (!capabilities.length) {
-      setSessionError('GitHub connection 至少选择 project.read 或 issue.create。')
-      return
-    }
-    setIntegrationBusy(true); setSessionError(''); setLifecycleMessage('')
-    try {
-      const created = await conversationApi.createIntegrationConnection({
-        provider_id: 'GITHUB',
-        display_name: `GitHub · ${repository}`,
-        granted_capabilities: capabilities,
-        credential_ref: `provider:github:env:${envName}`,
-      })
-      setConnectorTargets((current) => ({ ...current, [created.id]: repository }))
-      await integrationConnections.reload()
-      setLifecycleMessage('GitHub connection 元数据已创建。下一步点击“验证连接”；token 本身没有进入 product.db 或前端。')
-    } catch (e) { setSessionError(e instanceof Error ? e.message : String(e)) }
-    finally { setIntegrationBusy(false) }
-  }
-
-  const createGoogleCalendarConnection = async () => {
-    const envName = googleCalendarEnvVar.trim()
-    const calendarId = googleCalendarId.trim() || 'primary'
-    if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(envName)) {
-      setSessionError('Google Calendar credential env 只允许环境变量名，例如 CHENGZHU_GOOGLE_CALENDAR_ACCESS_TOKEN。')
-      return
-    }
-    if (calendarId.length > 500 || /[\r\n\0]/.test(calendarId)) {
-      setSessionError('Google Calendar calendar id 非法。可使用 primary 或显式 calendar id。')
-      return
-    }
-    setIntegrationBusy(true); setSessionError(''); setLifecycleMessage('')
-    try {
-      const created = await conversationApi.createIntegrationConnection({
-        provider_id: 'GOOGLE_CALENDAR',
-        display_name: `Google Calendar · ${calendarId}`,
-        granted_capabilities: ['calendar.read'],
-        credential_ref: `provider:google-calendar:env:${envName}`,
-        account_hint: calendarId,
-      })
-      setConnectorTargets((current) => ({ ...current, [created.id]: calendarId }))
-      await integrationConnections.reload()
-      setLifecycleMessage('Google Calendar connection 元数据已创建。下一步点击“验证连接”；这里只记录 opaque env reference，不保存 access token。')
-    } catch (e) { setSessionError(e instanceof Error ? e.message : String(e)) }
-    finally { setIntegrationBusy(false) }
-  }
-
-  const syncConnector = async (connectionId: string) => {
-    const connection = (integrationConnections.data?.items ?? []).find((item) => item.id === connectionId)
-    const repository = (connectorTargets[connectionId] || githubRepository).trim()
-    const calendarId = (connectorTargets[connectionId] || connection?.account_hint || googleCalendarId || 'primary').trim()
-    if (connection?.provider_id === 'GITHUB' && !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)) {
-      setSessionError('GitHub Sync 需要明确填写 owner/repo；不会从其他 Space 或历史连接猜测目标。')
-      return
-    }
-    if (connection?.provider_id === 'GOOGLE_CALENDAR' && (!calendarId || calendarId.length > 500 || /[\r\n\0]/.test(calendarId))) {
-      setSessionError('Google Calendar Sync 需要 primary 或明确 calendar id。')
-      return
-    }
-    setIntegrationBusy(true); setSessionError(''); setLifecycleMessage('')
-    try {
-      const result = await conversationApi.syncIntegrationConnection(connectionId, {
-        space_id: spaceId,
-        capabilities: connection?.provider_id === 'GITHUB'
-          ? ['project.read']
-          : connection?.provider_id === 'GOOGLE_CALENDAR' ? ['calendar.read'] : undefined,
-        query: connection?.provider_id === 'GITHUB'
-          ? { repository }
-          : connection?.provider_id === 'GOOGLE_CALENDAR' ? { calendar_id: calendarId } : undefined,
-        limit: connection?.provider_id === 'GOOGLE_CALENDAR' ? 500 : undefined,
-      })
-      setLifecycleMessage(`Connector sync 完成：新增/复用 ${result.snapshots.length} 个 immutable snapshot；仍需逐条勾选才会进入 Session Pack。`)
-      await connectorSnapshots.reload(); await integrationConnections.reload()
-    } catch (e) { setSessionError(e instanceof Error ? e.message : String(e)) }
-    finally { setIntegrationBusy(false) }
-  }
-
-  const verifyConnector = async (connectionId: string) => {
-    setIntegrationBusy(true); setSessionError('')
-    try {
-      await conversationApi.verifyIntegrationConnection(connectionId)
-      await integrationConnections.reload()
-      const connection = (integrationConnections.data?.items ?? []).find((item) => item.id === connectionId)
-      setLifecycleMessage(connection?.provider_id === 'GOOGLE_CALENDAR'
-        ? 'Google Calendar read probe 已通过，连接状态为 CONNECTED。实际 calendar target 的完整读取仍由显式 Sync provider 响应证明。'
-        : 'Connector 身份认证已通过，连接状态为 CONNECTED。目标 owner/repo 的实际 read/write 能力仍分别由 Sync / 第二次显式 Execute 的 provider 响应证明。')
-    } catch (e) { setSessionError(e instanceof Error ? e.message : String(e)) }
-    finally { setIntegrationBusy(false) }
-  }
-
-  const disconnectConnector = async (connectionId: string) => {
-    setIntegrationBusy(true); setSessionError('')
-    try {
-      await conversationApi.disconnectIntegrationConnection(connectionId)
-      await integrationConnections.reload()
-    } catch (e) { setSessionError(e instanceof Error ? e.message : String(e)) }
-    finally { setIntegrationBusy(false) }
-  }
-
-  const revokeConnector = async (connectionId: string) => {
-    if (!window.confirm('撤销这个 connector connection？会清除本地 opaque credential reference；已经冻结进 Session Pack 的 snapshot provenance 不会被改写。')) return
-    setIntegrationBusy(true); setSessionError('')
-    try {
-      await conversationApi.revokeIntegrationConnection(connectionId)
-      await integrationConnections.reload()
-    } catch (e) { setSessionError(e instanceof Error ? e.message : String(e)) }
-    finally { setIntegrationBusy(false) }
   }
 
   const exportSpace = async () => {
@@ -574,49 +417,22 @@ export default function ConversationSpacePage({ spaceId, tab }: { spaceId: strin
     finally { setSessionBusy(false) }
   }
 
-  const requestExecution = async () => {
+  const requestExternalExecution = async () => {
     if (!draft || draft.status !== 'APPROVED' || !executionConnectionId) return
-    const target = executionTarget.trim() || draft.target || ''
-    if (executionNeedsRepository && !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(target)) {
-      setSessionError('GitHub Issue 写回必须明确指定 owner/repo target。')
-      return
-    }
-    if (executionNeedsEmail && !/^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$/.test(target)) {
-      setSessionError('Gmail 外发必须明确填写一个收件邮箱；不接受多个收件人或显示名。')
-      return
-    }
-    setIntegrationBusy(true); setSessionError('')
+    setSessionBusy(true); setSessionError('')
     try {
-      setExecution(await conversationApi.requestExternalExecution(draft.id, executionConnectionId, target))
+      setExecution(await conversationApi.requestExecution(draft.id, executionConnectionId, executionTarget.trim()))
     } catch (e) { setSessionError(e instanceof Error ? e.message : String(e)) }
-    finally { setIntegrationBusy(false) }
+    finally { setSessionBusy(false) }
   }
 
-  const executeExternal = async () => {
-    if (!execution || !executionCanExecute) return
-    setIntegrationBusy(true); setSessionError('')
-    try { setExecution(await conversationApi.executeExternalRequest(execution.id)) }
+  const executeExternalRequest = async () => {
+    if (!execution || execution.status !== 'PENDING') return
+    if (!window.confirm('确定执行到外部 provider？这一步可能真正发送邮件、创建 task / issue 或更新外部系统。')) return
+    setSessionBusy(true); setSessionError('')
+    try { setExecution(await conversationApi.executeIntegrationRequest(execution.id)) }
     catch (e) { setSessionError(e instanceof Error ? e.message : String(e)) }
-    finally { setIntegrationBusy(false) }
-  }
-
-  const reconcileExternal = async (outcome: 'CONFIRMED_SUCCEEDED' | 'CONFIRMED_NOT_APPLIED') => {
-    if (!execution || execution.status !== 'UNKNOWN_OUTCOME') return
-    const note = window.prompt(
-      outcome === 'CONFIRMED_SUCCEEDED'
-        ? '请记录你在 provider 侧核对到的成功证据/说明。不会自动读取 provider。'
-        : '请记录你在 provider 侧核对“没有发生外部副作用”的证据/说明。只有这种结果才允许安全重试。',
-      '',
-    )?.trim()
-    if (!note) return
-    const providerReference = outcome === 'CONFIRMED_SUCCEEDED'
-      ? (window.prompt('可选：provider message/task/issue/reference id', '') ?? '').trim()
-      : ''
-    setIntegrationBusy(true); setSessionError('')
-    try {
-      setExecution(await conversationApi.reconcileExternalRequest(execution.id, outcome, note, providerReference))
-    } catch (e) { setSessionError(e instanceof Error ? e.message : String(e)) }
-    finally { setIntegrationBusy(false) }
+    finally { setSessionBusy(false) }
   }
 
   const start = async () => {
@@ -730,8 +546,8 @@ export default function ConversationSpacePage({ spaceId, tab }: { spaceId: strin
               <SecondaryButton disabled={sessionBusy} onClick={() => setRetentionPreset('STANDARD')}>Standard</SecondaryButton>
             </div>
             {retention.loading ? <div className="mt-2"><Loading /></div> : retention.data ? <div className="mt-3 rounded-xl bg-bg-secondary/40 p-3">
-              <p className="text-xs text-text-primary">当前策略若现在执行：transcript {retention.data.would_delete.transcript_segments} · guidance {retention.data.would_delete.guidance_events} · 依附反馈 {retention.data.would_delete.dependent_human_feedback ?? 0} · 历史孤儿反馈 {retention.data.would_delete.orphan_human_feedback ?? 0} · draft {retention.data.would_delete.draft_actions}</p>
-              <p className="mt-1 text-[11px] text-text-muted">Guidance/SILENCE 反馈会随目标 Guidance 一起清理，避免留下不可审计孤儿证据；Continue/Session Outcome 会话级反馈不会因单条 Guidance 到期而删除。已确认事项、Session Pack 与 provenance tombstone 保留；原始音频当前默认不长期保存。</p>
+              <p className="text-xs text-text-primary">当前策略若现在执行：transcript {retention.data.would_delete.transcript_segments} · guidance {retention.data.would_delete.guidance_events} · draft {retention.data.would_delete.draft_actions} · connector snapshot {retention.data.would_delete.connector_snapshots ?? 0}</p>
+              <p className="mt-1 text-[11px] text-text-muted">已确认事项、Session Pack、provenance tombstone、external execution audit 与当前显式选择的 connector snapshot 保留；原始音频默认不长期保存。</p>
               <div className="mt-3"><SecondaryButton disabled={sessionBusy || !retention.data.destructive} onClick={applyRetention}>预览后执行本地清理</SecondaryButton></div>
             </div> : null}
           </Section>
@@ -772,7 +588,7 @@ export default function ConversationSpacePage({ spaceId, tab }: { spaceId: strin
             <p className="mt-2 text-[11px] text-text-muted">Playbook 会随 Session Pack 冻结；它是本 Profile 的工作框架，不是“会议成功评分”。</p>
           </Section> : null}
           <Section title="本场带入来源">
-            <div className="grid gap-4 md:grid-cols-2">
+            <div className="grid gap-4 lg:grid-cols-3">
               <div>
                 <div className="mb-2 text-xs font-semibold text-text-secondary">项目资料 / 知识库</div>
                 {materials.loading ? <Loading /> : materials.data?.items.length ? <div className="space-y-1.5">{materials.data.items.map((m) => {
@@ -785,112 +601,15 @@ export default function ConversationSpacePage({ spaceId, tab }: { spaceId: strin
                 <div className="mb-2 text-xs font-semibold text-text-secondary">Quick Notes</div>
                 {quickNotes.loading ? <Loading /> : quickNotes.data?.items.length ? <div className="space-y-1.5">{quickNotes.data.items.map((n) => <label key={n.id} className="flex items-start gap-2 rounded-xl px-2 py-1.5 text-xs hover:bg-bg-hover/40"><input type="checkbox" checked={(space.selected_quick_note_ids ?? []).includes(n.id)} disabled={sourceSaving} onChange={() => void toggleQuickNote(n.id)} className="mt-0.5" /><span><span className="text-text-primary">{n.title || n.content.slice(0, 50)}</span><span className="ml-1 text-text-muted">用户速记 · 非证据</span></span></label>)}</div> : <p className="text-xs text-text-muted">没有 Quick Notes。</p>}
               </div>
-            </div>
-            <div className="mt-4 rounded-xl border border-bg-tertiary/70 bg-bg-secondary/20 p-3" data-testid="conversation-external-context">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <div className="text-xs font-semibold text-text-secondary">External Context · 真实连接边界</div>
-                  <p className="mt-1 text-[11px] text-text-muted">Catalog 只描述支持方向，不代表账户已连接。只有 adapter + verified connection 才能 Sync；Sync 后还要逐条选择 snapshot 才进入本场。</p>
-                </div>
-                <StatusBadge tone={(integrationConnections.data?.items.some((item) => item.status === 'CONNECTED' && item.adapter_available)) ? 'ok' : 'muted'}>
-                  {integrationConnections.data?.items.filter((item) => item.status === 'CONNECTED' && item.adapter_available).length ?? 0} CONNECTED
-                </StatusBadge>
+              <div>
+                <div className="mb-2 text-xs font-semibold text-text-secondary">External Connector Snapshots</div>
+                {connectorSnapshots.loading ? <Loading /> : connectorSnapshots.data?.items.length ? <div className="space-y-1.5">{connectorSnapshots.data.items.map((snapshot) => <label key={snapshot.id} className="flex items-start gap-2 rounded-xl px-2 py-1.5 text-xs hover:bg-bg-hover/40"><input type="checkbox" checked={(space.selected_connector_snapshot_ids ?? []).includes(snapshot.id)} disabled={sourceSaving} onChange={() => void toggleConnectorSnapshot(snapshot.id)} className="mt-0.5" /><span><span className="text-text-primary">{snapshot.title || snapshot.external_kind}</span><span className="ml-1 text-text-muted">{snapshot.external_kind} · snapshot · 非 truth</span></span></label>)}</div> : <div className="space-y-2">
+                  <p className="text-xs text-text-muted">还没有真实 connector snapshot。未连接 provider 时不会伪造 Calendar / Mail / Issue 数据。</p>
+                  {integrationCatalog.data?.items.slice(0, 6).map((provider) => <div key={provider.provider} className="rounded-lg border border-bg-tertiary/60 px-2 py-1.5 text-[11px]"><div className="flex items-center justify-between gap-2"><span className="text-text-secondary">{provider.label}</span><StatusBadge tone={provider.adapter_available ? 'ok' : 'muted'}>{provider.adapter_available ? 'adapter available' : 'not wired'}</StatusBadge></div><div className="mt-1 text-text-muted">read · {provider.read_scopes.join(' / ') || 'none'}{provider.write_scopes.length ? ` · write · ${provider.write_scopes.join(' / ')}` : ''}</div></div>)}
+                </div>}
               </div>
-              {integrationCatalog.loading || integrationConnections.loading || connectorSnapshots.loading ? <div className="mt-3"><Loading /></div> : <>
-                <div className="mt-3 flex flex-wrap gap-1.5">
-                  {(integrationCatalog.data?.items ?? []).map((provider) => <StatusBadge key={provider.provider_id} tone={provider.adapter_available ? 'ok' : 'muted'}>{provider.label} · {provider.adapter_available ? 'adapter ready' : 'not configured'}</StatusBadge>)}
-                </div>
-                {githubProvider ? <div className="mt-3 rounded-xl border border-bg-tertiary/70 bg-bg-primary/55 p-3" data-testid="github-connector-setup">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <div className="text-xs font-semibold text-text-primary">GitHub · first real provider</div>
-                      <p className="mt-1 text-[10px] text-text-muted">启动后端前设置 {githubProvider.setup.runtime_opt_in_env || 'CHENGZHU_GITHUB_CONNECTOR_ENABLE=1'} 与一个 fine-grained PAT 环境变量；这里永远不输入 token 本身。</p>
-                    </div>
-                    <StatusBadge tone={githubProvider.adapter_available ? 'ok' : 'muted'}>{githubProvider.adapter_available ? 'adapter available' : 'restart with opt-in env'}</StatusBadge>
-                  </div>
-                  <div className="mt-3 grid gap-2 md:grid-cols-2">
-                    <input aria-label="GitHub token 环境变量名" className={inputCls} value={githubEnvVar} onChange={(e) => setGithubEnvVar(e.target.value)} placeholder="CHENGZHU_GITHUB_TOKEN" />
-                    <input aria-label="GitHub 默认仓库" className={inputCls} value={githubRepository} onChange={(e) => setGithubRepository(e.target.value)} placeholder="owner/repo" />
-                  </div>
-                  <div className="mt-2 flex flex-wrap gap-3 text-[11px] text-text-secondary">
-                    <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={githubReadEnabled} onChange={(e) => setGithubReadEnabled(e.target.checked)} /> Issues read → project.read</label>
-                    <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={githubWriteEnabled} onChange={(e) => setGithubWriteEnabled(e.target.checked)} /> Issues write → issue.create</label>
-                  </div>
-                  <div className="mt-2 flex flex-wrap items-center gap-2">
-                    <SecondaryButton disabled={integrationBusy || !githubProvider.adapter_available} onClick={createGitHubConnection}>创建 GitHub 连接元数据</SecondaryButton>
-                    <span className="text-[10px] text-text-muted">credential ref = provider:github:env:{githubEnvVar || '<ENV_VAR>'}</span>
-                  </div>
-                </div> : null}
-                {googleCalendarProvider ? <div className="mt-3 rounded-xl border border-bg-tertiary/70 bg-bg-primary/55 p-3" data-testid="google-calendar-connector-setup">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <div className="text-xs font-semibold text-text-primary">Google Calendar · read-only discovery</div>
-                      <p className="mt-1 text-[10px] text-text-muted">启动后端前设置 {googleCalendarProvider.setup?.runtime_opt_in_env || 'CHENGZHU_GOOGLE_CALENDAR_CONNECTOR_ENABLE=1'} 和一个只读 Calendar access-token 环境变量。当前只实现 calendar.read，不会创建/修改日历事件。</p>
-                    </div>
-                    <StatusBadge tone={googleCalendarProvider.adapter_available ? 'ok' : 'muted'}>{googleCalendarProvider.adapter_available ? 'adapter available' : 'restart with opt-in env'}</StatusBadge>
-                  </div>
-                  <div className="mt-3 grid gap-2 md:grid-cols-2">
-                    <input aria-label="Google Calendar token 环境变量名" className={inputCls} value={googleCalendarEnvVar} onChange={(e) => setGoogleCalendarEnvVar(e.target.value)} placeholder="CHENGZHU_GOOGLE_CALENDAR_ACCESS_TOKEN" />
-                    <input aria-label="Google Calendar 默认 calendar id" className={inputCls} value={googleCalendarId} onChange={(e) => setGoogleCalendarId(e.target.value)} placeholder="primary 或 calendar id" />
-                  </div>
-                  <div className="mt-2 flex flex-wrap items-center gap-2">
-                    <SecondaryButton disabled={integrationBusy || !googleCalendarProvider.adapter_available} onClick={createGoogleCalendarConnection}>创建 Calendar 连接元数据</SecondaryButton>
-                    <span className="text-[10px] text-text-muted">scope · calendar.events.readonly · credential ref = provider:google-calendar:env:{googleCalendarEnvVar || '<ENV_VAR>'}</span>
-                  </div>
-                  <p className="mt-2 text-[10px] text-text-muted">Verify 只做一页 read probe；真正 full/incremental sync 只有你点击 Sync 时发生。sync token 失效时会显式 full resync，不会把截断结果当完整状态。</p>
-                </div> : null}
-                <div className="mt-3 space-y-2">
-                  {(integrationConnections.data?.items ?? []).length ? integrationConnections.data!.items.map((connection) => (
-                    <div key={connection.id} className="rounded-lg border border-bg-tertiary/70 bg-bg-primary/55 px-3 py-2">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div><span className="text-xs font-medium text-text-primary">{connection.display_name}</span><span className="ml-2 text-[10px] text-text-muted">{connection.provider_id} · {connection.account_hint || 'account hidden'}</span></div>
-                        <StatusBadge tone={connection.status === 'CONNECTED' && connection.adapter_available ? 'ok' : connection.status === 'ERROR' ? 'warn' : 'muted'}>{connection.status}</StatusBadge>
-                      </div>
-                      <div className="mt-1 text-[10px] text-text-muted">{connection.granted_capabilities.join(' · ') || 'no grants'} · credential {connection.credential_ref_present ? 'opaque ref present' : 'not configured'}</div>
-                      {connection.provider_id === 'GITHUB' ? <div className="mt-2">
-                        <input aria-label={`GitHub Sync 仓库 ${connection.display_name}`} className={inputCls} value={connectorTargets[connection.id] ?? githubRepository} onChange={(e) => setConnectorTargets((current) => ({ ...current, [connection.id]: e.target.value }))} placeholder="owner/repo · 每次 Sync 都显式指定" />
-                      </div> : null}
-                      {connection.provider_id === 'GOOGLE_CALENDAR' ? <div className="mt-2">
-                        <input aria-label={`Google Calendar Sync calendar id ${connection.display_name}`} className={inputCls} value={connectorTargets[connection.id] ?? connection.account_hint ?? googleCalendarId} onChange={(e) => setConnectorTargets((current) => ({ ...current, [connection.id]: e.target.value }))} placeholder="primary 或显式 calendar id" />
-                      </div> : null}
-                      <div className="mt-2 flex flex-wrap gap-2">
-                        {connection.status !== 'CONNECTED' ? <SecondaryButton disabled={integrationBusy || !connection.adapter_available || !connection.credential_ref_present} onClick={() => verifyConnector(connection.id)}>验证连接</SecondaryButton> : null}
-                        {connection.status === 'CONNECTED' ? <SecondaryButton disabled={integrationBusy || !connection.adapter_available || (connection.provider_id === 'GITHUB' && !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test((connectorTargets[connection.id] ?? githubRepository).trim())) || (connection.provider_id === 'GOOGLE_CALENDAR' && !(connectorTargets[connection.id] ?? connection.account_hint ?? googleCalendarId).trim())} onClick={() => syncConnector(connection.id)}>Sync read-only snapshot</SecondaryButton> : null}
-                        {connection.status === 'CONNECTED' ? <SecondaryButton disabled={integrationBusy} onClick={() => disconnectConnector(connection.id)}>断开</SecondaryButton> : null}
-                        {connection.status !== 'REVOKED' ? <SecondaryButton disabled={integrationBusy} onClick={() => revokeConnector(connection.id)}>撤销</SecondaryButton> : null}
-                      </div>
-                      {connection.last_error ? <div className="mt-2 text-[10px] text-status-risk">{connection.last_error}</div> : null}
-                    </div>
-                  )) : <p className="text-[11px] text-text-muted">当前没有 connector account。仓库不会因为 catalog 里有 Google / Microsoft / GitHub / MCP 就假装已连接；账户授权由真实 provider/plugin 流程创建。</p>}
-                </div>
-                <div className="mt-3">
-                  <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-text-muted">Immutable snapshots · 显式选入 Space</div>
-                  {(connectorSnapshots.data?.items ?? []).length ? <div className="space-y-1.5">{connectorSnapshots.data!.items.map((snapshot) => {
-                    const checked = (space.selected_connector_snapshot_ids ?? []).includes(snapshot.id)
-                    const calendarMeta = snapshot.metadata ?? {}
-                    const calendarFuture = snapshot.external_kind === 'CALENDAR_EVENT'
-                      && typeof snapshot.occurred_at === 'number'
-                      && snapshot.occurred_at > Date.now() / 1000
-                      && !Boolean(calendarMeta.cancelled)
-                      && snapshot.is_latest_revision !== false
-                    const imported = space.sessions.some((session) => session.source_calendar_event?.snapshot_id === snapshot.id)
-                    return <div key={snapshot.id} className="flex items-start justify-between gap-3 rounded-lg px-2 py-1.5 text-xs hover:bg-bg-hover/40">
-                      <label className="flex min-w-0 flex-1 items-start gap-2">
-                        <input type="checkbox" checked={checked} disabled={sourceSaving} onChange={() => void toggleConnectorSnapshot(snapshot.id)} className="mt-0.5" />
-                        <span className="min-w-0"><span className="text-text-primary">{snapshot.title || snapshot.external_id}</span><span className="ml-1 text-text-muted">{snapshot.external_kind} · {snapshot.capability} · hash {snapshot.content_hash.slice(0, 8)}</span>{typeof snapshot.occurred_at === 'number' ? <span className="ml-1 text-text-muted">· {new Date(snapshot.occurred_at * 1000).toLocaleString()}</span> : null}{snapshot.excerpt ? <span className="mt-0.5 block line-clamp-2 text-[10px] text-text-muted">{snapshot.excerpt}</span> : null}</span>
-                      </label>
-                      {snapshot.external_kind === 'CALENDAR_EVENT' ? imported
-                        ? <StatusBadge tone="ok">已导入</StatusBadge>
-                        : calendarFuture
-                          ? <SecondaryButton disabled={integrationBusy} onClick={() => scheduleCalendarSnapshot(snapshot.id)}>作为下一场</SecondaryButton>
-                          : <StatusBadge tone="muted">{Boolean(calendarMeta.cancelled) ? '已取消' : snapshot.is_latest_revision === false ? '历史 revision' : '非未来事件'}</StatusBadge>
-                        : null}
-                    </div>
-                  })}</div> : <p className="text-[11px] text-text-muted">还没有外部 snapshot。真实连接 Sync 后才会出现；本场仍可完全离线使用。</p>}
-                </div>
-              </>}
             </div>
-            <p className="mt-3 text-[11px] text-text-muted">Session 开始时会冻结 Ready 版本、所选 Quick Notes 与显式选择的 external snapshots；后续资料替换或再次 Sync 都不会静默改写这场的 Pack。</p>
+            <p className="mt-3 text-[11px] text-text-muted">Session 开始时会冻结 Ready 版本、所选 Quick Notes 与显式选择的 connector snapshots；外部 snapshot 只是带 provenance 的 source，不会自动升级成 Decision / Commitment truth。</p>
           </Section>
           <Section title="Preflight">
             <div className="mb-3 grid gap-3 md:grid-cols-2">
@@ -1018,48 +737,33 @@ export default function ConversationSpacePage({ spaceId, tab }: { spaceId: strin
               <SecondaryButton disabled={sessionBusy || continueData.session.policy?.external_writeback === 'OFF' || !continueData.decisions.length} onClick={() => makeDerivedDraft(continueData.session.id, 'UPDATE_DECISION_LOG_DRAFT')}>Decision Log Draft</SecondaryButton>
             </div>
             {continueData.session.policy?.external_writeback === 'OFF' ? <p className="mt-2 text-[11px] text-text-muted">本场 External Write-back = OFF，因此不会生成 follow-up / task / issue 草稿。</p> : null}
-            {draft ? <div className="mt-3 rounded-xl border border-bg-tertiary bg-bg-primary/60 p-3" data-testid="conversation-draft-action">
-              <div className="flex items-center gap-2"><StatusBadge tone={draft.status === 'APPROVED' ? 'ok' : draft.status === 'DISMISSED' ? 'muted' : 'warn'}>{draft.status}</StatusBadge><span className="text-xs font-semibold text-text-primary">{draft.title}</span><span className="text-[10px] text-text-muted">{DRAFT_EXECUTION_CAPABILITY[draft.kind]}</span></div>
+            {draft ? <div className="mt-3 rounded-xl border border-bg-tertiary bg-bg-primary/60 p-3">
+              <div className="flex items-center gap-2"><StatusBadge tone={draft.status === 'APPROVED' ? 'ok' : draft.status === 'DISMISSED' ? 'muted' : 'warn'}>{draft.status}</StatusBadge><span className="text-xs font-semibold text-text-primary">{draft.title}</span></div>
               <pre className="mt-2 whitespace-pre-wrap text-xs leading-relaxed text-text-secondary">{draft.content}</pre>
               {draft.status === 'DRAFT' ? <div className="mt-3 flex gap-2"><SecondaryButton onClick={() => reviewDraft('APPROVE')}>确认草稿</SecondaryButton><SecondaryButton onClick={() => reviewDraft('DISMISS')}>丢弃</SecondaryButton></div> : null}
               {draft.status === 'APPROVED' ? <div className="mt-3 rounded-xl border border-bg-tertiary/70 bg-bg-secondary/30 p-3">
-                <div className="text-xs font-semibold text-text-secondary">External Execution · 第二次显式动作</div>
-                <p className="mt-1 text-[11px] text-text-muted">APPROVED 只代表本地草稿已审核。下面先创建 Execution Request；只有随后再次点击执行且 provider 返回成功，才可显示 SUCCEEDED。</p>
+                <div className="text-xs font-semibold text-text-secondary">External Execution · 二次显式确认</div>
                 {compatibleExecutionConnections.length ? <>
-                  <select className={inputCls + ' mt-2'} aria-label="外部执行连接" value={executionConnectionId} onChange={(e) => { setExecutionConnectionId(e.target.value); setExecutionTarget(''); setExecution(null) }}>
-                    <option value="">选择兼容的真实连接</option>
-                    {compatibleExecutionConnections.map((connection) => <option key={connection.id} value={connection.id}>{connection.display_name} · {connection.provider_id} · {connection.account_hint || connection.id.slice(0, 8)}</option>)}
-                  </select>
-                  {executionNeedsRepository ? <input aria-label="GitHub Issue 目标仓库" className={inputCls + ' mt-2'} value={executionTarget} onChange={(e) => { setExecutionTarget(e.target.value); setExecution(null) }} placeholder="owner/repo · 第二次显式动作的目标" /> : null}
-                  {executionNeedsEmail ? <input aria-label="Gmail 收件邮箱" className={inputCls + ' mt-2'} value={executionTarget} onChange={(e) => { setExecutionTarget(e.target.value); setExecution(null) }} placeholder="recipient@example.com · 单一明确收件人" /> : null}
-                  {!execution ? <div className="mt-2"><SecondaryButton disabled={integrationBusy || !executionConnectionId || (executionNeedsRepository && !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(executionTarget.trim())) || (executionNeedsEmail && !validExecutionEmail)} onClick={requestExecution}>创建 Execution Request</SecondaryButton></div> : <div className="mt-3 rounded-lg bg-bg-primary/60 px-3 py-2">
-                    <div className="flex flex-wrap items-center gap-2"><StatusBadge tone={execution.status === 'SUCCEEDED' ? 'ok' : ['FAILED', 'UNKNOWN_OUTCOME', 'BLOCKED'].includes(execution.status) ? 'warn' : 'muted'}>{execution.status}</StatusBadge><span className="text-[10px] text-text-muted">{execution.operation} · {execution.capability} · idempotency {execution.idempotency_key.slice(0, 8)}</span></div>
-                    {execution.error ? <div className="mt-2 text-[11px] text-status-risk">{execution.error}</div> : null}
-                    {outboundRedactionApplied ? <div className="mt-2 rounded-lg border border-status-risk/30 bg-status-risk/5 px-2.5 py-2 text-[11px] text-status-risk">
-                      检测到 secret/token 形态的敏感值。Execution Request 中保存并实际发送给 provider 的内容已经脱敏，因此可能与刚才审核的本地 Draft 不完全一致；请在第二次 Execute 前按脱敏后的外发语义重新确认。
-                    </div> : null}
-                    {gmailRedactionBlocked ? <div className="mt-2 text-[11px] text-status-risk">Gmail send-only provider 不会发送被安全层改写过、但尚未重新审核的内容。请回到 Draft 移除敏感值并重新确认，再创建新的 Execution Request。</div> : null}
-                    {executionCanExecute && !gmailRedactionBlocked ? <div className="mt-2"><PrimaryButton disabled={integrationBusy} onClick={executeExternal}>{execution.status === 'FAILED' ? '安全重试外部动作' : '执行外部动作'}</PrimaryButton></div> : null}
-                    {execution.status === 'FAILED' && !executionRetrySafe ? <div className="mt-2 text-[11px] text-status-inferred">Provider 明确返回失败，但没有声明 retry_safe；成竹不会直接重试。</div> : null}
-                    {execution.status === 'UNKNOWN_OUTCOME' ? <div className="mt-2 rounded-lg border border-status-risk/30 bg-status-risk/5 px-2.5 py-2 text-[11px] text-status-risk">
-                      <div>结果不确定：外部副作用可能已经发生。请先到 provider 侧核对；此 audit row 禁止直接重试。</div>
-                      <div className="mt-2 flex flex-wrap gap-2">
-                        <SecondaryButton disabled={integrationBusy} onClick={() => reconcileExternal('CONFIRMED_SUCCEEDED')}>已核对：确实执行</SecondaryButton>
-                        <SecondaryButton disabled={integrationBusy} onClick={() => reconcileExternal('CONFIRMED_NOT_APPLIED')}>已核对：未执行，可安全重试</SecondaryButton>
-                      </div>
-                      <div className="mt-2 text-[10px] text-text-muted">这两个动作只记录你在 provider 侧的核对结果，不会自动假设或重放外部动作。</div>
-                    </div> : null}
-                    {execution.status === 'SUCCEEDED' ? <div className="mt-2">
-                      <div className="text-[11px] font-semibold text-status-direct">{executionReconciliation?.source === 'USER_REPORTED_PROVIDER_CHECK' ? '你已记录 provider-side reconciliation：确认外部动作已发生。实际执行时间未知；这不是原 adapter 的 ok=true 响应。' : 'Provider 已明确返回 ok=true；这条 execution audit 会保留，并与用户事后 reconciliation 明确区分。'}</div>
-                      {executionReconciliation?.note ? <div className="mt-1 text-[10px] text-text-muted">核对说明 · {executionReconciliation.note}</div> : null}
-                      {Object.keys(execution.response ?? {}).length ? <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap text-[10px] text-text-muted">{JSON.stringify(execution.response, null, 2)}</pre> : null}
-                    </div> : null}
-                  </div>}
-                </> : <p className="mt-2 text-[11px] text-status-inferred">当前没有同时满足 adapter available + CONNECTED + {draftCapability} grant 的账户。本地 APPROVED 草稿会保留，但不会伪装成已发送/已创建。</p>}
+                  <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                    <select aria-label="执行连接" className={inputCls} value={executionConnectionId} onChange={(e) => { setExecutionConnectionId(e.target.value); setExecution(null) }}>
+                      <option value="">选择已连接 provider</option>
+                      {compatibleExecutionConnections.map((row) => <option key={row.id} value={row.id}>{row.display_name || row.provider} · {row.provider}</option>)}
+                    </select>
+                    <input aria-label="外部目标" className={inputCls} value={executionTarget} onChange={(e) => setExecutionTarget(e.target.value)} placeholder="目标地址 / repo / list（provider-specific，可选）" />
+                  </div>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    <SecondaryButton disabled={sessionBusy || !executionConnectionId} onClick={requestExternalExecution}>创建执行请求</SecondaryButton>
+                    {execution?.status === 'PENDING' ? <PrimaryButton disabled={sessionBusy} onClick={executeExternalRequest}>执行到外部系统</PrimaryButton> : null}
+                  </div>
+                </> : <p className="mt-2 text-[11px] text-text-muted">没有满足 {executionScope || 'required write scope'} 的“已连接 + adapter available” provider。草稿仍只保留本地；这里不会显示假的发送/同步按钮。</p>}
+                {execution ? <div className="mt-3 rounded-lg bg-bg-primary/60 p-2 text-[11px]">
+                  <div className="flex flex-wrap items-center gap-2"><StatusBadge tone={execution.status === 'SUCCEEDED' ? 'ok' : execution.status === 'FAILED' || execution.status === 'BLOCKED' ? 'risk' : 'warn'}>{execution.status}</StatusBadge><span className="text-text-muted">{execution.operation} · idempotency {execution.idempotency_key.slice(0, 10)}</span></div>
+                  {execution.error ? <div className="mt-1 text-status-risk">{execution.error}</div> : null}
+                  {execution.status === 'SUCCEEDED' ? <div className="mt-1 text-status-direct">只有 SUCCEEDED + provider response 才表示外部动作成功。</div> : null}
+                </div> : null}
               </div> : null}
-              <p className="mt-2 text-[11px] text-text-muted">确认草稿 ≠ 外部执行。Execution Request ≠ 执行成功。直接成功必须来自 provider adapter 明确 ok=true；UNKNOWN_OUTCOME 只能通过 provider-side reconciliation 记录“已确认发生”或“已确认未发生”。两类成功证据在 audit 中保持可区分，只有“确认未发生”才会把该 row 变成 retry_safe。</p>
+              <p className="mt-2 text-[11px] text-text-muted">APPROVED 只代表你审核了本地草稿；不等于外部执行成功。外部动作必须再创建 execution request，并由你再次明确执行；只有 provider 返回 SUCCEEDED 才算完成。</p>
             </div> : null}
-            <ConversationPilotFeedbackPanel sessionId={continueData.session.id} />
             {continueData.candidates.length ? <div className="mt-4 space-y-2"><div className="text-xs font-semibold text-text-secondary">逐项确认 AI / 会中提取</div>{continueData.candidates.map((item) => <ItemRow key={item.id} item={item} onChanged={async () => { setContinueData(await conversationApi.continue(continueData.session.id)); await detail.reload(); await prepare.reload() }} />)}</div> : <p className="mt-3 text-xs text-status-direct">没有未确认事项。</p>}
           </div> : null}
         </div>

@@ -629,42 +629,47 @@ AUTO 仍然 blocked：不能直接假设 Interview screenshot pipeline 或定时
 ## Conversation Private Overlay / Share Privacy
 已实现桌面 runtime：Conversation Session Policy 可请求 `PRIVATE_OVERLAY`；Preflight 只声明“Start 时验证”，点击开始前前端通过 Electron bridge 临时启用 `setContentProtection` 并再次读取状态，随后把 runtime proof 交给 backend。proof 缺失/无效时 Start fail-closed。verified state 冻结进 Session Pack，Live 显示保护状态；会话正常结束后恢复开始前的全局 Share Privacy 默认。Web fallback 没有 Electron bridge 时不得开始该 policy。该能力只降低受支持捕获路径中的意外暴露，不是安全、隐身或“不可检测”保证。
 
-## External connectors
-当前已经有 concrete opt-in providers，但“代码存在”仍不等于任意真实账号已经连接：
+## Integration Boundary
+schema v8 已完成纯仓库 integration boundary：
 
-- GitHub：`project.read` + reviewed `issue.create`；2026-10-11 专用私有测试仓库 real-account replay PASS；
-- Google Calendar：read-only `calendar.read`；真实 Google account evidence 仍 pending；
-- Google Drive / Docs：read-only `docs.read`；真实 Google account evidence 仍 pending；
-- Gmail：reviewed `email.send` only，不读取 inbox；真实账号 evidence 与 Google sensitive-scope publication/verification 仍是 external gate；
-- Microsoft To Do：reviewed `task.create` only；真实 Microsoft account evidence 仍 pending；
-- Local Markdown / Obsidian：reviewed `decision_log.write`，本机 root 只通过 opaque env reference 解析；
-- MCP：只有 capability contract，没有 concrete adapter/auth/account runtime。
+- provider capability catalog；
+- least-privilege read/write scopes；
+- opaque credential refs only；
+- CONNECTED 状态必须有真实 adapter + credential ref；
+- external data 先形成 immutable Connector Snapshot；
+- snapshot 只有经 Space 显式选择才进入下一场 Pack；
+- Connector Snapshot = source，不是 Conversation truth；
+- requested connector permission 必须由真实 connected adapter/scope 覆盖，否则 Preflight fail-closed。
 
-所有 read permission 必须满足 real adapter + CONNECTED account + exact grant + current health；否则 Preflight fail-closed。Write capability 不能继承为 Session read permission，必须进入独立 reviewed execution flow。
-
-## Actual external write-back
-当前真实语义：
+当前默认没有 Google / Microsoft / GitHub / MCP concrete adapter 与 OAuth provisioning，因此：
 
 ```text
-Conversation truth
-→ local DraftAction
-→ explicit review
-→ APPROVED
-→ exact CONNECTED account + target
-→ Execution Request
-→ second explicit Execute
-→ provider outcome
+INTEGRATION_BOUNDARY_AVAILABLE = TRUE
+PROVIDER_ADAPTERS_CONFIGURED = FALSE
 ```
 
-因此：
+## Reviewed external execution boundary
+当前 pure-repo 流程：
 
-- `APPROVED` 仍只表示本地审核完成；
-- `Execution Request` 仍不等于外部副作用已经发生；
-- 只有 provider 明确返回成功，或用户完成 provider-side reconciliation，才允许进入 `SUCCEEDED`；
-- timeout / transport exception / missing explicit outcome 必须进入 `UNKNOWN_OUTCOME`，不得自动重试可能已发生的副作用；
-- GitHub issue.create 已有真实测试账号 replay；
-- Gmail / Microsoft To Do 的真实 success 仍需要各自真实账号 evidence；
-- Local Markdown decision_log.write 为本机 reviewed external execution，不代表云端同步。
+```text
+local Draft
+→ user review
+→ APPROVED
+→ explicit Execution Request
+→ connection/scope/adapter recheck
+→ second explicit Execute
+→ provider result/failure audit
+```
+
+只有 `SUCCEEDED + provider response` 才代表真实外部成功。
+
+仍不能默认声称：
+- email 已发送；
+- task 已创建；
+- issue 已写入；
+- decision log 已同步。
+
+因为 concrete provider adapter / OAuth credential provisioning 仍是 external gate。
 
 ---
 
@@ -907,7 +912,7 @@ PMF_PROVEN = TRUE
 - Counterparty 不做隐藏心理事实化；
 - participant consent / transparency 只记录用户报告，不伪装系统已验证/已通知；
 - Local processing fail-closed；
-- unwired screen / coach / private overlay / connectors 明确 blocked；
+- Manual + explicit-start AUTO Screen Context、Conversation Human Coach、desktop Private Overlay / Share Privacy 均已有真实 runtime 并进入 beta.2；schema v8 Integration Boundary 与 reviewed execution boundary 已有 pure-repo runtime，但 concrete provider adapters/OAuth 与真实 provider success evidence 仍明确 external-gated；
 - diagnostics 分 observed proxy 与 human-label metrics，并暴露 Pack / retrieval / state / arbiter / export-delete 等子系统健康；
 - 全局 Conversation Search 返回 grounded Item + Space / Session / time / source；
 - Ctrl+K Find Decision / Commitment / Open Question 与 current Session export 为真实 runtime；
@@ -931,15 +936,16 @@ PR #19 后，以下已经进入 main，不再列为未来项：
 
 当前下一阶段按顺序是：
 
-1. 发布 `v2.0.0-beta.1` GitHub Prerelease，保持 v1.4.2 为 Stable Latest；
-2. 用该可下载安装包进行 local dogfood；
-3. 真实 Project Sync / Design Review 小规模使用；
-4. 收集 human-labeled Guidance / missed-moment / continuity evidence；
-5. 根据真实证据再决定是否继续投入：
-   - Human Coach 的 packaged/real-session evidence；
-   - Private Overlay；
-   - Calendar / Docs / Mail / project-tracker connectors；
-   - actual external write-back；
-   - Presentation / 1:1 / Client Call / Negotiation 专属行为优化。
+1. 使用已经公开发布的 `v2.0.0-beta.2` 进行 local dogfood，优先 Project Sync / Design Review；
+2. 进行真实 Project Sync / Design Review 小规模使用；
+3. 用现有 human-label tooling 标注 Recall Precision、Opportunity Precision、Interruption Regret、Useful Silence、continuity value 与 cognitive load；
+4. 只有真实证据满足门槛后，才决定是否进入 stable v2 发布门禁；
+5. 根据真实使用再决定六类 Profile 的专属行为优化优先级；
+6. 外部依赖按独立能力推进：
+   - Google / Microsoft / GitHub / MCP concrete provider adapters 与 OAuth provisioning；
+   - actual external email/task/issue/decision-log provider execution evidence；
+   - participant automatic chat notice / watermark；
+   - Organization / shared team truth registry；
+   - code signing、macOS signing/notarization 等发布治理。
 
 后四类不是“源码里再补几个字段就能完成”的缺口，而是需要真实 runtime、外部权限或真实用户证据才能合法升级状态。

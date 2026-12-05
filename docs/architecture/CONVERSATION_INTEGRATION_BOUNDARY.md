@@ -1,134 +1,65 @@
-# Conversation Integration Boundary
+# Chengzhu Conversation Integration Boundary
 
-**Status**: CURRENT-MAIN CANDIDATE · PR #61  
-**Scope**: v2 Conversation external read context + reviewed external execution  
-**Non-goal**: this document does not claim a Google / Microsoft / GitHub / MCP account is currently connected.
+**Status:** schema v8 / pure-repository runtime boundary  
+**Stable product status:** unchanged; v2 stable release is not claimed  
+**Provider connectivity:** no concrete Google/Microsoft/GitHub/MCP adapter is enabled by default
 
----
+## 1. Why this boundary exists
 
-## 1. Why this is a separate boundary
+Conversation needs Calendar, Mail, Docs, project/task systems and MCP eventually, but external context must not bypass the v2 truth model.
 
-Chengzhu has three different truths that must not be collapsed:
-
-```text
-Capability Registry
-!=
-Connected Account
-!=
-External Action Succeeded
-```
-
-### Capability Registry
-
-`conversation_connectors.py` answers:
-
-> “Does a real runtime adapter claim it can satisfy capability X?”
-
-Default registry is empty and fail-closed.
-
-### Integration Boundary
-
-`conversation_integrations.py` answers:
-
-> “Which verified user connection may use that capability, what immutable external snapshot entered this Space/Session, and what external action was explicitly attempted?”
-
-### Provider Adapter
-
-A provider/plugin owns:
-
-- OAuth / PAT / provider login;
-- secure credential resolution;
-- provider API calls;
-- paging / cursor semantics;
-- provider error mapping.
-
-No provider adapter means no connection can become `CONNECTED`.
-
----
-
-## 2. Canonical capability vocabulary
-
-Read-only Session capabilities:
-
-- `calendar.read`
-- `docs.read`
-- `mail.read`
-- `project.read`
-
-Reviewed external execution capabilities:
-
-- `email.send`
-- `task.create`
-- `issue.create`
-- `decision_log.write`
-
-Write capabilities are never valid Session read permissions.
-
----
-
-## 3. Provider catalog is metadata, not connectivity
-
-The built-in catalog describes possible adapter mappings:
-
-| Provider | Read | Write | Default claim |
-| --- | --- | --- | --- |
-| Google Calendar | calendar.read | — | adapter not configured |
-| Gmail | mail.read | email.send | adapter not configured |
-| Google Drive / Docs | docs.read | — | adapter not configured |
-| Microsoft Graph | calendar.read / mail.read / docs.read / project.read | email.send / task.create | adapter not configured |
-| GitHub | project.read | issue.create | adapter not configured |
-| MCP | server-defined subset of canonical capabilities | server-defined subset | adapter not configured |
-
-A catalog entry never means:
-
-- account connected;
-- permission granted;
-- remote API reachable;
-- external action completed.
-
----
-
-## 4. Least-privilege provider scopes
-
-Provider scopes are derived from the granted Chengzhu capability set.
-
-Examples:
+The integration path is therefore:
 
 ```text
-Google calendar.read
-→ https://www.googleapis.com/auth/calendar.readonly
-
-Google mail.read
-→ https://www.googleapis.com/auth/gmail.readonly
-
-Google email.send
-→ https://www.googleapis.com/auth/gmail.send
-
-Microsoft calendar.read
-→ Calendars.Read
-
-Microsoft mail.read
-→ Mail.Read
-
-Microsoft email.send
-→ Mail.Send
-
-GitHub project.read
-→ Issues: read
-
-GitHub issue.create
-→ Issues: write
+External provider
+→ least-privilege connection
+→ immutable Connector Snapshot
+→ explicit Space selection
+→ Frozen Session Pack
+→ retrieval as source
+→ review before truth promotion
 ```
 
-For catalog providers, stored scope metadata must equal the exact minimum scope set implied by the selected capability set.
+External action uses a separate path:
 
-MCP scope remains `server-defined`; Chengzhu does not fabricate OAuth-like scope strings for an MCP server.
+```text
+Conversation Item truth
+→ local DraftAction
+→ user review
+→ APPROVED
+→ Execution Request
+→ connection / scope / adapter recheck
+→ second explicit Execute
+→ provider response or failure
+→ immutable audit row
+```
 
----
+These paths deliberately do not share an “automatic sync = truth” shortcut.
 
-## 5. Credential rule
+## 2. Provider catalog
 
-`product.db` may store only an opaque credential reference:
+The catalog describes what an adapter may support. It never means that provider is connected.
+
+| Provider | Read capabilities | Write capabilities |
+| --- | --- | --- |
+| Google Calendar | calendar.read | — |
+| Gmail | mail.read | mail.send |
+| Google Drive / Docs | docs.read | — |
+| Microsoft Graph | calendar.read, mail.read, docs.read, tasks.read | mail.send, tasks.write |
+| GitHub | issues.read | issues.write |
+| MCP | context.read | action.execute |
+
+Provider-specific OAuth/permission strings are metadata used by future adapters.
+
+Design rule:
+
+> read permission never implies write permission.
+
+## 3. Secret boundary
+
+`product.db` must not contain OAuth access tokens, refresh tokens, client secrets or raw provider API keys.
+
+The only value persisted on a connection is an opaque credential handle:
 
 ```text
 keyring:...
@@ -137,390 +68,235 @@ provider:...
 plugin:...
 ```
 
-It must never store:
+A provider adapter is responsible for resolving that handle through the OS keychain or provider credential store.
 
-- OAuth access token;
-- refresh token;
-- API key;
-- Authorization header;
-- password;
-- client secret;
-- provider cookie.
+A string that does not follow the opaque-reference contract is rejected.
 
-The adapter resolves the opaque reference through an OS secure store / provider plugin / connector-owned secure layer.
-
-Public API and exports expose only:
+## 4. Connection state
 
 ```text
-credential_ref_present = true / false
+DISCONNECTED
+CONNECTED
+ERROR
+REVOKED
 ```
 
-Never the reference value.
+A connection cannot become `CONNECTED` unless:
+- its provider adapter is registered;
+- it has an opaque credential reference.
 
----
+The public Conversation API does not expose a generic “mark connected” endpoint.
 
-## 6. Connection lifecycle
+OAuth/provider setup must perform the real verification before connection state changes.
 
-```text
-create metadata
-→ DISCONNECTED
-→ adapter health + credential resolution + exact capability check
-→ CONNECTED
-→ DISCONNECTED / ERROR / REVOKED
-```
+## 5. Read path and snapshot provenance
 
-There is intentionally no API that lets UI directly set:
+Adapters return normalized external items. Chengzhu persists immutable snapshots containing:
+
+- connection id;
+- Space id;
+- external kind;
+- external id;
+- title / bounded excerpt;
+- content hash;
+- source URL;
+- occurred_at;
+- visibility;
+- provider metadata.
+
+A new hash for the same external id becomes a new snapshot.
+
+No external snapshot automatically enters a Session. The user explicitly selects snapshot ids on a Space; only those ids are frozen into the next Session Pack.
+
+## 6. Frozen Pack semantics
+
+Pack fingerprint includes:
+
+- selected connector snapshot ids;
+- connection id;
+- external kind/id;
+- content hash;
+- visibility.
+
+Once a Session starts:
+- later provider sync does not rewrite its Pack;
+- later source edits do not rewrite its Pack;
+- Manual Ask sees the frozen snapshot;
+- authority remains `REFERENCE_SOURCE`;
+- snapshot content does not become Decision / Commitment truth without the normal review path.
+
+## 7. Connector permission resolution
+
+Session Policy may request connector permissions.
+
+Preflight resolves them only against connections that are:
 
 ```text
 status = CONNECTED
+AND provider adapter is registered
+AND granted scope contains the requested scope
 ```
 
-`verify_and_connect` is the only promotion path.
+A missing scope is a blocker.
 
-Revocation:
+There is no:
+- silent OAuth scope expansion;
+- read→write promotion;
+- provider fallback to a broader permission.
 
-- clears the local opaque credential reference;
-- clears sync cursor;
-- blocks future reads/writes;
-- does not rewrite frozen Session Packs or past execution audit.
+## 8. Reviewed write-back boundary
 
----
+Supported DraftAction mappings:
 
-## 7. Read path
+| DraftAction | Operation | Required scope |
+| --- | --- | --- |
+| FOLLOWUP_EMAIL_DRAFT | SEND_EMAIL | mail.send |
+| CREATE_TASK_DRAFT | CREATE_TASK | tasks.write |
+| CREATE_ISSUE_DRAFT | CREATE_ISSUE | issues.write |
+| UPDATE_DECISION_LOG_DRAFT | UPDATE_DECISION_LOG | action.execute |
 
-```text
-CONNECTED account
-→ explicit Sync
-→ adapter.read_context
-→ immutable normalized snapshot
-→ user explicitly selects snapshot in Space
-→ Preflight
-→ Session Pack freeze
-→ Manual Ask / Context Retrieval
-```
+Execution requires:
 
-Sync does not silently add external content to a Session.
+1. DraftAction status = `APPROVED`;
+2. user creates an Execution Request;
+3. connection is rechecked;
+4. exact write scope is rechecked;
+5. adapter availability is rechecked;
+6. user performs a second explicit Execute action.
 
-A snapshot is identified by:
-
-- connection id;
-- capability;
-- external kind;
-- external id;
-- content hash.
-
-If the same external object changes, it becomes a new immutable snapshot.
-
----
-
-## 8. Snapshot truth authority
-
-External snapshot authority is always:
-
-```text
-REFERENCE_SOURCE
-```
-
-Examples:
-
-```text
-Calendar event title
-!= Chengzhu Decision
-
-Mail sentence
-!= Chengzhu Commitment
-
-GitHub issue due date
-!= reviewed Chengzhu Deadline
-```
-
-Promotion still requires the normal Conversation Item review path.
-
----
-
-## 9. Session Pack freeze
-
-The Pack freezes:
-
-- selected connector snapshot ids;
-- snapshot content/provenance;
-- provider id;
-- connection id;
-- capability;
-- external kind/id;
-- content hash;
-- visibility;
-- exact read grant.
-
-After Session start:
-
-- new Sync does not rewrite the Pack;
-- account disconnect/revoke does not rewrite the Pack;
-- provider health change does not rewrite the Pack.
-
-This is required for temporal reproducibility.
-
----
-
-## 9.1 Space-scoped snapshot identity and sync cursors
-
-Connector snapshot identity is scoped by Conversation Space:
-
-```text
-space_id
-+ connection_id
-+ capability
-+ external_kind
-+ external_id
-+ Chengzhu canonical content_hash
-```
-
-The provider may report its own content hash, but that value is provenance metadata only; it never controls Chengzhu deduplication or frozen identity.
-
-One account may expose multiple independent read capabilities. Incremental sync cursor state is therefore stored **per capability**. A Calendar cursor must never be reused for Docs/Mail/Project reads.
-
-Cross-Space snapshot IDs are rejected before Space state is persisted.
-
----
-
-## 10. Preflight
-
-For every requested read capability, Preflight requires:
-
-```text
-real adapter
-+ CONNECTED account
-+ exact granted capability
-+ current adapter health
-```
-
-Otherwise Session start fails closed.
-
-Preflight separately shows:
-
-- requested connector permissions;
-- exact provider/connection grant;
-- selected immutable snapshots;
-- missing snapshot warnings.
-
-Write capabilities supplied as Session permissions are blocked with:
-
-```text
-WRITE_REQUIRES_EXPLICIT_EXECUTION_FLOW
-```
-
----
-
-## 11. Reviewed write-back
-
-External write-back uses two user decisions after the Conversation truth/review layer:
-
-```text
-Conversation truth
-→ local DraftAction
-→ user APPROVE / DISMISS
-
-APPROVED
-→ select exact CONNECTED account
-→ create Execution Request
-
-PENDING
-→ second explicit Execute
-
-provider explicitly returns ok=true
-→ SUCCEEDED / source = DIRECT_PROVIDER_RESPONSE
-
-UNKNOWN_OUTCOME + user records provider-side reconciliation CONFIRMED_SUCCEEDED
-→ SUCCEEDED / source = USER_REPORTED_PROVIDER_CHECK
-→ executed_at stays unknown; reconciliation.recorded_at is only the audit time
-
-provider explicitly returns ok=false
-→ FAILED
-→ retry only when provider explicitly returns retry_safe=true
-
-transport exception / timeout / missing explicit ok
-→ UNKNOWN_OUTCOME
-→ reconcile at provider before any retry
-```
-
-Therefore:
-
-```text
-APPROVED != external side effect
-Execution Request != external side effect
-SUCCEEDED == either DIRECT_PROVIDER_RESPONSE(ok=true) or explicit USER_REPORTED_PROVIDER_CHECK(CONFIRMED_SUCCEEDED)
-FAILED == provider explicitly returned ok=false, or provider-side reconciliation confirmed NOT_APPLIED
-UNKNOWN_OUTCOME == Chengzhu cannot know whether the side effect already happened
-```
-
----
-
-## 12. Execution capability mapping
-
-```text
-FOLLOWUP_EMAIL_DRAFT
-→ email.send
-
-CREATE_TASK_DRAFT
-→ task.create
-
-CREATE_ISSUE_DRAFT
-→ issue.create
-
-UPDATE_DECISION_LOG_DRAFT
-→ decision_log.write
-```
-
-The exact capability is rechecked immediately before execution.
-
----
-
-## 13. Idempotency and audit
-
-Every execution request has an idempotency key derived from:
-
-- DraftAction id/version;
-- connection;
-- capability;
-- operation;
-- target.
-
-A successful request cannot execute again through the same audit row.
-
-Audit states:
+Possible execution states:
 
 ```text
 PENDING
 EXECUTING
 SUCCEEDED
 FAILED
-UNKNOWN_OUTCOME
 BLOCKED
 CANCELLED
 ```
 
-Outcome semantics are deliberately conservative:
-
-- adapter result MUST contain an explicit boolean `ok`;
-- `ok=true` → `SUCCEEDED`;
-- `ok=false` → `FAILED`; retry is exposed only when the provider also explicitly returns `retry_safe=true`;
-- exception / timeout / malformed result without boolean `ok` → `UNKNOWN_OUTCOME`;
-- `UNKNOWN_OUTCOME` cannot be executed again through Chengzhu until provider-side reconciliation establishes what happened;
-- reconciliation never rewrites the ambiguous adapter response into a fake `ok=true`;
-- `CONFIRMED_SUCCEEDED` records a distinct user-reported provider check and leaves `executed_at` unknown;
-- `CONFIRMED_NOT_APPLIED` is the only reconciliation path that sets `retry_safe=true`.
-
-The idempotency key is passed to the adapter, but it is not treated as magic: a concrete provider must actually enforce idempotency before retry safety can be claimed.
-
-Crash/restart recovery follows the same rule. An audit row persisted as `EXECUTING` with no live in-process execution is treated as an interrupted external call and converges to `UNKNOWN_OUTCOME`; it is never silently reset to `PENDING` or `FAILED`.
-
----
-
-## 14. Sensitive-field sanitization
-
-Provider snapshot metadata and execution responses are sanitized recursively.
-
-Keys matching credential/token/secret/auth/cookie/password/private-key patterns are removed.
-
-Source URLs retain only:
+Only:
 
 ```text
-scheme + host + path
+SUCCEEDED + provider response
 ```
 
-userinfo / query / fragment are stripped. In addition to sensitive-key removal, obvious credential-shaped values (Bearer tokens, OAuth token forms, PAT/API-key/JWT-like values) are redacted before persistence. Opaque credential references are rejected if they merely wrap a token-looking secret.
+is external-success evidence.
 
----
+## 9. Idempotency
 
-## 15. Retention
+Execution idempotency key includes:
 
-Default external snapshot retention:
+- draft id;
+- draft updated_at;
+- connection id;
+- operation;
+- target.
 
-```text
-30 days
-```
+Creating the same request again returns the existing audit row.
 
-Ordinary retention may delete an old unselected snapshot.
+Calling execute on a SUCCEEDED request returns the existing success instead of calling the provider again.
 
-It must keep:
+## 10. Failure truth
 
-- snapshots explicitly selected by the current Space;
-- frozen copies in Session Pack;
-- all external execution audit rows;
-- DraftActions referenced by execution audit.
+Failures are first-class audit state.
 
-Retention never uses cleanup to erase evidence of a real-world side-effect attempt.
+Examples:
 
----
+- adapter absent → BLOCKED;
+- connection disconnected → BLOCKED;
+- missing write scope → BLOCKED;
+- DraftAction no longer APPROVED → BLOCKED;
+- provider exception → FAILED.
 
-## 16. Export
+The UI must not turn any of these into “sent” or “created”.
 
-Local export may include:
+## 11. Retention
 
-- public connection metadata;
-- immutable connector snapshots;
-- frozen snapshot provenance;
-- external execution audit.
+Connector snapshots have independent retention:
 
-It must not include:
+- Minimum: 7 days;
+- Standard: 30 days.
 
-- credential reference;
-- token;
-- API key;
+Exceptions:
+- a snapshot still selected on the Space is kept;
+- a snapshot already frozen into an old Session Pack remains in that Pack;
+- external execution audit is kept by ordinary retention;
+- a DraftAction with external execution audit is not removed by ordinary draft retention.
+
+Complete Space erase remains the explicit destructive boundary.
+
+## 12. Export
+
+Space / Session export may contain:
+
+- connector snapshot provenance;
+- source content hash;
+- external id/kind;
+- execution request/response audit.
+
+Export must not contain:
+- credential_ref;
+- access token;
 - refresh token;
-- raw authorization material.
+- client secret;
+- raw provider key.
 
-Export manifest states:
+## 13. Adapter interface
 
-```text
-contains_external_secrets = false
-credential_refs_exported = false
+A provider adapter implements:
+
+```python
+read_snapshots(connection, space_id, cursor, limit)
+execute(connection, operation, target, payload, idempotency_key)
 ```
 
----
-
-## 17. Diagnostics
-
-Diagnostics distinguishes:
+Read response:
 
 ```text
-NOT_CONFIGURED
-ADAPTER_AVAILABLE_NOT_CONNECTED
-CONNECTED
+items[]
+next_cursor
 ```
 
-It also reports:
+Different providers may map `next_cursor` to:
+- Google Calendar sync token;
+- Graph delta cursor;
+- ETag/page cursor;
+- MCP server-defined continuation.
 
-- registered adapters;
-- connected account count;
-- snapshot count;
-- execution count.
+## 14. Current evidence boundary
 
-This does not imply a provider is healthy forever; Preflight and execution recheck current health.
-
----
-
-## 18. Current truth
-
-When PR #61 is green/merged, the repository may claim:
+Allowed after this boundary is green:
 
 ```text
-CONNECTOR_CAPABILITY_REGISTRY = IMPLEMENTED
-EXTERNAL_INTEGRATION_BOUNDARY = IMPLEMENTED
-IMMUTABLE_EXTERNAL_SNAPSHOT_PATH = IMPLEMENTED
-REVIEWED_TWO_STEP_EXECUTION_BOUNDARY = IMPLEMENTED
-AMBIGUOUS_EXTERNAL_OUTCOME_GUARD = IMPLEMENTED
-DEFAULT_EXTERNAL_PROVIDER_STATE = FAIL_CLOSED
+INTEGRATION_BOUNDARY_AVAILABLE = TRUE
+CONNECTOR_SNAPSHOT_PROVENANCE_AVAILABLE = TRUE
+REVIEWED_EXTERNAL_EXECUTION_BOUNDARY_AVAILABLE = TRUE
 ```
 
-It must still not claim:
+Not allowed without real provider adapters and credentials:
 
 ```text
-GOOGLE_ACCOUNT_CONNECTED = TRUE
-MICROSOFT_ACCOUNT_CONNECTED = TRUE
-GITHUB_ACCOUNT_CONNECTED = TRUE
-MCP_SERVER_CONNECTED = TRUE
-REAL_EXTERNAL_ACTION_EVIDENCE = TRUE
+GOOGLE_CALENDAR_CONNECTED = TRUE
+GMAIL_CONNECTED = TRUE
+MICROSOFT_GRAPH_CONNECTED = TRUE
+GITHUB_CONNECTED = TRUE
+MCP_CONNECTED = TRUE
+
+MAIL_SENT = TRUE
+TASK_CREATED = TRUE
+ISSUE_CREATED = TRUE
+DECISION_LOG_WRITTEN = TRUE
 ```
 
-Those require actual adapters, credentials/accounts and runtime evidence.
+## 15. External design references
+
+The boundary follows provider principles rather than copying provider-specific schemas into Conversation truth:
+
+- Google Calendar incremental synchronization persists a synchronization token between runs.
+- Gmail separates readonly and send OAuth scopes.
+- Microsoft Graph recommends least-privilege delegated/application permissions and exposes separate read/write permissions.
+- GitHub fine-grained access tokens use resource-specific permissions.
+- MCP permissions remain adapter/server-defined, but still pass through the same Chengzhu read-source vs explicit-action boundary.
+
+Provider documentation should be re-verified when concrete adapters are implemented because permission names and APIs can change.

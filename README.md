@@ -151,10 +151,8 @@ Conversation Home
 - Conversation `PRIVATE_OVERLAY` 已有桌面 runtime：Start 时验证 Electron content protection，Live 可见，End 恢复会话前默认；Web fallback fail-closed；best-effort only，不承诺“不可检测”；
 - Conversation Human Coach 已有真实 runtime：仅在 frozen policy = `HUMAN_ALLOWED` 且记录 transparency plan 时允许；Live 中显式生成一次性、session-scoped 教练链接，逐项授权 transcript / AI Guidance / frozen Session Context；helper 不读取 Interview Resume/JD；建议标记为 `HUMAN_COACH` 且 `is_evidence=false`，Session 结束/删除自动 revoke；runtime 可用且已进入 beta.2 public prerelease，仍不等于 stable v2 或真实用户验证；
 - beta.2 public prerelease 已包含 frozen Profile Playbooks、auditable Expression Plan、explicit-start AUTO Screen Context、verified desktop Share Privacy 与 Conversation Human Coach；release tag 精确指向 `cac605edf413ec248babf02ea9f73da708d156f8`，且 Stable Latest 仍为 v1.4.2；
-- GitHub project tracker / issue provider：真实 adapter code 已存在，默认关闭；需 `CHENGZHU_GITHUB_CONNECTOR_ENABLE=1` + opaque env credential ref；`project.read` 可 Sync immutable issue snapshots，reviewed `CREATE_ISSUE_DRAFT` 可进入两阶段 `issue.create`；没有真实账号/runtime replay 前不得宣称已连接或已创建真实 Issue；
-- Google Calendar provider：真实只读 adapter code 已存在，默认关闭；需 `CHENGZHU_GOOGLE_CALENDAR_CONNECTOR_ENABLE=1` + opaque env credential ref；native sync token / immutable snapshots / explicit Next Session import 已实现；历史 revision 仅审计、上游改期/取消显式显示 drift；没有真实 Google account/runtime replay 前不得宣称已连接；
-- Gmail / Drive / Microsoft Graph / MCP provider 仍未配置真实 adapter/auth/account runtime；
-- external email/task/decision-log provider execution 仍无真实 provider；GitHub issue.create 是当前唯一真实 provider write adapter；
+- schema v8 Integration Boundary 已实现：provider catalog、least-privilege scope、opaque credential ref、connector snapshot provenance、显式 Pack selection、reviewed execution request、idempotency / failure audit；但默认不携带 Google / Microsoft / GitHub / MCP concrete adapter 或 OAuth provisioning；
+- actual external email/task/issue/decision-log provider success 仍取决于未来真实 adapter；`APPROVED` 本地草稿或 `PENDING/BLOCKED` execution request 都不等于外部动作成功；
 - v2 packaged stable release；
 - real-user / PMF evidence。
 
@@ -164,12 +162,7 @@ Conversation Home
 - [v2 Competitive Research · 2026-10-06](docs/research/Chengzhu_v2.0_Conversation_Competitive_Research_2026-10-06.md)
 - [v2 Implementation & Rollout Master Goal](docs/canonical/Chengzhu_v2.0-R1_IMPLEMENTATION_MASTER_GOAL.md)
 - [v2.0.0-beta.2 Public Prerelease Provenance](docs/releases/V2_0_0_BETA_2_PUBLICATION_PROVENANCE.md)
-- [v2 Connector Capability Contract](docs/canonical/Chengzhu_v2.0-R1_CONNECTOR_CAPABILITY_CONTRACT.md)
-- [GitHub Conversation Connector](docs/architecture/GITHUB_CONVERSATION_CONNECTOR.md)
-- [Google Calendar Conversation Connector](docs/architecture/GOOGLE_CALENDAR_CONVERSATION_CONNECTOR.md)
-- [Google Drive Conversation Connector](docs/architecture/GOOGLE_DRIVE_CONVERSATION_CONNECTOR.md)
-- [Google Mail Conversation Connector](docs/architecture/GOOGLE_MAIL_CONVERSATION_CONNECTOR.md)
-- [v2 Stable Promotion Evidence Gate](docs/canonical/Chengzhu_v2.0-R1_STABLE_PROMOTION_GATE.md)
+- [Conversation Integration Boundary](docs/architecture/CONVERSATION_INTEGRATION_BOUNDARY.md)
 
 ### 当前 Live 层级
 

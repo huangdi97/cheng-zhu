@@ -5,7 +5,7 @@ import threading
 
 import pytest
 
-from services.product import conversation_capture, conversation_screen, conversations, materials
+from services.product import conversation_capture, conversation_integrations, conversation_screen, conversations, materials
 from services.storage import product as store
 
 
@@ -41,7 +41,7 @@ def _connect_calendar_read_adapter(label: str = "Work Calendar"):
 
 
 def test_v2_schema_is_additive_and_keeps_v1_tables(product_env):
-    assert store.schema_version() == 6
+    assert store.schema_version() == 8
     conn = sqlite3.connect(store.DB_PATH)
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     conn.close()
@@ -60,17 +60,22 @@ def test_v2_schema_is_additive_and_keeps_v1_tables(product_env):
         "conversation_transcript_segment",
         "conversation_provenance_tombstone",
         "conversation_screen_context",
+        "conversation_connector_connection",
+        "conversation_connector_snapshot",
+        "conversation_connector_execution",
     } <= tables
     conn = sqlite3.connect(store.DB_PATH)
     try:
         session_cols = {r[1] for r in conn.execute("PRAGMA table_info(conversation_session)")}
         participant_cols = {r[1] for r in conn.execute("PRAGMA table_info(conversation_participant)")}
         item_cols = {r[1] for r in conn.execute("PRAGMA table_info(conversation_item)")}
+        space_cols = {r[1] for r in conn.execute("PRAGMA table_info(conversation_space)")}
     finally:
         conn.close()
     assert "policy_json" in session_cols
     assert "counterparty_state_json" in participant_cols
     assert "time_semantics_json" in item_cols
+    assert "selected_connector_snapshot_ids_json" in space_cols
 
 
 
@@ -3139,6 +3144,298 @@ def test_session_pack_freezes_ready_material_version_and_user_notes(product_env)
 
 
 
+
+
+class _FakeConnectorAdapter:
+    provider = "GOOGLE_MAIL"
+
+    def __init__(self):
+        self.read_calls = []
+        self.execute_calls = []
+        self.fail_execute = False
+
+    def read_snapshots(self, *, connection, space_id, cursor, limit):
+        self.read_calls.append((connection["id"], space_id, cursor, limit))
+        return {
+            "items": [{
+                "external_kind": "MAIL_THREAD",
+                "external_id": "thread-1",
+                "title": "Client follow-up",
+                "excerpt": "The client explicitly asked for rollback evidence before Friday.",
+                "source_url": "https://mail.google.test/thread-1",
+                "occurred_at": 100.0,
+                "visibility": "PRIVATE",
+                "metadata": {"participants": ["client@example.test"]},
+            }],
+            "next_cursor": "cursor-2",
+        }
+
+    def execute(self, *, connection, operation, target, payload, idempotency_key):
+        self.execute_calls.append((connection["id"], operation, target, payload, idempotency_key))
+        if self.fail_execute:
+            raise RuntimeError("provider unavailable")
+        return {"provider_message_id": "msg-1", "operation": operation, "target": target}
+
+
+@pytest.fixture
+def fake_mail_adapter():
+    adapter = _FakeConnectorAdapter()
+    conversation_integrations.register_adapter(adapter)
+    try:
+        yield adapter
+    finally:
+        conversation_integrations.unregister_adapter("GOOGLE_MAIL")
+
+
+def test_integration_schema_rejects_raw_secret_and_requires_real_adapter_for_connected_state(product_env):
+    with pytest.raises(ValueError, match="opaque reference"):
+        conversation_integrations.create_connection(
+            "GOOGLE_MAIL",
+            granted_scopes=["mail.read"],
+            credential_ref="ya29.raw-token-must-never-live-here",
+        )
+
+    connection = conversation_integrations.create_connection(
+        "GOOGLE_MAIL",
+        granted_scopes=["mail.read"],
+        credential_ref="keyring:chengzhu/google-mail/test-account",
+    )
+    assert connection["status"] == "DISCONNECTED"
+    assert connection["credential_ref"].startswith("keyring:")
+    with pytest.raises(ValueError, match="adapter 未接线"):
+        conversation_integrations.set_connection_status(connection["id"], "CONNECTED")
+
+
+
+def test_connector_snapshot_sanitizes_signed_url_and_sensitive_provider_metadata(product_env, fake_mail_adapter):
+    connection = conversation_integrations.create_connection(
+        "GOOGLE_MAIL",
+        granted_scopes=["mail.read"],
+        credential_ref="keyring:chengzhu/google-mail/sanitize",
+    )
+    conversation_integrations.set_connection_status(connection["id"], "CONNECTED")
+    space = conversations.create_space("Sanitize", "CLIENT_CALL")
+
+    original_read = fake_mail_adapter.read_snapshots
+    fake_mail_adapter.read_snapshots = lambda **kwargs: {
+        "items": [{
+            "external_kind": "MAIL_THREAD",
+            "external_id": "thread-secret",
+            "title": "Signed source",
+            "excerpt": "safe content",
+            "source_url": "https://mail.example.test/thread/1?access_token=secret#fragment",
+            "metadata": {
+                "thread_label": "client",
+                "access_token": "must-drop",
+                "nested": {"cookie": "must-drop", "safe": "keep"},
+            },
+        }],
+        "next_cursor": "cursor-sanitize",
+    }
+    try:
+        snapshot = conversation_integrations.sync_connection(connection["id"], space["id"])["snapshots"][0]
+    finally:
+        fake_mail_adapter.read_snapshots = original_read
+
+    assert snapshot["source_url"] == "https://mail.example.test/thread/1"
+    assert "access_token" not in snapshot["metadata"]
+    assert "cookie" not in snapshot["metadata"]["nested"]
+    assert snapshot["metadata"]["nested"]["safe"] == "keep"
+    dumped = repr(snapshot)
+    assert "must-drop" not in dumped
+    assert "access_token=secret" not in dumped
+    assert "cookie" not in dumped
+
+
+def test_revoke_connector_clears_credential_handle_and_sync_cursor(product_env, fake_mail_adapter):
+    connection = conversation_integrations.create_connection(
+        "GOOGLE_MAIL",
+        granted_scopes=["mail.read"],
+        credential_ref="keyring:chengzhu/google-mail/revoke",
+    )
+    conversation_integrations.set_connection_status(connection["id"], "CONNECTED")
+    space = conversations.create_space("Revoke", "CLIENT_CALL")
+    conversation_integrations.sync_connection(connection["id"], space["id"])
+    raw_before = store.get("conversation_connector_connection", connection["id"])
+    assert raw_before["credential_ref"]
+    assert raw_before["sync_cursor"]
+
+    public = conversation_integrations.revoke_connection(connection["id"])
+    assert public["status"] == "REVOKED"
+    assert public["credential_ref_present"] is False
+    assert "credential_ref" not in public
+    raw_after = store.get("conversation_connector_connection", connection["id"])
+    assert raw_after["credential_ref"] == ""
+    assert raw_after["sync_cursor"] == ""
+
+
+
+def test_connector_snapshot_sync_freezes_explicit_source_and_manual_ask_never_promotes_truth(product_env, fake_mail_adapter):
+    connection = conversation_integrations.create_connection(
+        "GOOGLE_MAIL",
+        granted_scopes=["mail.read"],
+        credential_ref="keyring:chengzhu/google-mail/test-account",
+    )
+    conversation_integrations.set_connection_status(connection["id"], "CONNECTED")
+    space = conversations.create_space("Client", "CLIENT_CALL")
+
+    synced = conversation_integrations.sync_connection(connection["id"], space["id"])
+    snapshot = synced["snapshots"][0]
+    assert synced["connection"]["sync_cursor"] == "cursor-2"
+    assert snapshot["external_kind"] == "MAIL_THREAD"
+
+    conversations.update_space(space["id"], {
+        "selected_connector_snapshot_ids": [snapshot["id"]],
+    })
+    session = conversations.create_session(
+        space["id"],
+        consent_ack=True,
+        policy={"connector_permissions": ["mail.read"]},
+    )
+    check = conversations.preflight(session["id"])
+    assert check["blockers"] == []
+    assert check["integration_runtime"]["live_access"] == "AVAILABLE"
+    assert check["pack_preview"]["connector_snapshots"][0]["content_hash"] == snapshot["content_hash"]
+
+    started = conversations.start_session(session["id"])
+    frozen = started["pack"]["payload"]["connector_snapshots"][0]
+    assert frozen["id"] == snapshot["id"]
+    assert frozen["content_hash"] == snapshot["content_hash"]
+
+    result = conversations.ask(session["id"], "rollback evidence Friday")
+    assert result["grounded"] is True
+    assert result["truth_confirmed"] is False
+    match = next(x for x in result["matches"] if x["kind"] == "CONNECTOR_SNAPSHOT")
+    assert match["authority"] == "REFERENCE_SOURCE"
+    assert match["source_refs"][0]["content_hash"] == snapshot["content_hash"]
+
+    # A later external sync cannot rewrite the already-frozen Session Pack.
+    fake_mail_adapter.read_snapshots = lambda **kwargs: {
+        "items": [{
+            "external_kind": "MAIL_THREAD",
+            "external_id": "thread-1",
+            "title": "Client follow-up",
+            "excerpt": "Replacement now discusses 50x scale instead.",
+            "occurred_at": 200.0,
+            "visibility": "PRIVATE",
+        }],
+        "next_cursor": "cursor-3",
+    }
+    conversation_integrations.sync_connection(connection["id"], space["id"])
+    frozen_again = conversations.session_context(session["id"])
+    assert started["pack"]["digest"] == frozen_again["pack_digest"]
+    asked_new = conversations.ask(session["id"], "50x scale")
+    assert not any(x["kind"] == "CONNECTOR_SNAPSHOT" for x in asked_new["matches"])
+
+
+def test_connector_permission_is_exact_and_missing_scope_blocks_preflight(product_env, fake_mail_adapter):
+    connection = conversation_integrations.create_connection(
+        "GOOGLE_MAIL",
+        granted_scopes=["mail.read"],
+        credential_ref="keyring:chengzhu/google-mail/read-only",
+    )
+    conversation_integrations.set_connection_status(connection["id"], "CONNECTED")
+    space = conversations.create_space("Mail scope", "CLIENT_CALL")
+
+    read_session = conversations.create_session(
+        space["id"], consent_ack=True, policy={"connector_permissions": ["mail.read"]},
+    )
+    assert conversations.preflight(read_session["id"])["blockers"] == []
+
+    send_session = conversations.create_session(
+        space["id"], consent_ack=True, policy={"connector_permissions": ["mail.send"]},
+    )
+    check = conversations.preflight(send_session["id"])
+    assert any(x["key"] == "connector_runtime" for x in check["blockers"])
+    assert check["integration_runtime"]["missing_permissions"] == ["mail.send"]
+
+
+def test_external_execution_requires_approved_draft_scope_and_is_idempotent(product_env, fake_mail_adapter):
+    connection = conversation_integrations.create_connection(
+        "GOOGLE_MAIL",
+        granted_scopes=["mail.read", "mail.send"],
+        credential_ref="keyring:chengzhu/google-mail/write",
+    )
+    conversation_integrations.set_connection_status(connection["id"], "CONNECTED")
+    started = conversations.create_adhoc(title="External", profile="CLIENT_CALL")
+    session_id = started["session"]["id"]
+    item = conversations.add_item(
+        session_id,
+        item_type="Decision",
+        title="send rollout summary",
+        source_refs=[{"kind": "USER_NOTE", "excerpt": "reviewed"}],
+        epistemic_status="OBSERVED",
+    )
+    conversations.review_item(item["id"], "CONFIRM")
+    conversations.end_session(session_id)
+    draft = conversations.followup_draft(session_id)
+
+    with pytest.raises(ValueError, match="APPROVED"):
+        conversation_integrations.request_execution(draft["id"], connection["id"], target="client@example.test")
+
+    approved = conversations.review_draft_action(draft["id"], "APPROVE")
+    first = conversation_integrations.request_execution(
+        approved["id"], connection["id"], target="client@example.test",
+    )
+    second = conversation_integrations.request_execution(
+        approved["id"], connection["id"], target="client@example.test",
+    )
+    assert first["id"] == second["id"]
+    assert first["status"] == "PENDING"
+
+    executed = conversation_integrations.execute_request(first["id"])
+    assert executed["status"] == "SUCCEEDED"
+    assert executed["response"]["provider_message_id"] == "msg-1"
+    assert len(fake_mail_adapter.execute_calls) == 1
+
+    repeated = conversation_integrations.execute_request(first["id"])
+    assert repeated["status"] == "SUCCEEDED"
+    assert len(fake_mail_adapter.execute_calls) == 1
+
+
+def test_external_execution_failures_are_audited_not_fabricated(product_env, fake_mail_adapter):
+    read_only = conversation_integrations.create_connection(
+        "GOOGLE_MAIL",
+        granted_scopes=["mail.read"],
+        credential_ref="keyring:chengzhu/google-mail/readonly",
+    )
+    conversation_integrations.set_connection_status(read_only["id"], "CONNECTED")
+    started = conversations.create_adhoc(title="Blocked send", profile="CLIENT_CALL")
+    session_id = started["session"]["id"]
+    decision = conversations.add_item(
+        session_id, item_type="Decision", title="Follow up",
+        source_refs=[{"kind": "USER_NOTE", "excerpt": "explicit"}],
+        epistemic_status="OBSERVED",
+    )
+    conversations.review_item(decision["id"], "CONFIRM")
+    conversations.end_session(session_id)
+    draft = conversations.followup_draft(session_id)
+    approved = conversations.review_draft_action(draft["id"], "APPROVE")
+
+    blocked = conversation_integrations.request_execution(
+        approved["id"], read_only["id"], target="client@example.test",
+    )
+    assert blocked["status"] == "BLOCKED"
+    assert "mail.send" in blocked["error"]
+    with pytest.raises(ValueError, match="mail.send"):
+        conversation_integrations.execute_request(blocked["id"])
+
+    writable = conversation_integrations.create_connection(
+        "GOOGLE_MAIL",
+        granted_scopes=["mail.send"],
+        credential_ref="keyring:chengzhu/google-mail/failing",
+    )
+    conversation_integrations.set_connection_status(writable["id"], "CONNECTED")
+    fake_mail_adapter.fail_execute = True
+    pending = conversation_integrations.request_execution(
+        approved["id"], writable["id"], target="client@example.test",
+    )
+    failed = conversation_integrations.execute_request(pending["id"])
+    assert failed["status"] == "FAILED"
+    assert "provider unavailable" in failed["error"]
+    assert failed["response"] == {}
+
+
 def test_reviewed_derived_drafts_preserve_sources_and_never_claim_external_execution(product_env):
     space = conversations.create_space("Writeback", "PROJECT_SYNC")
     session = conversations.create_session(space["id"], consent_ack=True)
@@ -3602,7 +3899,7 @@ def test_conversation_diagnostics_reports_local_engineering_not_pmf(product_env)
         "created_at": 3.0,
     })
     diag = conversations.diagnostics()
-    assert diag["schema_version"] == 6
+    assert diag["schema_version"] == 8
     assert diag["runtime"]["spaces"] == 1
     assert diag["runtime"]["sessions"] == 1
     assert diag["runtime"]["pending_review_items"] == 1
@@ -3980,6 +4277,110 @@ def test_retention_preview_repairs_preexisting_orphan_guidance_feedback(product_
     repaired = conversations.diagnostics()
     assert repaired["runtime"]["orphan_guidance_feedback_rows"] == 0
     assert repaired["health"]["human_feedback_integrity"] == "AVAILABLE"
+
+
+
+
+def test_connector_retention_keeps_selected_snapshot_and_execution_audit(product_env, fake_mail_adapter, monkeypatch):
+    clock = [3_000_000.0]
+    monkeypatch.setattr(store, "now", lambda: clock[0])
+
+    connection = conversation_integrations.create_connection(
+        "GOOGLE_MAIL",
+        granted_scopes=["mail.read", "mail.send"],
+        credential_ref="keyring:chengzhu/google-mail/retention",
+    )
+    conversation_integrations.set_connection_status(connection["id"], "CONNECTED")
+    space = conversations.create_space("Integration retention", "CLIENT_CALL")
+    first = conversation_integrations.sync_connection(connection["id"], space["id"])["snapshots"][0]
+
+    # Create a second old snapshot which is not selected.
+    second = conversation_integrations._store_snapshot(connection, space["id"], {
+        "external_kind": "MAIL_THREAD",
+        "external_id": "thread-2",
+        "title": "Disposable thread",
+        "excerpt": "temporary external context",
+        "occurred_at": 90.0,
+    })
+    conversations.update_space(space["id"], {
+        "selected_connector_snapshot_ids": [first["id"]],
+        "retention_policy": {"preset": "MINIMUM"},
+    })
+
+    session = conversations.create_session(space["id"], title="Execution audit", consent_ack=True)
+    conversations.start_session(session["id"])
+    decision = conversations.add_item(
+        session["id"],
+        item_type="Decision",
+        title="send reviewed follow-up",
+        source_refs=[{"kind": "USER_NOTE", "excerpt": "explicit"}],
+        epistemic_status="OBSERVED",
+    )
+    conversations.review_item(decision["id"], "CONFIRM")
+    conversations.end_session(session["id"])
+    draft = conversations.followup_draft(session["id"])
+    approved = conversations.review_draft_action(draft["id"], "APPROVE")
+    request = conversation_integrations.request_execution(
+        approved["id"], connection["id"], target="client@example.test",
+    )
+    assert request["status"] == "PENDING"
+
+    clock[0] += 8 * 24 * 60 * 60
+    preview = conversations.retention_preview(space["id"])
+    assert preview["would_delete"]["connector_snapshots"] == 1
+    assert store.get("conversation_connector_snapshot", first["id"]) is not None
+    assert store.get("conversation_connector_snapshot", second["id"]) is not None
+
+    result = conversations.apply_retention(space["id"], confirm=True)
+    assert result["deleted"]["connector_snapshots"] == 1
+    assert store.get("conversation_connector_snapshot", first["id"]) is not None
+    assert store.get("conversation_connector_snapshot", second["id"]) is None
+    # The same Space retention pass keeps the reviewed DraftAction because it
+    # has an external execution audit, and keeps that audit itself.
+    assert store.get("conversation_connector_execution", request["id"]) is not None
+    assert store.get("conversation_draft_action", approved["id"]) is not None
+
+
+def test_export_includes_connector_provenance_and_execution_audit_without_credentials(product_env, fake_mail_adapter):
+    connection = conversation_integrations.create_connection(
+        "GOOGLE_MAIL",
+        granted_scopes=["mail.read", "mail.send"],
+        credential_ref="keyring:chengzhu/google-mail/export",
+        account_hint="user@example.test",
+    )
+    conversation_integrations.set_connection_status(connection["id"], "CONNECTED")
+    space = conversations.create_space("Export connectors", "CLIENT_CALL")
+    snapshot = conversation_integrations.sync_connection(connection["id"], space["id"])["snapshots"][0]
+    conversations.update_space(space["id"], {"selected_connector_snapshot_ids": [snapshot["id"]]})
+
+    session = conversations.create_session(space["id"], consent_ack=True)
+    conversations.start_session(session["id"])
+    decision = conversations.add_item(
+        session["id"], item_type="Decision", title="reviewed external follow-up",
+        source_refs=[conversation_integrations.snapshot_source_ref(snapshot)],
+        epistemic_status="OBSERVED",
+    )
+    conversations.review_item(decision["id"], "CONFIRM")
+    conversations.end_session(session["id"])
+    draft = conversations.followup_draft(session["id"])
+    approved = conversations.review_draft_action(draft["id"], "APPROVE")
+    execution = conversation_integrations.request_execution(
+        approved["id"], connection["id"], target="client@example.test",
+    )
+
+    exported = conversations.export_space(space["id"])
+    assert exported["connector_snapshots"][0]["id"] == snapshot["id"]
+    assert exported["external_execution_audit"][0]["id"] == execution["id"]
+    assert "connector_snapshots" in exported["export_manifest"]["categories"]
+    assert "external_execution_audit" in exported["export_manifest"]["categories"]
+    dumped = repr(exported)
+    assert "keyring:chengzhu/google-mail/export" not in dumped
+    assert "credential_ref" not in dumped
+
+    session_export = conversations.export_session(session["id"])
+    assert any(x.get("connector_snapshot_id") == snapshot["id"] for x in session_export["source_manifest"])
+    assert session_export["external_execution_audit"][0]["id"] == execution["id"]
+    assert "credential_ref" not in repr(session_export)
 
 
 def test_export_is_categorized_and_keeps_truth_classes_separate(product_env):

@@ -27,9 +27,7 @@ Current channel truth:
 
 ```text
 Stable Latest = v1.4.2
-Conversation Beta Published = v2.0.0-beta.6
-Published Beta tag/source SHA = 38a70b719b2d5b0c9e8273e6a908fed9229ab706
-V2_BETA_PRERELEASE_PUBLISHED = TRUE
+Conversation Beta Candidate = v2.0.0-beta.2
 Stable v2 = NOT CLAIMED
 REAL_USER_VALIDATED = FALSE
 PMF_PROVEN = FALSE

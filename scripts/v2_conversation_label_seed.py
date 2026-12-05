@@ -269,7 +269,8 @@ def main() -> int:
     out.parent.mkdir(parents=True, exist_ok=True)
     # Exclusive creation also protects against a race between the check and open.
     with out.open("x", encoding="utf-8") as fh:
-        fh.write("# UNLABELED REVIEW SEED — fill reviewer + label fields before evaluation.\n")
+        fh.write("# UNLABELED REVIEW SEED — fill reviewer + label_source + label fields before evaluation.\n")
+        fh.write("# For stable review use label_source=INDEPENDENT_HUMAN_REVIEW for independent reviewers.\n")
         fh.write("# This file is not real-user evidence until a human reviews the rows.\n")
         for row in rows:
             fh.write(json.dumps(row, ensure_ascii=False) + "\n")

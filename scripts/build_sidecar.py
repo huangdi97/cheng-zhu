@@ -45,30 +45,9 @@ def interpreter_version(executable: str | Path) -> str:
     ).strip()
 
 
-def required_python_version() -> str:
-    if not PYTHON_VERSION_FILE.is_file():
-        raise RuntimeError(f"sidecar Python version file missing: {PYTHON_VERSION_FILE}")
-    value = PYTHON_VERSION_FILE.read_text(encoding="utf-8").strip()
-    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", value):
-        raise RuntimeError("sidecar Python version must be exact major.minor.patch")
-    return value
-
-
-def interpreter_version(executable: str | Path) -> str:
-    return subprocess.check_output(
-        [
-            str(executable),
-            "-c",
-            "import platform; print(platform.python_version())",
-        ],
-        text=True,
-        cwd=ROOT,
-    ).strip()
-
-
-def run(cmd: list[str], env: dict[str, str] | None = None) -> None:
+def run(cmd: list[str]) -> None:
     print("+", " ".join(str(c) for c in cmd), flush=True)
-    subprocess.run(cmd, check=True, cwd=ROOT, env=env)
+    subprocess.run(cmd, check=True, cwd=ROOT)
 
 
 def _existing_file_from_env(name: str) -> Path | None:
@@ -79,25 +58,6 @@ def _existing_file_from_env(name: str) -> Path | None:
     if not path.is_file():
         raise RuntimeError(f"{name} does not exist: {path}")
     return path
-
-
-def constrained_bootstrap_packages() -> list[str]:
-    constraint = str(os.environ.get("PIP_CONSTRAINT") or "").strip()
-    if not constraint:
-        return ["pip"]
-    path = Path(constraint)
-    if not path.is_file():
-        raise RuntimeError(f"PIP_CONSTRAINT does not exist: {path}")
-    names = {
-        re.sub(r"[-_.]+", "-", line.split("==", 1)[0].strip()).lower()
-        for line in path.read_text(encoding="utf-8").splitlines()
-        if line.strip() and "==" in line
-    }
-    # These may be seeded by venv rather than pulled as normal dependencies.
-    # Explicitly requesting the ones present in the pilot constraint set makes
-    # their resolved versions reproducible too. Constraints still prevent any
-    # version from drifting.
-    return [name for name in ("pip", "setuptools", "wheel") if name in names] or ["pip"]
 
 
 def main() -> int:
@@ -129,12 +89,70 @@ def main() -> int:
             f"existing sidecar venv uses Python {venv_version}, expected {required}; "
             "re-run with --clean"
         )
-    bootstrap = constrained_bootstrap_packages()
-    run([str(py), "-m", "pip", "install", "--upgrade", *bootstrap, "--quiet"])
-    run([str(py), "-m", "pip", "install", "-r", "backend/requirements.txt", "pyinstaller>=6.10,<7", "--quiet"])
+    provenance_dir = ROOT / "build" / "provenance"
+    provenance_dir.mkdir(parents=True, exist_ok=True)
+    bootstrap_report = provenance_dir / "pip-bootstrap-install-report.json"
+    runtime_report = provenance_dir / "pip-runtime-install-report.json"
+    for report in (bootstrap_report, runtime_report):
+        if report.exists():
+            report.unlink()
 
-    provenance_path = ROOT / "build" / "provenance" / "build-provenance.json"
-    python_env = runtime_fingerprint.python_environment(py)
+    stable_bootstrap = _existing_file_from_env("CHENGZHU_STABLE_PYTHON_BOOTSTRAP_REQUIREMENTS")
+    stable_runtime = _existing_file_from_env("CHENGZHU_STABLE_PYTHON_RUNTIME_REQUIREMENTS")
+    if bool(stable_bootstrap) != bool(stable_runtime):
+        raise RuntimeError("Stable Python hash replay requires both bootstrap and runtime requirement files")
+
+    common_install = [
+        "--no-cache-dir",
+        "--only-binary",
+        ":all:",
+    ]
+    if stable_bootstrap and stable_runtime:
+        run([
+            str(py), "-m", "pip", "install",
+            "--force-reinstall",
+            "--require-hashes",
+            *common_install,
+            "--report", str(bootstrap_report),
+            "-r", str(stable_bootstrap),
+            "--quiet",
+        ])
+        run([
+            str(py), "-m", "pip", "install",
+            "--require-hashes",
+            *common_install,
+            "--report", str(runtime_report),
+            "-r", str(stable_runtime),
+            "--quiet",
+        ])
+    else:
+        # Force a network-resolved pip wheel into the report as well.  The
+        # final artifact provenance must cover every distribution in pip freeze,
+        # including the build installer itself.
+        run([
+            str(py), "-m", "pip", "install",
+            "--upgrade",
+            "--force-reinstall",
+            *common_install,
+            "--report", str(bootstrap_report),
+            "pip",
+            "--quiet",
+        ])
+        run([
+            str(py), "-m", "pip", "install",
+            *common_install,
+            "--report", str(runtime_report),
+            "-r", "backend/requirements.txt",
+            "pyinstaller>=6.10,<7",
+            "--quiet",
+        ])
+
+    provenance_path = provenance_dir / "build-provenance.json"
+    python_env = runtime_fingerprint.python_environment(
+        py,
+        install_report_paths=[bootstrap_report, runtime_report],
+        require_artifact_provenance=True,
+    )
     expected_env_sha = str(
         os.environ.get("CHENGZHU_EXPECTED_PYTHON_ENVIRONMENT_SHA256") or ""
     ).strip().lower()
@@ -143,11 +161,20 @@ def main() -> int:
             "resolved sidecar Python environment does not match the Stable pilot baseline: "
             f"{python_env['sha256']} != {expected_env_sha}"
         )
+    expected_artifact_sha = str(
+        os.environ.get("CHENGZHU_EXPECTED_PYTHON_ARTIFACT_PROVENANCE_SHA256") or ""
+    ).strip().lower()
+    artifact = python_env.get("artifact_provenance") or {}
+    artifact_sha = str(artifact.get("sha256") or "").strip().lower()
+    if expected_artifact_sha and artifact_sha != expected_artifact_sha:
+        raise RuntimeError(
+            "resolved sidecar Python artifacts do not match the Stable pilot baseline: "
+            f"{artifact_sha or 'MISSING'} != {expected_artifact_sha}"
+        )
     provenance = runtime_fingerprint.build_provenance(
         ROOT,
         exact_source_sha=(os.environ.get("CHENGZHU_RELEASE_SOURCE_SHA") or None),
         python_environment_value=python_env,
-        node_environment_value=node_env,
     )
     runtime_fingerprint.write_json(provenance_path, provenance)
     print(
@@ -163,7 +190,7 @@ def main() -> int:
     run([
         str(py), "-m", "PyInstaller", "packaging/chengzhu-backend.spec", "--noconfirm",
         "--distpath", "build/sidecar", "--workpath", "build/pyinstaller",
-    ], env=env)
+    ])
     exe = ROOT / "build" / "sidecar" / "chengzhu-backend" / ("chengzhu-backend.exe" if os.name == "nt" else "chengzhu-backend")
     if not exe.exists():
         print("sidecar executable missing:", exe)

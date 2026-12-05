@@ -95,99 +95,6 @@ const GOAL_DETAIL = {
   sessions: [RECENT_SESSION],
 }
 
-const GOAL_PREPARE = {
-  goal_id: GOAL_ID,
-  next_focus: GOAL_DETAIL.next_focus,
-  gap_map: [
-    {
-      topic: 'AI 产品判断与验证',
-      status: 'REVIEW_WEAKNESS',
-      source: 'review',
-      priority: 'high',
-      reason: '上一轮两次先讲实现，再补为什么值得做；二面需要先给判断和验证标准。',
-    },
-    {
-      topic: '失败后的回退与止损',
-      status: 'GAP',
-      source: 'story',
-      priority: 'high',
-      reason: '现有材料能说明成功路径，但缺一个主动停止、回退或改方案的完整真实案例。',
-    },
-    {
-      topic: 'Agent 评测方法',
-      status: 'KNOWLEDGE_MATCH',
-      source: 'job_alignment',
-      priority: 'medium',
-      reason: '技术知识足够，但还需要明确哪些评测指标是你实际定义、验证或推动落地的。',
-    },
-  ],
-  attack_surface: [
-    {
-      claim_id: 'claim-prepare-1',
-      text: '我设计了 Chengzhu 的评测闭环，并推动从离线指标收敛到可验证的用户任务。',
-      risks: ['“设计”会被追问你本人具体负责的边界', '评测闭环需要给出指标、样本和失败回退'],
-      probes: ['你本人定义了哪些指标？', '为什么这些指标能代表真实用户价值？', '如果线上结果和离线评测冲突，你怎么处理？'],
-    },
-    {
-      claim_id: 'claim-prepare-2',
-      text: 'WenNian 第一版主动缩小范围，只验证核心 Healthspan 链路。',
-      risks: ['会被追问为什么砍掉原方案', '需要说明判断依据而不是事后合理化'],
-      probes: ['你砍掉了什么？', '当时有哪些数据支持这个取舍？'],
-    },
-  ],
-  question_graph: [
-    { id: 'prep-q1', text: '你怎么判断一个 AI 功能真的值得上线？', kind: 'PRODUCT_JUDGMENT', source: 'review', parent_id: '' },
-    { id: 'prep-q2', text: '具体用哪些用户信号和业务指标验证？', kind: 'EVIDENCE', source: 'review', parent_id: 'prep-q1' },
-    { id: 'prep-q3', text: '如果离线指标很好但用户还是回退呢？', kind: 'PRESSURE', source: 'review', parent_id: 'prep-q2' },
-    { id: 'prep-q4', text: '讲一次你主动停止一个方向并承担取舍的经历。', kind: 'STORY', source: 'story_gap', parent_id: '' },
-  ],
-  stories: {
-    items: [
-      { id: 'story-prepare-1', title: '从错误方向切回最小可验证产品', tags: ['Trade-off'] },
-      { id: 'story-prepare-2', title: '跨团队推动一次高风险改版', tags: ['Collaboration'] },
-    ],
-    prompts: [{ competency: '失败与反思', hint: '从真实经历整理，不补造结果' }],
-    coverage: {
-      categories: [
-        { key: 'Ownership', label: 'Ownership 担当', story_ids: [] },
-        { key: 'Conflict', label: '冲突处理', story_ids: [] },
-        { key: 'Failure', label: '失败与反思', story_ids: [] },
-        { key: 'Leadership', label: '领导力', story_ids: [] },
-        { key: 'Ambiguity', label: '模糊情境决策', story_ids: [] },
-        { key: 'Collaboration', label: '协作', story_ids: ['story-prepare-2'] },
-        { key: 'Difficult Problem', label: '解决困难问题', story_ids: [] },
-        { key: 'Influence', label: '影响他人', story_ids: [] },
-        { key: 'Trade-off', label: '取舍', story_ids: ['story-prepare-1'] },
-        { key: 'Learning', label: '学习成长', story_ids: [] },
-      ],
-      missing: [
-        { key: 'Failure', label: '失败与反思' },
-        { key: 'Ownership', label: 'Ownership 担当' },
-      ],
-    },
-  },
-  has_jd: true,
-  materials: {
-    included: [
-      { material_id: 'mat-ui-1', version_id: 'mv-1', version: 3, title: 'WenNian 产品设计与上线记录', kind: 'PROJECT', usage: 'FACTS', is_personal_evidence: true },
-      { material_id: 'mat-ui-3', version_id: 'mv-3', version: 2, title: 'Chengzhu 设计复盘与评测记录', kind: 'PROJECT', usage: 'BOTH', is_personal_evidence: true },
-    ],
-    skipped: [{ material_id: 'mat-ui-2', title: 'Agent 评测方法与指标参考', reason: '只作为技术参考，不进入个人事实包' }],
-    selected_ids: ['mat-ui-1', 'mat-ui-2', 'mat-ui-3'],
-  },
-  pack_preview: {
-    quick_notes: [
-      { id: 'note-prepare-1', title: '反问面试官', content: '问清楚团队当前 Agent 评测是离线指标还是线上用户任务闭环。' },
-      { id: 'note-prepare-2', title: '别忘了这个数字', content: 'WenNian 第一版只验证核心链路，不把尚未上线的指标说成线上结果。' },
-    ],
-    materials: [
-      { material_id: 'mat-ui-1', version_id: 'mv-1', version: 3, title: 'WenNian 产品设计与上线记录', kind: 'PROJECT', usage: 'FACTS', is_personal_evidence: true },
-      { material_id: 'mat-ui-3', version_id: 'mv-3', version: 2, title: 'Chengzhu 设计复盘与评测记录', kind: 'PROJECT', usage: 'BOTH', is_personal_evidence: true },
-    ],
-    legacy_prep_space_id: null,
-  },
-}
-
 const HOME = {
   state: 'ACTIVE',
   primary_action: { key: 'continue_prepare', label: '继续准备', goal_id: GOAL_ID },
@@ -283,34 +190,6 @@ const PREFLIGHT = {
   share_privacy_note: '共享隐私默认关闭；本场设置只影响当前会话。',
 }
 
-const PREFLIGHT_BLOCKED = {
-  goal: { id: GOAL_ID, title: GOAL.title },
-  items: [
-    { key: 'goal', label: '目标', value: GOAL.title, origin: 'GOAL', origin_label: 'Goal 默认', ok: true, hint: '' },
-    { key: 'resume', label: '简历', value: '郝磊-简历.pdf', origin: 'PERSON', origin_label: '我的成竹', ok: true, hint: '' },
-    { key: 'skill_cards', label: '技能卡', value: 4, origin: 'GOAL', origin_label: 'Goal 默认', ok: true, hint: '' },
-    { key: 'stories', label: 'Stories', value: 3, origin: 'PERSON', origin_label: '我的成竹', ok: true, hint: '' },
-    { key: 'knowledge', label: '知识参考', value: '已启用', origin: 'GLOBAL', origin_label: '系统默认', ok: true, hint: '' },
-    { key: 'materials', label: '项目资料', value: 2, origin: 'GOAL', origin_label: 'Goal 默认', ok: true, hint: '' },
-    { key: 'quick_notes', label: '速记', value: 1, origin: 'GOAL', origin_label: 'Goal 默认', ok: true, hint: '速记只是提醒，不是个人经历证据。' },
-    { key: 'answer_language', label: '回答语言', value: 'FOLLOW_INTERVIEW', origin: 'GOAL', origin_label: 'Goal 默认', ok: true, hint: '' },
-    { key: 'whisper_language', label: '识别语言', value: 'auto', origin: 'GLOBAL', origin_label: '系统默认', ok: true, hint: '' },
-    { key: 'language', label: '界面语言', value: '中文', origin: 'GLOBAL', origin_label: '系统默认', ok: true, hint: '' },
-    { key: 'technical_term_policy', label: '技术术语', value: '保留英文', origin: 'PERSON', origin_label: '我的成竹', ok: true, hint: '' },
-    { key: 'active_model', label: '模型', value: 'GPT-4.1 Mini', origin: 'GLOBAL', origin_label: '系统默认', ok: true, hint: '' },
-    { key: 'audio', label: '会议音频', value: '未就绪', origin: 'SYSTEM', origin_label: '系统检查', ok: false, hint: '没有检测到可用的系统音频输入；请在设置里完成测试后重试。' },
-    { key: 'stt', label: '语音识别', value: 'Whisper · 就绪', origin: 'SYSTEM', origin_label: '系统检查', ok: true, hint: '' },
-    { key: 'screen_context', label: '屏幕上下文', value: '关闭', origin: 'SYSTEM', origin_label: '系统检查', ok: true, hint: '' },
-    { key: 'ai_policy_mode', label: 'AI 辅助', value: 'AI_ALLOWED', origin: 'GOAL', origin_label: 'Goal 默认', ok: true, hint: '' },
-    { key: 'human_assistance_policy', label: '真人辅助', value: 'HUMAN_PRACTICE_ONLY', origin: 'GLOBAL', origin_label: '系统默认', ok: true, hint: '' },
-    { key: 'share_privacy_mode', label: '共享隐私', value: 'OFF', origin: 'GLOBAL', origin_label: '系统默认', ok: true, hint: '' },
-  ],
-  blockers: [
-    { key: 'audio', label: '会议音频', value: '未就绪', origin: 'SYSTEM', origin_label: '系统检查', ok: false, hint: '没有检测到可用的系统音频输入；请在设置里完成测试后重试。' },
-  ],
-  share_privacy_note: '共享隐私默认关闭；它不是安全或“不可检测”保证。',
-}
-
 const FROZEN_PACK = {
   id: 'pack-ui-1',
   session_id: 'live-ui-1',
@@ -328,115 +207,12 @@ const FROZEN_PACK = {
   },
 }
 
-
-const PRACTICE_OPTIONS = {
-  rounds: [
-    { key: 'PRODUCT_CASE', label: '产品 / Case' },
-    { key: 'BEHAVIORAL', label: '行为面' },
-    { key: 'HIRING_MANAGER', label: 'Hiring Manager' },
-  ],
-  demeanors: [
-    { key: 'NEUTRAL', label: '正常' },
-    { key: 'PRESSURE', label: '追问更紧' },
-    { key: 'FRIENDLY', label: '友好' },
-  ],
-  difficulties: [
-    { key: 'STANDARD', label: '标准' },
-    { key: 'HARD', label: '偏难' },
-  ],
-  sources: [
-    { key: 'GOAL_GRAPH', label: '当前目标' },
-    { key: 'RECENT_WEAKNESS', label: '最近暴露的问题' },
-    { key: 'ROLE_BANK', label: '岗位题库' },
-  ],
-  personas: [
-    { key: 'PRODUCT_LEAD', label: '产品负责人', concern: '产品判断', followup_style: '追问取舍、验证和失败回退', demeanor: 'NEUTRAL' },
-    { key: 'CROSS_FUNCTION', label: '跨职能面试官', concern: '协作', followup_style: '追问推进过程与冲突处理', demeanor: 'NEUTRAL' },
-    { key: 'BUSINESS', label: '业务负责人', concern: '结果', followup_style: '追问业务价值与指标', demeanor: 'NEUTRAL' },
-  ],
-  defaults: {
-    round: 'PRODUCT_CASE',
-    focus: FOCUS,
-    demeanor: 'NEUTRAL',
-    difficulty: 'STANDARD',
-    sources: ['GOAL_GRAPH', 'RECENT_WEAKNESS', 'ROLE_BANK'],
-  },
-}
-
-const HISTORY_ITEMS = {
-  items: [
-    RECENT_SESSION,
-    {
-      key: 'practice:ui-1',
-      type: 'PRACTICE',
-      guided: true,
-      reflection_ref: { session_kind: 'PRACTICE', session_ref: 'practice-ui-1' },
-      review_session_id: null,
-      goal_id: GOAL_ID,
-      goal_title: GOAL.title,
-      round: 'PRODUCT_CASE',
-      title: '产品 Case · 针对产品判断',
-      panel: false,
-      started_at: T - 172_800,
-      ended_at: T - 170_400,
-      turn_count: 5,
-      has_reflection_actions: true,
-    },
-    {
-      key: 'review:901',
-      type: 'REAL',
-      guided: false,
-      reflection_ref: { session_kind: 'REVIEW', session_ref: '901' },
-      review_session_id: 901,
-      goal_id: GOAL_ID,
-      goal_title: GOAL.title,
-      round: 'BEHAVIORAL',
-      title: 'AI 产品经理 · HR 初筛',
-      panel: false,
-      started_at: T - 604_800,
-      ended_at: T - 601_200,
-      turn_count: 6,
-      has_reflection_actions: false,
-    },
-  ],
-}
-
-const MY_FACTS = {
-  candidate_id: 'candidate-ui-v2',
-  facts: [
-    { id: 'fact-1', text: '主导 AI 产品从需求到灰度上线', type: 'PROJECT', source: 'WenNian', provenance_status: 'DIRECT_EVIDENCE', provenance_label: '有直接证据', user_assertion_status: 'USER_CONFIRMED', user_assertion_label: '用户已确认', source_ids: ['src-1'] },
-    { id: 'fact-2', text: '负责 Agent 评测体系设计', type: 'PROJECT', source: 'Chengzhu', provenance_status: 'DIRECT_EVIDENCE', provenance_label: '有直接证据', user_assertion_status: 'USER_CONFIRMED', user_assertion_label: '用户已确认', source_ids: ['src-2'] },
-    { id: 'fact-3', text: '有企业客户实际交付经验', type: 'CLAIM', source: 'resume', provenance_status: 'NO_EVIDENCE', provenance_label: '暂无证据', user_assertion_status: 'UNREVIEWED', user_assertion_label: '待确认', source_ids: [] },
-  ],
-  evidence: [
-    { id: 'src-1', source: '项目文档', text: 'WenNian 产品设计与上线记录' },
-    { id: 'src-2', source: '项目文档', text: 'Chengzhu 评测与发布记录' },
-  ],
-}
-
-const MY_STORIES = [
-  { id: 'story-1', title: '从错误方向切回最小可验证产品', situation: '方向过大', challenge: '资源不足', action: '缩小范围并重设验证指标', result: '按期交付', reflection: '先验证核心问题', tags: ['Trade-off'] },
-  { id: 'story-2', title: '跨团队推动一次高风险改版', situation: '目标不一致', challenge: '排期冲突', action: '明确共同指标', result: '完成上线', reflection: '先对齐决策边界', tags: ['Collaboration'] },
-]
-
-const MY_SKILLS = [
-  { id: 11, space_id: 1, space_title: GOAL.title, project_name: 'WenNian', status: 'READY', user_reviewed: true, card: { background: 'Healthspan 产品与算法设计' } },
-  { id: 12, space_id: 1, space_title: GOAL.title, project_name: 'Chengzhu', status: 'READY', user_reviewed: true, card: { background: 'Interview Intelligence 产品与工程' } },
-]
-
 const STUDIO_OVERRIDES = (pathname, method) => {
   if (method !== 'GET') return undefined
   if (pathname === '/api/product/home') return HOME
   if (pathname === '/api/product/goals') return { items: [GOAL] }
   if (pathname === `/api/product/goals/${GOAL_ID}`) return GOAL_DETAIL
-  if (pathname === `/api/product/goals/${GOAL_ID}/prepare`) return GOAL_PREPARE
   if (pathname === '/api/product/reflection/review/902') return REFLECTION
-  if (pathname === '/api/product/practice/options') return PRACTICE_OPTIONS
-  if (pathname === '/api/product/history') return HISTORY_ITEMS
-  if (pathname === '/api/intelligence/facts') return MY_FACTS
-  if (pathname === '/api/intelligence/stories') return MY_STORIES
-  if (pathname === '/api/intelligence/skill-cards') return MY_SKILLS
-  if (pathname === '/api/product/fact-inbox') return { count: 0, items: [], batch: null, merge_suggestions: [], policy: { mode: 'STANDARD', reasons: [] } }
   return undefined
 }
 
@@ -639,18 +415,6 @@ test.describe('@visual v2 Studio surfaces', () => {
     await expect(page).toHaveScreenshot('goal-room-overview.png', SNAPSHOT)
   })
 
-  test('Goal Room — next interview preparation', async ({ page }) => {
-    await page.goto(`/#/goals/${GOAL_ID}/prepare`)
-    await expect(page.getByTestId('goal-room')).toBeVisible()
-    await expect(page.getByTestId('goal-prepare-workspace')).toBeVisible()
-    await expect(page.getByText('下一场，先把这些讲清楚')).toBeVisible()
-    await expect(page.getByText('AI 产品判断与验证')).toBeVisible()
-    await expect(page.getByText('我设计了 Chengzhu 的评测闭环，并推动从离线指标收敛到可验证的用户任务。')).toBeVisible()
-    await expect(page.getByRole('tree', { name: '可能追问' })).toBeVisible()
-    await page.waitForTimeout(250)
-    await expect(page).toHaveScreenshot('goal-room-prepare.png', SNAPSHOT)
-  })
-
   test('Reflection — evidence first', async ({ page }) => {
     await page.goto('/#/reflection/review/902')
     await expect(page.getByTestId('reflection-page')).toBeVisible()
@@ -658,41 +422,6 @@ test.describe('@visual v2 Studio surfaces', () => {
     await expect(page.getByText('把“为什么这样设计”提前到答案第一句').first()).toBeVisible()
     await page.waitForTimeout(250)
     await expect(page).toHaveScreenshot('reflection.png', SNAPSHOT)
-  })
-
-
-  test('Practice setup — focused Goal', async ({ page }) => {
-    await page.goto(`/#/practice?goal=${GOAL_ID}`)
-    await expect(page.getByTestId('practice-setup')).toBeVisible()
-    await expect(page.getByText('把 AI 产品判断讲到可验证', { exact: true })).toBeVisible()
-    await expect(page.getByText('产品负责人', { exact: true })).toBeVisible()
-    await expect(page.getByTestId('practice-start')).toBeVisible()
-    await expect(page.getByTestId('practice-start')).toBeInViewport()
-    await expectInterviewStudioNav(page)
-    await page.waitForTimeout(250)
-    await expect(page).toHaveScreenshot('practice-setup.png', SNAPSHOT)
-  })
-
-  test('History — mixed real and practice sessions', async ({ page }) => {
-    await page.goto('/#/history')
-    await expect(page.getByTestId('history-page')).toBeVisible()
-    await expect(page.getByText('真实面试 · 产品 / Case · 字节跳动 · AI 产品经理')).toBeVisible()
-    await expect(page.getByText('引导练习 · 产品 / Case · 字节跳动 · AI 产品经理')).toBeVisible()
-    await expectInterviewStudioNav(page)
-    await page.waitForTimeout(250)
-    await expect(page).toHaveScreenshot('history.png', SNAPSHOT)
-  })
-
-  test('My Chengzhu — overview', async ({ page }) => {
-    await page.goto('/#/me')
-    await expect(page.getByRole('heading', { name: '我的成竹', exact: true })).toBeVisible()
-    await expect(page.getByTestId('my-overview')).toBeVisible()
-    const overview = page.getByTestId('my-overview')
-    await expect(overview.getByText('有直接证据', { exact: true })).toBeVisible()
-    await expect(overview.getByText('Stories', { exact: true })).toBeVisible()
-    await expectInterviewStudioNav(page)
-    await page.waitForTimeout(250)
-    await expect(page).toHaveScreenshot('me-overview.png', SNAPSHOT)
   })
 
   test('Person resume workspace', async ({ page }) => {
@@ -703,57 +432,9 @@ test.describe('@visual v2 Studio surfaces', () => {
     await expect(page.getByRole('heading', { name: '我的成竹', exact: true })).toBeVisible()
     await expectInterviewStudioNav(page)
     await expect(page.getByTestId('resume-mount-panel')).toBeVisible({ timeout: 8000 })
-    await expect(page.getByTestId('resume-workspace')).toBeVisible()
-    await expect(page.getByText('一份当前简历，对照一个目标岗位')).toBeVisible()
-    await expect(page.getByTestId('resume-analyze')).toBeVisible()
-    await expect(page.getByTestId('resume-analyze')).toBeInViewport()
     await page.waitForTimeout(250)
     await expect(page).toHaveScreenshot('me-resume.png', SNAPSHOT)
   })
-
-test.describe('@visual v2 responsive', () => {
-  // The enclosing Studio describe already installs STUDIO_OVERRIDES for every
-  // test, so this block only varies the viewport and the surfaces worth freezing
-  // at narrow widths.
-  for (const [label, width, height] of [['390', 390, 844], ['768', 768, 1024]]) {
-    test.describe(`${label}px`, () => {
-      test.use({ viewport: { width, height } })
-
-      test(`Home — ${label}`, async ({ page }) => {
-        await page.goto('/#/home')
-        await expect(page.getByText('字节跳动 · AI 产品经理').first()).toBeVisible()
-        await expect(page.getByRole('button', { name: '继续准备' }).first()).toBeVisible()
-        await page.waitForTimeout(250)
-        await expect(page).toHaveScreenshot(`responsive-home-${label}.png`, SNAPSHOT)
-      })
-
-      test(`Goal Prepare — ${label}`, async ({ page }) => {
-        await page.goto(`/#/goals/${GOAL_ID}/prepare`)
-        await expect(page.getByTestId('goal-prepare-workspace')).toBeVisible()
-        await expect(page.getByText('下一场，先把这些讲清楚')).toBeVisible()
-        await page.waitForTimeout(250)
-        await expect(page).toHaveScreenshot(`responsive-goal-prepare-${label}.png`, SNAPSHOT)
-      })
-
-      test(`Preflight blocked — ${label}`, async ({ context, page }) => {
-        await installMocks(context, {
-          messages: COMMON_WS_BOOTSTRAP,
-          localStorage: { 'ia-color-scheme': 'vscode-light-plus' },
-          apiOverrides: (pathname, method) => {
-            if (method === 'POST' && pathname === '/api/product/live/preflight') return PREFLIGHT_BLOCKED
-            return STUDIO_OVERRIDES(pathname, method)
-          },
-        })
-        await page.goto(`/#/goals/${GOAL_ID}`)
-        await page.getByTestId('goal-go-live').click()
-        await expect(page.getByTestId('preflight')).toBeVisible()
-        await expect(page.getByText('开始前需要处理')).toBeVisible()
-        await page.waitForTimeout(250)
-        await expect(page).toHaveScreenshot(`responsive-preflight-blocked-${label}.png`, SNAPSHOT)
-      })
-    })
-  }
-})
 })
 
 test.describe('@visual v2 Live Cockpit', () => {

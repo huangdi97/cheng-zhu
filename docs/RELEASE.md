@@ -27,16 +27,28 @@ Current channel truth:
 
 ```text
 Stable Latest = v1.4.2
-Conversation Beta Published = v2.0.0-beta.2
-Beta tag/source SHA = cac605edf413ec248babf02ea9f73da708d156f8
-V2_BETA_PRERELEASE_PUBLISHED = TRUE
+Conversation Public Beta = v2.0.0-beta.2
 Stable v2 = NOT CLAIMED
 PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW = FALSE
 REAL_USER_VALIDATED = FALSE
 PMF_PROVEN = FALSE
 ```
 
-Published beta.2 provenance is recorded in `docs/releases/V2_0_0_BETA_2_PUBLICATION_PROVENANCE.md`.
+Current beta.2 checkpoint:
+
+```text
+INITIAL_DRAFT_SOURCE_SHA = b0c9e9bd7e46070dd9777fc3951ff993855790a8
+FINAL_PUBLISH_SOURCE_SHA = cac605edf413ec248babf02ea9f73da708d156f8
+RELEASE_RUN = 37871601889
+DRAFT_RELEASE = v2.0.0-beta.2
+DRAFT_ASSETS = UPLOADED
+DOWNLOAD_BACK_SHA256 = PASS
+DOWNLOADED_INSTALLER_REPLAY = PASS
+DOWNLOADED_PACKAGED_SMOKE = PASS
+PUBLICATION = PUBLISHED_PRERELEASE
+```
+
+The first publish attempt failed only in the final PowerShell publish step after download-back verification. PR #54 fixed that release-engineering parser defect and merged as `cac605edf413ec248babf02ea9f73da708d156f8`. After PR #54 merged, `cac605...` itself completed the full main CI gate, and the generic publisher automatically dispatched Release run `37871601889` with `source_sha=cac605...`. That run is now the authoritative final beta.2 publish attempt; if it succeeds, tag and binaries must both resolve to `cac605...`. The earlier `b0c9...` draft remains historical verification evidence only.
 
 The generic publisher is `.github/workflows/publish-current-version-on-green-main.yml`. It reads the version from the exact green main SHA and dispatches `release.yml` against that immutable SHA. Historical version-specific publishers may remain for release provenance; they must no-op when the current version does not match their pinned version.
 
@@ -197,7 +209,16 @@ installer / portable source SHA
 public tag SHA
 ```
 
-For automated publishing, the `workflow_run.head_sha` that just passed main CI is passed to `release.yml` as `source_sha`. The Release workflow checks out that SHA, exports it as `CHENGZHU_RELEASE_SOURCE_SHA`, creates the tag using an explicit `--target`, and checks the tag again before download-back and before final publish.
+For automated publishing, the exact CI-proven product commit is passed to `release.yml` as `source_sha`. The Release workflow checks out that SHA, exports it as `CHENGZHU_RELEASE_SOURCE_SHA`, creates the tag using an explicit `--target`, and checks the tag again before download-back and before final publish.
+
+**Workflow-definition SHA and product-source SHA are not always the same thing.** If a release-engineering-only fix lands after a product candidate was already proven, it is valid to dispatch the **new workflow definition from latest main** while still setting `source_sha` to the earlier immutable product candidate. In that case:
+
+```text
+workflow definition = latest main with release fix
+checkout / binaries / tag = exact product source_sha
+```
+
+The public tag must match the **product source SHA**, not the later workflow-fix commit. Never rebuild or retag from a moving `main` just to absorb release-script changes unless product source is intentionally being revved and re-proven.
 
 Do not create a release tag from a moving `main` branch after a long package build. A release where the tag points to newer source than the binary build is not a valid reproducible release, even if both commits individually pass CI.
 
@@ -219,12 +240,14 @@ Required:
 
 Required:
 
-- main CI green;
-- auto-publisher uses the exact green main CI `head_sha`, not a later moving `main`;
+- the chosen product source SHA has green CI / release evidence;
+- the workflow definition used to publish is itself from a reviewed/green release-engineering revision;
+- publisher receives the immutable product `source_sha`, not an implicit moving `main`;
 - public tag resolves to the exact SHA used to build the release binaries;
 - GitHub Release exists;
 - expected assets exist;
-- release download-back verification succeeds.
+- release download-back verification succeeds;
+- prerelease/stable channel flags are rechecked after publish.
 
 Only after this may a **stable-channel** version become Current Stable. A prerelease that passes the same gate becomes a verified public Beta, remains `prerelease=true`, and must not become GitHub Latest.
 
@@ -263,20 +286,20 @@ Not required for unsigned Windows engineering release:
 Unsigned Windows releases must state the SmartScreen limitation.
 
 
-### Stable v2+ source provenance gate
+## v2.0.0-beta.2 published checkpoint
 
-Human Stable GO is necessary but not sufficient for publication.
-
-For every unpublished Stable version with major >= 2, `release.yml` must verify twice:
+Public release verification on 2026-10-09:
 
 ```text
-authorization candidate SHA
-==
-release source SHA
-==
-current main SHA
+tag = v2.0.0-beta.2
+source/tag SHA = cac605edf413ec248babf02ea9f73da708d156f8
+draft = false
+prerelease = true
+Stable Latest = v1.4.2
+assets = 6 uploaded
+download-back SHA256 = PASS
+downloaded installer replay = PASS
+downloaded packaged smoke = PASS
 ```
 
-and the exact source SHA must have at least one successful **main push CI** run.
-
-The first check runs before release packaging; the second runs immediately before the verified draft is published. If main advances during the Windows build/download-back window, the Stable publish fails closed and requires a new candidate/review cycle. Prereleases and legacy v1 Stable releases keep their existing paths.
+Release run `37871601889` successfully published the prerelease and verified channel/tag provenance, then failed only while enriching the local `download-back-verification.json` with two new PSCustomObject properties. That post-publish artifact-write defect does not negate the already-public GitHub release, but the workflow must be fixed so future successful publications also end with a green job.

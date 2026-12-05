@@ -540,9 +540,9 @@ reviewed output evidence
 
 ---
 
-# 14. 当前明确 blocked / future-runtime 项
+# 14. Runtime / External Boundary Matrix
 
-以下不是“忘了实现”，而是当前证据边界要求不能假装已生效：
+这里同时列出“已经有真实 runtime、但成熟度仍受发布/真人证据门禁约束”的能力，以及真正 NOT WIRED / FUTURE 的外部能力。不要把两者统称为 blocked。
 
 | 能力 | 当前状态 | 为什么不伪装 |
 | --- | --- | --- |
@@ -564,6 +564,7 @@ reviewed output evidence
 | Real external action evidence | PARTIAL · GITHUB TEST-ACCOUNT PASS | GitHub 已有 2026-10-11 专用测试账号真实 issue.create evidence；Google Calendar / Drive / Gmail / Microsoft To Do 仍缺本机真实账号 replay；mock/FakeAdapter 仍只证明边界逻辑 |
 | 自动 participant chat notice / watermark | NOT WIRED | 当前只记录 user transparency plan |
 | Organization / shared team truth registry | FUTURE | 必须在个人 v2 真实验证后再做 |
+| Native interactive Windows BrowserWindow visual acceptance | EXTERNAL EVIDENCE GATE | hosted runner 可诚实 fallback；真实 `BrowserWindow.capturePage()` / human visual acceptance 仍需本机交互桌面 replay，见 GitHub issue #34 |
 
 ---
 
@@ -746,16 +747,32 @@ PR #19 之后，main 已继续补齐并在当前 pure-repo baseline 前完成：
 
 ```text
 V2_BETA_PACKAGED_ENGINEERING_EVIDENCE = TRUE
+V2_BETA_PRERELEASE_CANDIDATE = TRUE
 V2_BETA_PRERELEASE_PUBLISHED = TRUE
-PURE_REPO_DESIGN_RUNTIME_GAPS = CLOSED
 V2_PRODUCTIZED_RELEASE = FALSE
 REAL_CONVERSATION_USER_EVIDENCE_PENDING = TRUE
 PMF_PROVEN = FALSE
 ```
 
-`v2.0.0-beta.2` 已通过 public prerelease 发布门禁并以 GitHub `prerelease=true` 发布；tag/source SHA 精确等于 `cac605edf413ec248babf02ea9f73da708d156f8`，Stable Latest 仍为 v1.4.2。允许写 `V2_BETA_PRERELEASE_PUBLISHED = TRUE`。Stable v2 仍保留独立门禁。
+beta.2 当前精确 provenance：
 
-Public prerelease provenance：`docs/releases/V2_0_0_BETA_2_PUBLICATION_PROVENANCE.md`。
+```text
+INITIAL_VERIFIED_DRAFT_SOURCE_SHA = b0c9e9bd7e46070dd9777fc3951ff993855790a8
+FINAL_PUBLISH_SOURCE_SHA = cac605edf413ec248babf02ea9f73da708d156f8
+CURRENT_RELEASE_RUN = 37871601889
+DRAFT_ASSETS_UPLOADED = TRUE
+DRAFT_DOWNLOAD_BACK_SHA256 = PASS
+DOWNLOADED_INSTALLER_REPLAY = PASS
+DOWNLOADED_PACKAGED_SMOKE = PASS
+
+RELEASE_WORKFLOW_FIX_MAIN_SHA = cac605edf413ec248babf02ea9f73da708d156f8
+FINAL_PUBLISH_SOURCE_SHA = cac605edf413ec248babf02ea9f73da708d156f8
+PUBLIC_PRERELEASE_PUBLISHED = TRUE
+```
+
+第一次 exact-SHA publish 已经跨过 draft/download-back/installer replay，最后只在 `Publish verified GitHub Release` 的 PowerShell `$tag:` 解析处失败。PR #54 已修复并在完整 Windows Release preflight 中通过。main `cac605...` 在修复后重新跑过全量 CI，generic publisher 从该 exact green SHA 触发 Release run `37871601889`。该 run 完成了重新 build、packaged evidence、clean install、draft download-back、SHA256、downloaded installer replay，并成功执行 public publish；最终 tag/source = `cac605...`。run 随后只在给本地 verification JSON 增补新字段时失败，因此 GitHub public release truth 已成立，而 post-publish verification-artifact enrichment 作为独立 release-engineering defect 后续修复。
+
+`v2.0.0-beta.2` 已以 GitHub `prerelease=true, latest=false` 发布，Stable Latest 保持 v1.4.2；tag `v2.0.0-beta.2` 精确指向 `cac605edf413ec248babf02ea9f73da708d156f8`。因此 `V2_BETA_PRERELEASE_PUBLISHED = TRUE`。Stable v2 与真实用户验证仍保留独立门禁。
 
 ---
 
@@ -772,13 +789,13 @@ PR #19 合并后的最终仓库审计只关闭**不依赖外部系统、Windows 
 - privacy-first local scheduled Conversation reminder（非 Calendar discovery）；
 - stale Reality Report / historical Goal truth sync。
 
-以下仍保持 external/productization gate，不得为了“全做完”伪实现：
+以下仍保持 external / release-maturity / real-user gate，不得为了“全做完”伪实现：
 
-- MCP adapter + server/auth runtime；Microsoft To Do adapter 已存在，但真实 Microsoft account replay 仍是 external gate；
-- Google Calendar / Google Drive / Gmail / Microsoft To Do 的真实账户 authorization / real provider replay；GitHub 专用测试账号 replay 已 PASS，但任意用户连接仍必须逐账户验证；
-- external Calendar/meeting discovery；
-- Human Coach real-session evidence；
-- cross-provider real external action evidence（GitHub test-account issue.create 已有真实证据；其余 provider success 仍必须来自各自真实 adapter/account）；
+- Calendar / Mail / Docs / project tracker connector；
+- OS notification/discovery；
+- Human Coach **real-session evidence**（runtime 已有，不是实现缺口）；
+- PRIVATE_OVERLAY **real-desktop / real-session evidence**（desktop runtime 已有，不是实现缺口）；
+- actual external write-back execution；
 - participant auto chat notice / watermark；
 - Windows v2 stable packaged release；
 - real-user validation。
@@ -828,14 +845,4 @@ stable packaged/release/security/public-truth review 仍是独立门禁。
 
 这之后的下一阶段已经从“是否有 packaged evidence”推进为 **Conversation Beta public prerelease / dogfood / real-user evidence**。packaged evidence 与 human-eval tooling 已进入 main；剩余成熟度只能由公开 prerelease provenance、真实 dogfood 和真实用户研究继续推进，不能继续靠文档把状态写高。
 
-当前矩阵最终冻结：
-
-```text
-PURE_REPO_DESIGN_RUNTIME_GAPS = CLOSED
-CURRENT_MAIN_CLOSURE_HEAD = 383978fa480aac35d214dce3fa4e9fa5ebb17118
-CURRENT_MAIN_CI_GATE = PASS
-V2_BETA_PRERELEASE_PUBLISHED = TRUE
-V2_STABLE_RELEASE = FALSE
-REAL_USER_VALIDATED = FALSE
-PMF_PROVEN = FALSE
-```
+Native Windows UI fidelity 另有一条独立 evidence gate：GitHub issue #34。Hosted-runner fallback 仍可支持 Beta engineering/release evidence，但不能升级 `NATIVE_ELECTRON_UI_FIDELITY_PROVEN` 或 human visual acceptance；不得通过延长 timeout 或重命名 fallback 来伪关闭该 issue。

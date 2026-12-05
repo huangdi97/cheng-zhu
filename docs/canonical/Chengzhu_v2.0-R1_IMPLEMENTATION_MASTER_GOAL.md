@@ -568,9 +568,9 @@ Capture start 必须二次校验，防止 Preflight 后配置改变。
 
 ---
 
-# 14. 当前 Runtime 能力与外部边界
+# 14. 当前 Runtime Truth 与 External Blockers
 
-本节同时记录已经进入 beta.2 的真实 runtime，以及仍必须保持 unavailable / external-gated 的能力。禁止把“曾经 blocked”当成当前事实，也禁止把 external dependency 用 placeholder 冒充完成。
+以下按“已落地 runtime / 仍需外部依赖”分层记录。不能把已经完成的 Conversation runtime 继续标成 blocked，也不能因为本地 runtime 存在就提前升级成 public prerelease / stable / real-user truth。
 
 ## Conversation Screen Context
 MANUAL 与 explicit-start AUTO 都已实现为 Conversation-owned capability。MANUAL 每次由用户主动抓取；AUTO 的 policy 选择不会启动捕获，必须进入 Live 后再次显式 start，并持续显示 ACTIVE / OFF THE RECORD / AUTO STOPPED。AUTO 要求 participant consent/allowance status 与 transparency plan（均为用户报告），支持 duplicate-frame suppression、rate limit、bounded error fail-stop，Session end/delete/Space erase 强制停止。两种模式都不落原图，只保存 observation text + image/model-route provenance；LOCAL processing 下 remote vision fail-closed，冻结 vision fingerprint 在会中变化时拒绝继续抓取。
@@ -878,7 +878,7 @@ PMF_PROVEN = TRUE
 - Counterparty 不做隐藏心理事实化；
 - participant consent / transparency 只记录用户报告，不伪装系统已验证/已通知；
 - Local processing fail-closed；
-- Manual + explicit-start AUTO Screen Context、Conversation Human Coach、desktop Private Overlay / Share Privacy 均已有真实 runtime；GitHub / Google Calendar / Google Drive / Gmail / Microsoft To Do / Local Markdown concrete opt-in providers 与 reviewed second-step external execution 已进入 beta.3，其中 GitHub 有真实测试账号 replay，Google / Microsoft real-account evidence 仍 pending；
+- Manual + explicit-start AUTO Screen Context、session-scoped Conversation Human Coach、verified desktop PRIVATE_OVERLAY 均已有真实 runtime；Calendar / Docs / Mail / project-tracker connectors 与 actual external write-back 仍明确 blocked；
 - diagnostics 分 observed proxy 与 human-label metrics，并暴露 Pack / retrieval / state / arbiter / export-delete 等子系统健康；
 - 全局 Conversation Search 返回 grounded Item + Space / Session / time / source；
 - Ctrl+K Find Decision / Commitment / Open Question 与 current Session export 为真实 runtime；
@@ -909,35 +909,14 @@ PMF_PROVEN = TRUE
 
 当前下一阶段按顺序是：
 
-1. 当前公开下载已是 `v2.0.0-beta.10 @ a6a673326f64e1b6b78e06992e1e2a196bab9076`；它已把 Stable release handoff / human GO / current-main gate、schema v13 packaged runtime provenance、exact Python 3.13.16 environment 与 exact wheel SHA256 replay打进公开 prerelease。**新的 Stable-readiness pilot 现在应以 beta.10（Workspace v7 / Runtime Baseline v2 / Python Artifact Provenance v1）作为 canonical runtime baseline**；pre-beta.10 evidence 不得事后升级为该 provenance contract；
-2. 立即进行真实授权的 Project Sync / Design Review 小规模使用，不再用“再做一个 Beta 功能周期”替代真实验证；
-3. 用现有 human-label tooling 标注 Recall Precision、Opportunity Precision、Interruption Regret、Useful Silence、continuity value 与 cognitive load；
-4. 只有真实证据满足门槛后，才决定是否进入 stable v2 发布门禁；
-5. 根据真实使用再决定六类 Profile 的专属行为优化优先级；
-6. 外部依赖按独立能力推进：
-   - Calendar / Docs / Mail / project-tracker read connectors：必须遵循 [Connector Capability Contract](Chengzhu_v2.0-R1_CONNECTOR_CAPABILITY_CONTRACT.md)，默认空 registry / fail-closed；
-   - actual external execution：GitHub `issue.create`、Gmail `email.send`、Microsoft To Do `task.create` 与 Local Markdown `decision_log.write` 已有 concrete opt-in adapter；仍必须走 reviewed DraftAction → exact connection/target → capability re-check → second explicit Execute → audit。GitHub 已有 2026-10-11 专用测试账号 real replay，Google / Microsoft 仍需要 provider-specific real-account evidence；
-   - Decision Log execution 已由 Local Markdown / Obsidian `decision_log.write` provider 收口：root path 只由 opaque env reference 解析且不进入 product.db，canonical relative .md target + traversal/backslash/symlink fail-closed；
-   - MCP 仍只有 capability contract，没有 concrete adapter/auth/account runtime；
-   - participant automatic chat notice / watermark；
-   - Organization / shared team truth registry；
-   - code signing、macOS signing/notarization 等发布治理。
-7. stable v2 不再使用“感觉可以了”作为升级条件：真实 pilot + human-label 指标先通过 [Stable Promotion Evidence Gate](Chengzhu_v2.0-R1_STABLE_PROMOTION_GATE.md)，再进入独立 release review；PASS 不等于 PMF。
+1. **公开 beta.2 已完成**：`v2.0.0-beta.2` 于 2026-10-09 作为 GitHub Prerelease 发布，exact source/tag SHA = `cac605edf413ec248babf02ea9f73da708d156f8`；draft download-back、SHA256、downloaded installer replay、packaged smoke、channel invariant 与 tag/source provenance 均已通过，Stable Latest 仍为 v1.4.2；
+2. 用该公开可下载安装包进行 local dogfood；
+3. 真实 Project Sync / Design Review 小规模使用；
+4. 收集 human-labeled Guidance / missed-moment / continuity evidence；
+5. 根据真实证据再决定是否继续投入：
+   - Calendar / Docs / Mail / project-tracker connectors；
+   - actual external email/task/issue/decision-log write-back；
+   - Presentation / 1:1 / Client Call / Negotiation 的真实场景专项验证与优化；
+   - stable v2 发布门槛。
 
-已经进入 beta.2 的 Human Coach、Share Privacy、Manual/AUTO Screen Context 不再列为“待实现”；它们下一步需要的是 dogfood / real-session evidence 与成熟度验证，而不是重复补一套 runtime。
-
-以上剩余项不是“再补几个字段就能合法完成”的纯仓库 gap：要么依赖真实用户证据，要么依赖外部系统权限/执行结果，要么属于 stable release / platform governance。
-
-因此当前允许冻结：
-
-```text
-PURE_REPO_DESIGN_RUNTIME_GAPS = CLOSED
-CURRENT_MAIN_CLOSURE_BASELINE = 383978fa480aac35d214dce3fa4e9fa5ebb17118
-CURRENT_MAIN_CI = PASS
-V2_BETA_PRERELEASE_PUBLISHED = TRUE
-V2_STABLE_RELEASE = FALSE
-REAL_USER_VALIDATED = FALSE
-PMF_PROVEN = FALSE
-```
-
-下一阶段不是继续无边界堆 runtime，而是取得真实 pilot / human-label evidence，或接入一个真正有授权、有健康状态、有 provenance 的外部 provider。
+Human Coach、PRIVATE_OVERLAY 与 explicit-start AUTO Screen Context 已经是 runtime，不再列为“待实现”；它们仍需要 public beta / real-session evidence 才能升级成熟度。剩余外部项不是“源码里再补几个字段就能完成”的缺口，而是需要外部权限、真实 runtime 或真实用户证据才能合法升级状态。

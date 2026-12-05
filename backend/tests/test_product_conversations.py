@@ -1132,7 +1132,8 @@ def test_capture_rechecks_processing_policy_after_preflight(product_env, monkeyp
         conversation_capture.start(session["id"], 1001)
 
 
-def test_private_overlay_is_available_but_start_requires_verified_desktop_runtime(product_env):
+def test_share_privacy_requires_desktop_runtime_while_connectors_remain_blocked(product_env, monkeypatch):
+    monkeypatch.delenv("CHENGZHU_DESKTOP_RUNTIME", raising=False)
     space = conversations.create_space("Privacy Truth", "CLIENT_CALL")
     session = conversations.create_session(
         space["id"],
@@ -1176,6 +1177,29 @@ def test_connector_permission_remains_a_real_preflight_blocker(product_env):
     assert "connector_runtime" in keys
     item_state = {x["key"]: x["ok"] for x in check["items"]}
     assert item_state["connectors"] is False
+    assert check["processing_runtime"]["capabilities"]["desktop_runtime"] is False
+
+
+def test_private_overlay_is_available_and_frozen_on_electron_desktop(product_env, monkeypatch):
+    monkeypatch.setenv("CHENGZHU_DESKTOP_RUNTIME", "1")
+    space = conversations.create_space("Desktop Privacy", "DESIGN_REVIEW")
+    session = conversations.create_session(
+        space["id"],
+        consent_ack=True,
+        policy={"share_privacy": "PRIVATE_OVERLAY"},
+    )
+    check = conversations.preflight(session["id"])
+    assert not any(x["key"] == "share_privacy_runtime" for x in check["blockers"])
+    assert next(x for x in check["items"] if x["key"] == "share")["ok"] is True
+    assert next(x for x in check["items"] if x["key"] == "share")["value"] == "PRIVATE_OVERLAY · DESKTOP_CONTENT_PROTECTION"
+    assert any(x["key"] == "share_privacy_best_effort" for x in check["warnings"])
+    assert check["processing_runtime"]["capabilities"]["share_privacy_private_overlay"] is True
+
+    started = conversations.start_session(session["id"])
+    payload = started["pack"]["payload"]
+    assert payload["policy"]["share_privacy"] == "PRIVATE_OVERLAY"
+    assert payload["processing_runtime"]["capabilities"]["desktop_runtime"] is True
+    assert payload["processing_runtime"]["capabilities"]["share_privacy_private_overlay"] is True
 
 
 
@@ -1483,88 +1507,124 @@ def test_primary_audio_commitment_does_not_infer_owner(product_env):
 
 
 
-def test_all_conversation_profiles_have_distinct_runtime_playbooks(product_env):
-    profiles = [
-        "PROJECT_SYNC", "DESIGN_REVIEW", "PRESENTATION_QA",
-        "ONE_ON_ONE", "CLIENT_CALL", "NEGOTIATION",
-    ]
-    objectives = set()
-    for profile in profiles:
-        space = conversations.create_space(f"Space {profile}", profile)
-        prepared = conversations.prepare_space(space["id"])
-        playbook = prepared["profile_playbook"]
-        assert playbook["profile"] == profile
-        assert playbook["success_conditions"]
-        assert playbook["priority_truth_types"]
-        assert playbook["prepare_prompts"]
-        assert playbook["closing_objective"]
-        assert playbook["boundaries"]
-        objectives.add(playbook["closing_objective"])
-    assert len(objectives) == len(profiles)
+def test_manual_screen_context_fails_closed_for_remote_vision_under_local_processing(product_env, monkeypatch):
+    from core import config as core_config
+
+    class Model:
+        supports_vision = True
+        enabled = True
+        api_key = "key"
+        api_base_url = "https://vision.example.com/v1"
+        name = "remote-vision"
+        model = "remote-vision"
+
+    class Cfg:
+        stt_provider = "whisper"
+        doubao_stt_api_key = ""
+        doubao_stt_access_token = ""
+        candidate_stt_provider = "whisper"
+        candidate_remote_stt_enabled = False
+        models = [Model()]
+
+    monkeypatch.setenv("CHENGZHU_DESKTOP_RUNTIME", "1")
+    monkeypatch.setattr(core_config, "get_config", lambda: Cfg())
+    space = conversations.create_space("Screen Local", "DESIGN_REVIEW")
+    session = conversations.create_session(
+        space["id"],
+        processing_mode="LOCAL",
+        consent_ack=True,
+        policy={"screen_context": "MANUAL"},
+    )
+    check = conversations.preflight(session["id"])
+    assert any(x["key"] == "screen_context_runtime" for x in check["blockers"])
+    assert next(x for x in check["items"] if x["key"] == "screen")["ok"] is False
 
 
-def test_profile_playbook_is_frozen_in_session_pack(product_env, monkeypatch):
-    space = conversations.create_space("Design Freeze", "DESIGN_REVIEW")
-    session = conversations.create_session(space["id"], consent_ack=True)
-    started = conversations.start_session(session["id"])
-    frozen = started["pack"]["payload"]["profile_playbook"]
-    assert frozen["profile"] == "DESIGN_REVIEW"
-    original_objective = frozen["closing_objective"]
+def test_manual_screen_context_is_session_observation_and_never_persists_image(product_env, monkeypatch):
+    from core import config as core_config
+    from services.capture import screen_capture
+    import services.llm as llm
 
-    mutated = dict(conversations.SPACE_PROFILES["DESIGN_REVIEW"]["playbook"])
-    mutated["closing_objective"] = "NEW TEMPLATE OBJECTIVE"
-    mutated["priority_truth_types"] = ["Status"]
-    monkeypatch.setitem(conversations.SPACE_PROFILES["DESIGN_REVIEW"], "playbook", mutated)
+    class Model:
+        supports_vision = True
+        enabled = True
+        api_key = "key"
+        api_base_url = "https://vision.example.com/v1"
+        name = "remote-vision"
+        model = "remote-vision"
 
-    assert conversations.prepare_space(space["id"])["profile_playbook"]["closing_objective"] == "NEW TEMPLATE OBJECTIVE"
-    context = conversations.session_context(session["id"])
-    assert context["profile_playbook"]["closing_objective"] == original_objective
-    assert context["profile_playbook"]["closing_objective"] != "NEW TEMPLATE OBJECTIVE"
+    class Cfg:
+        stt_provider = "whisper"
+        doubao_stt_api_key = ""
+        doubao_stt_access_token = ""
+        candidate_stt_provider = "whisper"
+        candidate_remote_stt_enabled = False
+        models = [Model()]
 
-    # Reviewing the ended Session is judged against its frozen Playbook,
-    # even if the current Space template has changed its priorities.
-    outcome = conversations.end_session(session["id"])["profile_outcome"]
-    assert outcome["closing_objective"] == original_objective
-    assert outcome["priority_truth_types"] == frozen["priority_truth_types"]
+    class Message:
+        content = "• 页面显示 rollback owner 尚未确认\n• Q4 benchmark 行显示 10x data scale"
 
+    class Choice:
+        message = Message()
 
-def test_continue_profile_outcome_is_reviewed_evidence_not_success_score(product_env):
-    space = conversations.create_space("Design Evidence", "DESIGN_REVIEW")
-    session = conversations.create_session(space["id"], consent_ack=True)
+    class Response:
+        choices = [Choice()]
+
+    class Completions:
+        def create(self, **kwargs):
+            assert kwargs["messages"][0]["content"][1]["image_url"]["url"].startswith("data:image/png;base64,")
+            return Response()
+
+    class Chat:
+        completions = Completions()
+
+    class Client:
+        chat = Chat()
+
+    image = "data:image/png;base64," + ("A" * 256)
+    monkeypatch.setenv("CHENGZHU_DESKTOP_RUNTIME", "1")
+    monkeypatch.setattr(core_config, "get_config", lambda: Cfg())
+    monkeypatch.setattr(screen_capture, "capture_primary_region_data_url", lambda region: image)
+    monkeypatch.setattr(llm, "get_client_for_model", lambda model: Client())
+
+    space = conversations.create_space("Screen Cloud", "DESIGN_REVIEW")
+    session = conversations.create_session(
+        space["id"],
+        processing_mode="CLOUD",
+        consent_ack=True,
+        policy={"screen_context": "MANUAL"},
+    )
+    assert conversations.preflight(session["id"])["blockers"] == []
     conversations.start_session(session["id"])
 
-    decision = conversations.add_item(
-        session["id"],
-        item_type="Decision",
-        title="采用方案 B",
-        source_refs=[{"kind": "USER_NOTE", "excerpt": "明确选择 B"}],
-    )
-    conversations.review_item(decision["id"], "CONFIRM")
+    obs = conversations.capture_manual_screen_context(session["id"], region="left_half")
+    assert obs["kind"] == "SCREEN_CONTEXT"
+    assert obs["authority"] == "OBSERVED_NOT_CONFIRMED"
+    assert obs["processing"] == "CLOUD"
+    assert "rollback owner" in obs["description"]
+    assert obs["image_hash"]
+    assert image not in str(conversations.require_session(session["id"])["state"])
 
-    risk = conversations.add_item(
-        session["id"],
-        item_type="Risk",
-        title="回滚窗口不足",
-        source_refs=[{"kind": "USER_NOTE", "excerpt": "明确指出回滚窗口不足"}],
-    )
-    conversations.review_item(risk["id"], "CONFIRM")
+    result = conversations.ask(session["id"], "rollback owner")
+    assert result["grounded"] is True
+    assert result["truth_confirmed"] is False
+    assert result["matches"][0]["kind"] == "SCREEN_CONTEXT"
+    assert result["matches"][0]["authority"] == "OBSERVED_NOT_CONFIRMED"
 
-    # Unreviewed proposal must not inflate reviewed Profile evidence.
-    conversations.add_item(
-        session["id"],
-        item_type="Proposal",
-        title="也许改成方案 C",
-        source_refs=[{"kind": "USER_NOTE", "excerpt": "只是提议"}],
-    )
 
-    summary = conversations.end_session(session["id"])
-    outcome = summary["profile_outcome"]
-    assert outcome["profile"] == "DESIGN_REVIEW"
-    assert outcome["reviewed_counts"]["Decision"] == 1
-    assert outcome["reviewed_counts"]["Risk"] == 1
-    assert outcome["reviewed_counts"]["Proposal"] == 0
-    assert "score" not in outcome
-    assert "not a meeting-quality or success score" in outcome["interpretation"]
+def test_auto_screen_context_remains_fail_closed(product_env, monkeypatch):
+    monkeypatch.setenv("CHENGZHU_DESKTOP_RUNTIME", "1")
+    space = conversations.create_space("Screen Auto", "DESIGN_REVIEW")
+    session = conversations.create_session(
+        space["id"],
+        processing_mode="CLOUD",
+        consent_ack=True,
+        policy={"screen_context": "AUTO"},
+    )
+    check = conversations.preflight(session["id"])
+    assert any(x["key"] == "screen_context_auto" for x in check["blockers"])
+    with pytest.raises(ValueError, match="AUTO Screen Context"):
+        conversations.start_session(session["id"])
 
 
 def test_model_extraction_cannot_assert_agreement_or_commitment(product_env):
@@ -3952,11 +4012,9 @@ def test_diagnostics_separates_observed_proxies_from_human_label_metrics(product
     assert "opportunity_precision" in diag["evaluation"]["requires_human_labels"]
     assert "interruption_regret" in diag["evaluation"]["requires_human_labels"]
     assert "not precision/quality/PMF" in diag["evaluation"]["interpretation"]
-    assert diag["health"]["conversation_screen_context"] == "MANUAL_AND_EXPLICIT_AUTO_RUNTIME_AVAILABLE"
-    assert diag["health"]["conversation_human_coach"] == "RUNTIME_CANDIDATE_EXPLICIT_SESSION_LINK"
-    assert diag["privacy"]["human_coach_default"] == "OFF_EXPLICIT_START_ONLY"
-    assert diag["privacy"]["human_coach_truth_authority"] == "ADVICE_ONLY_NOT_EVIDENCE"
-    assert diag["privacy"]["human_coach_public_relay"] == "BLOCKED_UNLESS_CONFIGURED"
+    assert diag["health"]["conversation_share_privacy"] == "BLOCKED_NON_DESKTOP"
+    assert diag["health"]["conversation_screen_context"] == "BLOCKED_CAPABILITY_MISSING"
+    assert diag["health"]["conversation_human_coach"] == "AVAILABLE_LOCAL_AND_LAN"
     assert diag["privacy"]["emotion_sentiment_profiling"] == "OFF"
     assert diag["privacy"]["hidden_intent_claims"] == "OFF"
     assert diag["privacy"]["screen_raw_image_persistence"] == "OFF"

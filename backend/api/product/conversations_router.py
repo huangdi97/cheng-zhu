@@ -18,6 +18,30 @@ def _stop_capture_for_session(session_id: str) -> None:
         conversation_capture.stop(session_id)
 
 
+def _revoke_coach_for_session(session_id: str) -> None:
+    from services import coach
+
+    coach.registry.revoke_target(session_id, session_kind="conversation")
+
+
+def _revoke_coach_for_space(space_id: str) -> None:
+    from services import coach
+
+    for item in coach.registry.list():
+        if item.get("session_kind") != "conversation" or not item.get("active"):
+            continue
+        target = str(item.get("target_session_id") or "")
+        if not target:
+            continue
+        try:
+            session = conversations.require_session(target)
+        except ValueError:
+            coach.registry.revoke_target(target, session_kind="conversation")
+            continue
+        if session.get("space_id") == space_id:
+            coach.registry.revoke_target(target, session_kind="conversation")
+
+
 def _stop_capture_for_space(space_id: str) -> None:
     state = conversation_capture.status()
     active_session_id = str(state.get("session_id") or "")
@@ -313,10 +337,14 @@ def get_session_context(session_id: str):
         return conversations.session_context(session_id)
 
 
-@router.get("/sessions/{session_id}/export")
-def export_session(session_id: str):
+class ScreenContextCapture(BaseModel):
+    region: str = Field(default="left_half", max_length=120)
+
+
+@router.post("/sessions/{session_id}/screen-context/capture")
+def capture_screen_context(session_id: str, body: ScreenContextCapture):
     with domain_errors():
-        return conversations.export_session(session_id)
+        return conversations.capture_manual_screen_context(session_id, region=body.region)
 
 
 class SessionDelete(BaseModel):
@@ -327,7 +355,7 @@ class SessionDelete(BaseModel):
 def delete_session(session_id: str, body: SessionDelete):
     with domain_errors():
         _stop_capture_for_session(session_id)
-        _stop_screen_auto_for_session(session_id)
+        _revoke_coach_for_session(session_id)
         return conversations.delete_session(session_id, confirmed_policy=body.confirmed_policy)
 
 
@@ -436,7 +464,7 @@ def start_session(session_id: str, body: Optional[SessionStart] = None):
 def end_session(session_id: str):
     with domain_errors():
         _stop_capture_for_session(session_id)
-        _stop_screen_auto_for_session(session_id)
+        _revoke_coach_for_session(session_id)
         return conversations.end_session(session_id)
 
 

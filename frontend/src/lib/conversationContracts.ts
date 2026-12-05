@@ -48,6 +48,7 @@ export type GuidanceKind =
   | 'RISK'
   | 'DELIVERY'
   | 'CONTRIBUTION_OPPORTUNITY'
+  | 'HUMAN_COACH'
 
 export type ExpressionAction =
   | 'SILENT'
@@ -420,6 +421,11 @@ export interface ConversationProcessingRuntime {
   mode: ProcessingMode
   capture_mode: CaptureMode
   configured_stt_provider: string
+  capabilities: {
+    desktop_runtime: boolean
+    share_privacy_private_overlay: boolean
+    screen_capture: boolean
+  }
   main_audio_remote_possible: boolean
   self_mic_remote_possible: boolean
   data_path: {
@@ -693,8 +699,8 @@ export interface ConversationTranscriptSegment {
 
 export interface ConversationAskMatch {
   id: string
-  kind: 'CONFIRMED_ITEM' | 'FROZEN_SOURCE' | 'CONNECTOR_CONTEXT' | 'QUICK_NOTE' | 'SCREEN_CONTEXT' | 'TRANSCRIPT_SEGMENT'
-  authority: 'CONFIRMED_TRUTH' | 'PERSONAL_EVIDENCE' | 'REFERENCE_SOURCE' | 'EXTERNAL_REFERENCE' | 'USER_NOTE_NOT_EVIDENCE' | 'OBSERVED_NOT_CONFIRMED'
+  kind: 'CONFIRMED_ITEM' | 'FROZEN_SOURCE' | 'QUICK_NOTE' | 'SCREEN_CONTEXT' | 'TRANSCRIPT_SEGMENT'
+  authority: 'CONFIRMED_TRUTH' | 'PERSONAL_EVIDENCE' | 'REFERENCE_SOURCE' | 'USER_NOTE_NOT_EVIDENCE' | 'OBSERVED_NOT_CONFIRMED'
   title: string
   excerpt: string
   item_type: string
@@ -780,9 +786,17 @@ export interface ConversationSessionContext {
   expression_profile: Record<string, unknown>
   resolved_ai_behavior: ConversationResolvedAiBehavior
   processing_runtime: Partial<ConversationProcessingRuntime>
-  screen_runtime: Partial<ConversationScreenRuntime>
-  connector_runtime: Partial<ConversationConnectorRuntime>
-  share_privacy_runtime: Partial<ConversationSharePrivacyRuntime>
+  screen_context_observations: Array<{
+    id: string
+    kind: 'SCREEN_CONTEXT'
+    description: string
+    image_hash: string
+    region: string
+    model: string
+    processing: 'LOCAL' | 'CLOUD'
+    authority: 'OBSERVED_NOT_CONFIRMED'
+    created_at: number
+  }>
   policy: ConversationSessionPolicy
   pack_digest: string
 }

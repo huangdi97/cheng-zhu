@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react'
-import { Camera, Mic, PauseCircle, Pin, Play, Square, Volume2 } from 'lucide-react'
+import { Mic, MonitorSmartphone, PauseCircle, Pin, Play, Square, Volume2 } from 'lucide-react'
 import { api } from '@/lib/api'
 import { conversationApi } from '@/lib/conversationApi'
-import { captureViewState, createLivePollGate, latestVisibleGuidance } from './liveViewState'
-import type { AssistanceMode, ConversationAskResult, ConversationCaptureStatus, ConversationContinue, ConversationExpressionPlan, ConversationGuidance, ConversationItemType, ConversationScreenContext, ConversationTranscriptSegment } from '@/lib/conversationContracts'
+import { useInterviewStore } from '@/stores/configStore'
+import CoachCues from '@/components/coach/CoachCues'
+import CoachPanel from '@/components/coach/CoachPanel'
+import type { AssistanceMode, ConversationAskResult, ConversationCaptureStatus, ConversationContinue, ConversationGuidance, ConversationItemType, ConversationTranscriptSegment } from '@/lib/conversationContracts'
 import { navigate, paths } from '@/lib/router'
 import { ErrorState, Field, Loading, Page, PageHeader, PrimaryButton, SecondaryButton, StatusBadge, inputCls, useAsync } from '@/components/os/ui'
 import CoachPanel from '@/components/coach/CoachPanel'
@@ -16,6 +18,7 @@ export default function ConversationLivePage({ sessionId }: { sessionId: string 
   const session = useAsync(() => conversationApi.session(sessionId), [sessionId])
   const liveContext = useAsync(() => conversationApi.sessionContext(sessionId), [sessionId])
   const devices = useAsync(async () => (await api.getDevices()) as DevicePayload, [])
+  const defaultSharePrivacy = useInterviewStore((state) => state.config?.share_privacy_mode ?? 'OFF')
   const [topic, setTopic] = useState('')
   const [question, setQuestion] = useState('')
   const [candidate, setCandidate] = useState('')
@@ -48,47 +51,22 @@ export default function ConversationLivePage({ sessionId }: { sessionId: string 
   const [primaryDevice, setPrimaryDevice] = useState('')
   const [selfMic, setSelfMic] = useState('')
   const [captureBusy, setCaptureBusy] = useState(false)
-  const [screenRegion, setScreenRegion] = useState<'configured' | 'full' | 'left_half' | 'right_half' | 'top_half' | 'bottom_half'>('configured')
   const [screenBusy, setScreenBusy] = useState(false)
-  const [screenObservations, setScreenObservations] = useState<ConversationScreenContext[]>([])
 
   useEffect(() => {
     if (session.data?.assistance_mode) setMode(session.data.assistance_mode)
   }, [session.data?.assistance_mode])
 
   useEffect(() => {
-    let alive = true
-    const requested = session.data?.policy?.share_privacy
-    const status = session.data?.status
-    if (!requested) return () => { alive = false }
+    const policy = session.data?.policy?.share_privacy
+    if (!policy || !window.electronAPI?.setSharePrivacy) return
+    void window.electronAPI.setSharePrivacy(policy)
+  }, [session.data?.policy?.share_privacy])
 
-    const sync = async () => {
-      try {
-        let runtime = await inspectConversationSharePrivacy(requested)
-        // The Session policy is stronger than tray/settings drift while ACTIVE.
-        // If another UI path drops content protection, re-assert it rather than
-        // continuing to show a stale "ACTIVE" badge.
-        if (requested === 'PRIVATE_OVERLAY' && status === 'ACTIVE' && !runtime.protected) {
-          runtime = await activateConversationSharePrivacy(sessionId, 'PRIVATE_OVERLAY')
-        }
-        if (!alive) return
-        setSharePrivacyRuntime(runtime)
-        setSharePrivacyStatusError(false)
-      } catch {
-        if (!alive) return
-        setSharePrivacyRuntime(null)
-        setSharePrivacyStatusError(true)
-      }
-    }
-    void sync()
-    const timer = requested === 'PRIVATE_OVERLAY' && status === 'ACTIVE'
-      ? window.setInterval(() => void sync(), 2000)
-      : null
-    return () => {
-      alive = false
-      if (timer !== null) window.clearInterval(timer)
-    }
-  }, [sessionId, session.data?.policy?.share_privacy, session.data?.status])
+  useEffect(() => {
+    if (session.data?.status !== 'ENDED' || !window.electronAPI?.setSharePrivacy) return
+    void window.electronAPI.setSharePrivacy(defaultSharePrivacy)
+  }, [defaultSharePrivacy, session.data?.status])
 
   useEffect(() => {
     const participants = liveContext.data?.participants ?? []
@@ -253,6 +231,15 @@ export default function ConversationLivePage({ sessionId }: { sessionId: string 
     finally { setCaptureBusy(false) }
   }
 
+  const captureScreenContext = async () => {
+    setScreenBusy(true); setError('')
+    try {
+      await conversationApi.captureScreenContext(sessionId, 'left_half')
+      await liveContext.reload()
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
+    finally { setScreenBusy(false) }
+  }
+
   const evaluate = async () => {
     setBusy(true); setError('')
     try {
@@ -331,18 +318,10 @@ export default function ConversationLivePage({ sessionId }: { sessionId: string 
     capturePollGate.invalidate()
     setBusy(true); setError('')
     try {
-      if (captureOwned) setCapture(await conversationApi.captureStop(sessionId))
-      const ended = await conversationApi.end(sessionId)
-      setSummary(ended)
-      if (s.policy?.share_privacy === 'PRIVATE_OVERLAY') {
-        try {
-          const restored = await restoreConversationSharePrivacy(sessionId)
-          setSharePrivacyRuntime(restored)
-          setSharePrivacyStatusError(false)
-        } catch {
-          setSharePrivacyStatusError(true)
-          setError('会话已结束，但无法确认 Share Privacy 已恢复到会话前状态。为安全起见，请在设置或托盘中检查共享隐私状态。')
-        }
+      if (capture?.owns_requested_session) setCapture(await conversationApi.captureStop(sessionId))
+      setSummary(await conversationApi.end(sessionId))
+      if (window.electronAPI?.setSharePrivacy) {
+        await window.electronAPI.setSharePrivacy(defaultSharePrivacy)
       }
       await session.reload()
     }
@@ -357,10 +336,7 @@ export default function ConversationLivePage({ sessionId }: { sessionId: string 
 
       {error ? <ErrorState message={error} /> : null}
 
-      {s.policy?.share_privacy === 'PRIVATE_OVERLAY' ? <div className="mb-4 rounded-xl border border-bg-tertiary bg-bg-secondary/35 px-3 py-2 text-[11px] text-text-muted" data-testid="conversation-share-privacy-status">
-        <span className="font-semibold text-text-secondary">Share Privacy · {sharePrivacyStatusError ? 'UNKNOWN' : sharePrivacyRuntime?.protected ? 'ACTIVE' : 'NOT VERIFIED'}</span>
-        <span> · Electron content protection is best-effort and only reduces accidental exposure on supported capture paths; it is not a security or “undetectable” guarantee.</span>
-      </div> : null}
+      {s.policy?.human_assistance === 'HUMAN_ALLOWED' ? <CoachCues targetSessionId={sessionId} /> : null}
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
         <div className="space-y-4">
@@ -460,6 +436,18 @@ export default function ConversationLivePage({ sessionId }: { sessionId: string 
         </div>
 
         <aside className="space-y-4">
+          {s.policy?.screen_context === 'MANUAL' ? <div className="rounded-2xl border border-bg-tertiary bg-bg-secondary/20 p-4" data-testid="conversation-screen-context">
+            <div className="flex items-start justify-between gap-3">
+              <div><h2 className="text-sm font-semibold text-text-primary">Manual Screen Context</h2><p className="mt-1 text-[11px] text-text-muted">仅在你点击时截一次；原图不写入 product.db，vision 描述只属于本场 Observation。</p></div>
+              <SecondaryButton disabled={screenBusy || s.status !== 'ACTIVE'} onClick={captureScreenContext} icon={<MonitorSmartphone className="h-3.5 w-3.5" />}>{screenBusy ? '分析中…' : '截取当前屏幕'}</SecondaryButton>
+            </div>
+            {(liveContext.data?.screen_context_observations?.length ?? 0) > 0 ? <div className="mt-3 space-y-2">{liveContext.data!.screen_context_observations.slice(-3).reverse().map((obs) => <div key={obs.id} className="rounded-xl bg-bg-primary/55 px-3 py-2"><div className="flex flex-wrap items-center gap-2 text-[10px] text-text-muted"><StatusBadge tone="muted">OBSERVED_NOT_CONFIRMED</StatusBadge><span>{obs.processing}</span><span>{obs.model}</span><span>hash {obs.image_hash.slice(0, 8)}</span></div><p className="mt-1 whitespace-pre-wrap text-[11px] leading-relaxed text-text-secondary">{obs.description}</p></div>)}</div> : <p className="mt-3 text-[11px] text-text-muted">还没有手动屏幕 Observation。</p>}
+          </div> : null}
+
+          {s.policy?.human_assistance === 'HUMAN_ALLOWED'
+            ? <CoachPanel sessionKind="conversation" targetSessionId={sessionId} />
+            : null}
+
           {liveContext.data ? <div className="rounded-2xl border border-bg-tertiary bg-bg-secondary/20 p-4" data-testid="conversation-session-pulse">
             <div className="flex items-start justify-between gap-3">
               <div>
@@ -518,7 +506,7 @@ export default function ConversationLivePage({ sessionId }: { sessionId: string 
                 <span>Inference · {liveContext.data.processing_runtime.data_path?.inference ?? '—'}</span>
                 <span>Retention · {liveContext.data.processing_runtime.data_path?.retention ?? '—'}</span>
                 <span>Write-back · {liveContext.data.processing_runtime.data_path?.writeback ?? '—'}</span>
-                <span>Screen · {liveContext.data.screen_runtime?.mode ?? 'OFF'} / {liveContext.data.screen_runtime?.route ?? '—'}</span>
+                <span>Window privacy · {liveContext.data.policy.share_privacy === 'PRIVATE_OVERLAY' && liveContext.data.processing_runtime.capabilities?.share_privacy_private_overlay ? 'CONTENT_PROTECTION ON' : 'OFF'}</span>
               </div>
             </div>
           </div> : null}

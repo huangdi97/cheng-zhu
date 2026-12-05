@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 from typing import Any, Optional
 
@@ -310,6 +311,35 @@ def resolved_ai_behavior(policy: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _vision_runtime_status() -> dict[str, Any]:
+    try:
+        from core.config import get_config
+        cfg = get_config()
+        for model in getattr(cfg, "models", []) or []:
+            if not (
+                getattr(model, "supports_vision", False)
+                and bool(getattr(model, "enabled", True))
+                and getattr(model, "api_key", "")
+                and getattr(model, "api_key", "") not in ("", "sk-your-api-key-here")
+            ):
+                continue
+            base = str(getattr(model, "api_base_url", "") or "").lower()
+            local = "localhost" in base or "127.0.0.1" in base
+            return {
+                "available": True,
+                "model": str(getattr(model, "name", "") or getattr(model, "model", "")),
+                "local": local,
+                "remote_possible": not local,
+            }
+    except Exception:
+        pass
+    return {"available": False, "model": "", "local": False, "remote_possible": False}
+
+
+def _has_vision_runtime() -> bool:
+    return bool(_vision_runtime_status()["available"])
+
+
 def processing_runtime_status(session: dict[str, Any], *, include_self_mic: bool = False) -> dict[str, Any]:
     """Resolve whether the shared STT transport satisfies this Session policy.
 
@@ -381,10 +411,18 @@ def processing_runtime_status(session: dict[str, Any], *, include_self_mic: bool
         writeback_path = "LOCAL_REVIEWED_DRAFT"
         external_execution_path = "EXPLICIT_SECOND_STEP_PROVIDER"
 
+    desktop_runtime = os.environ.get("CHENGZHU_DESKTOP_RUNTIME") == "1"
     return {
         "mode": mode,
         "capture_mode": capture_mode,
         "configured_stt_provider": provider,
+        "capabilities": {
+            "desktop_runtime": desktop_runtime,
+            "share_privacy_private_overlay": desktop_runtime,
+            "screen_capture": desktop_runtime,
+            "vision_model": _has_vision_runtime(),
+            "vision": _vision_runtime_status(),
+        },
         "main_audio_remote_possible": main_remote_possible,
         "self_mic_remote_possible": self_mic_remote_possible,
         "data_path": {
@@ -1319,27 +1357,70 @@ def preflight(session_id: str, *, record_fingerprint: bool = True) -> dict[str, 
             "message": message,
         })
 
-    screen_runtime = conversation_screen.vision_runtime_status(session)
-    for message in screen_runtime["blockers"]:
-        blockers.append({
-            "key": "screen_context_runtime",
-            "label": "屏幕上下文",
-            "message": message,
-        })
-
-    connector_runtime = conversation_connectors.resolve_read_permissions(policy.get("connector_permissions") or [])
-    connector_ok = bool(connector_runtime["ok"])
+    connector_ok = not bool(policy.get("connector_permissions"))
     if not connector_ok:
-        blocked_names = ", ".join(
-            f"{item['capability']}:{item['reason']}" for item in connector_runtime["blocked"]
-        )
         blockers.append({
             "key": "connector_runtime",
             "label": "连接器权限",
-            "message": (
-                "本场请求的 connector capability 没有真实可用 provider；"
-                f"{blocked_names or 'NO_AVAILABLE_PROVIDER'}。不会用 placeholder 放行。"
-            ),
+            "message": "Conversation read-only connector runtime 尚未接线；当前不能把非空 connector permission 伪装成已生效。",
+        })
+
+    share_capable = bool((processing_runtime.get("capabilities") or {}).get("share_privacy_private_overlay"))
+    share_ok = (
+        policy["share_privacy"] == "OFF"
+        or (policy["share_privacy"] == "PRIVATE_OVERLAY" and share_capable)
+    )
+    if not share_ok:
+        blockers.append({
+            "key": "share_privacy_runtime",
+            "label": "屏幕共享保护",
+            "message": "PRIVATE_OVERLAY 需要 Electron Desktop runtime；当前运行环境无法证明 setContentProtection 可用，因此必须 fail-closed。",
+        })
+    elif policy["share_privacy"] == "PRIVATE_OVERLAY":
+        warnings.append({
+            "key": "share_privacy_best_effort",
+            "label": "屏幕共享保护",
+            "message": "PRIVATE_OVERLAY 将在 Desktop 同时对主窗口和浮窗启用系统 content protection；它只降低受支持捕获路径中的意外暴露，不是“不可检测”保证。",
+        })
+
+    capabilities = processing_runtime.get("capabilities") or {}
+    screen_mode = policy["screen_context"]
+    screen_ok = screen_mode == "OFF"
+    if screen_mode == "MANUAL":
+        vision = capabilities.get("vision") or {}
+        screen_ok = bool(
+            capabilities.get("desktop_runtime")
+            and capabilities.get("screen_capture")
+            and capabilities.get("vision_model")
+            and session["processing_mode"] != "OFF"
+            and not (session["processing_mode"] == "LOCAL" and vision.get("remote_possible"))
+        )
+        if not screen_ok:
+            blockers.append({
+                "key": "screen_context_runtime",
+                "label": "屏幕上下文",
+                "message": "MANUAL Screen Context 需要 Electron Desktop + 本机截图 + vision 模型；Processing=LOCAL 时 vision endpoint 也必须是本地地址，OFF 不允许视觉推理。当前环境不能完整证明这条链。",
+            })
+        else:
+            warnings.append({
+                "key": "screen_context_manual",
+                "label": "屏幕上下文",
+                "message": "MANUAL 只在你点击时截取一次屏幕并生成本场 Observation；原图不写入 product.db，也不会自动升级成事实。",
+            })
+    elif screen_mode == "AUTO":
+        screen_ok = False
+        blockers.append({
+            "key": "screen_context_auto",
+            "label": "屏幕上下文",
+            "message": "AUTO Screen Context 尚未开放：持续截图频率、敏感窗口排除与成本/隐私治理未完成。请使用 OFF 或 MANUAL。",
+        })
+
+    human_ok = True
+    if policy["human_assistance"] == "HUMAN_ALLOWED":
+        warnings.append({
+            "key": "human_assistance_explicit",
+            "label": "Human Assistance",
+            "message": "本场允许 Human Coach。教练链接有 TTL/撤销/权限/速率限制；所有 cue 都标为建议，不是事实或证据。公网 relay 未配置时只提供本机/局域网路径。",
         })
 
     share_privacy_runtime = share_privacy_runtime_status(session)
@@ -1477,12 +1558,11 @@ def preflight(session_id: str, *, record_fingerprint: bool = True) -> dict[str, 
             else "MANUAL_ONLY" if ai_behavior["manual_ask"]
             else "DISABLED"
         ), "ok": True},
-        {"key": "human", "label": "Human Assistance", "value": (
-            "HUMAN_ALLOWED · EXPLICIT_LINK" if policy["human_assistance"] == "HUMAN_ALLOWED"
-            else policy["human_assistance"]
-        ), "ok": human_ok},
+        {"key": "human", "label": "Human Assistance", "value": policy["human_assistance"], "ok": human_ok},
         {"key": "share", "label": "屏幕共享保护", "value": (
-            "PRIVATE_OVERLAY · VERIFY_AT_START" if policy["share_privacy"] == "PRIVATE_OVERLAY" else "OFF"
+            "PRIVATE_OVERLAY · DESKTOP_CONTENT_PROTECTION"
+            if policy["share_privacy"] == "PRIVATE_OVERLAY" and share_ok
+            else policy["share_privacy"]
         ), "ok": share_ok},
         {"key": "writeback", "label": "外部写回", "value": policy["external_writeback"], "ok": True},
     ]
@@ -1894,11 +1974,7 @@ def session_context(session_id: str) -> dict[str, Any]:
         "expression_profile": payload.get("expression_profile") or {},
         "resolved_ai_behavior": payload.get("resolved_ai_behavior") or resolved_ai_behavior(_normalize_session_policy(session.get("policy"))),
         "processing_runtime": payload.get("processing_runtime") or {},
-        "screen_runtime": payload.get("screen_runtime") or {},
-        "connector_runtime": payload.get("connector_runtime") or conversation_connectors.resolve_read_permissions(
-            _normalize_session_policy(session.get("policy")).get("connector_permissions") or []
-        ),
-        "share_privacy_runtime": payload.get("share_privacy_runtime") or share_privacy_runtime_status(session),
+        "screen_context_observations": list((session.get("state") or {}).get("screen_context_observations") or [])[-12:],
         "policy": payload.get("policy") or _normalize_session_policy(session.get("policy")),
         "pack_digest": str((pack_row or {}).get("digest") or ""),
     }
@@ -2097,32 +2173,31 @@ def ask(session_id: str, question: str) -> dict[str, Any]:
                 "source_refs": [{"kind": "QUICK_NOTE", "id": str(note.get("id") or ""), "visibility": "PRIVATE"}],
             }))
 
-    # 5) Manual screen observations are source-aware but never confirmed truth.
-    for observation in conversation_screen.list_context(session_id, limit=40):
-        lexical = _text_match_score(question, str(observation.get("text") or ""))
+    # 4) Manual screen observations are current-session context, never truth.
+    screen_observations = list((session.get("state") or {}).get("screen_context_observations") or [])
+    for obs in screen_observations[-12:]:
+        lexical = _text_match_score(question, str(obs.get("description") or ""))
         if lexical:
-            ranked.append((lexical + 2, float(screen.get("created_at") or 0), {
-                "id": screen.get("id") or "",
+            ranked.append((lexical + 2, float(obs.get("created_at") or 0), {
+                "id": str(obs.get("id") or ""),
                 "kind": "SCREEN_CONTEXT",
                 "authority": "OBSERVED_NOT_CONFIRMED",
-                "title": f"屏幕上下文 · {screen.get('region') or 'screen'}",
-                "excerpt": str(screen.get("text") or "")[:500],
+                "title": "本场手动屏幕上下文",
+                "excerpt": str(obs.get("description") or "")[:500],
                 "item_type": "",
                 "state": "",
                 "review_status": "",
                 "source_refs": [{
                     "kind": "SCREEN_CONTEXT",
-                    "id": screen.get("id") or "",
+                    "id": str(obs.get("id") or ""),
                     "session_id": session_id,
-                    "image_hash": screen.get("image_hash") or "",
-                    "vision_model": screen.get("vision_model") or "",
-                    "vision_route": screen.get("vision_route") or "",
-                    "timestamp": screen.get("created_at"),
+                    "content_hash": str(obs.get("image_hash") or ""),
+                    "timestamp": obs.get("created_at"),
                     "visibility": "PRIVATE",
                 }],
             }))
 
-    # 6) The current-session transcript supports catch-up, but remains observation.
+    # 5) The current-session transcript supports catch-up, but remains observation.
     transcript = store.select(
         "conversation_transcript_segment",
         where="session_id = ?",
@@ -2880,6 +2955,129 @@ def _recent_duplicate_guidance(session_id: str, text: str, seconds: float = 90.0
         order="created_at DESC",
         limit=1,
     ))
+
+
+def capture_manual_screen_context(
+    session_id: str,
+    *,
+    region: str = "left_half",
+) -> dict[str, Any]:
+    """Capture one user-triggered screen snapshot and store only its description.
+
+    The raw image is held only for the synchronous vision call and is not
+    written to product.db. The resulting observation is session-scoped and
+    explicitly OBSERVED_NOT_CONFIRMED.
+    """
+    session = require_session(session_id)
+    if session["status"] != "ACTIVE":
+        raise ValueError("Screen Context 只能用于进行中的 Conversation")
+    policy = _normalize_session_policy(session.get("policy"))
+    if policy["screen_context"] != "MANUAL":
+        raise ValueError("本场 Screen Context 不是 MANUAL")
+    runtime = processing_runtime_status(session)
+    caps = runtime.get("capabilities") or {}
+    vision = caps.get("vision") or {}
+    if not (
+        caps.get("desktop_runtime")
+        and caps.get("screen_capture")
+        and caps.get("vision_model")
+        and session["processing_mode"] != "OFF"
+        and not (session["processing_mode"] == "LOCAL" and vision.get("remote_possible"))
+    ):
+        raise ValueError("当前 runtime 不满足本场 MANUAL Screen Context 的截图/vision/processing policy")
+
+    from services.capture.screen_capture import capture_primary_region_data_url
+    from services.llm import get_client_for_model
+    from core.config import get_config
+
+    image_data_url = capture_primary_region_data_url(region)
+    image_hash = hashlib.sha256(image_data_url.encode("utf-8")).hexdigest()
+
+    cfg = get_config()
+    model = next(
+        (
+            m for m in getattr(cfg, "models", []) or []
+            if getattr(m, "supports_vision", False)
+            and bool(getattr(m, "enabled", True))
+            and getattr(m, "api_key", "")
+            and getattr(m, "api_key", "") not in ("", "sk-your-api-key-here")
+        ),
+        None,
+    )
+    if model is None:
+        raise ValueError("未配置可用的 vision 模型")
+
+    prompt = (
+        "你在帮助用户理解一次对话中的当前屏幕。只描述截图中明确可见、与讨论有关的事实、文字、"
+        "表格、图表、界面状态或错误信息；不要推断人物情绪、隐藏意图、身份或屏幕外信息。"
+        "如果内容不清楚就明确说不清楚。输出 3-8 条简体中文要点，不要给行动结论。"
+    )
+    client = get_client_for_model(model)
+    response = client.chat.completions.create(
+        model=model.model,
+        messages=[{
+            "role": "user",
+            "content": [
+                {"type": "text", "text": prompt},
+                {"type": "image_url", "image_url": {"url": image_data_url}},
+            ],
+        }],
+        temperature=0,
+        max_tokens=700,
+        stream=False,
+    )
+    description = (response.choices[0].message.content or "").strip()
+    if not description:
+        raise ValueError("vision 模型没有返回可用的屏幕描述")
+
+    observation = {
+        "id": store.new_id("sc_"),
+        "kind": "SCREEN_CONTEXT",
+        "description": description[:4000],
+        "image_hash": image_hash,
+        "region": str(region or "left_half")[:120],
+        "model": str(getattr(model, "name", "") or getattr(model, "model", ""))[:200],
+        "processing": "LOCAL" if vision.get("local") else "CLOUD",
+        "authority": "OBSERVED_NOT_CONFIRMED",
+        "created_at": store.now(),
+    }
+    state = dict(session.get("state") or {})
+    observations = list(state.get("screen_context_observations") or [])
+    observations.append(observation)
+    state["screen_context_observations"] = observations[-12:]
+    store.update("conversation_session", session_id, {"state": state, "updated_at": store.now()})
+    return observation
+
+
+def human_coach_guidance(
+    session_id: str,
+    *,
+    text: str,
+    coach_session_id: str,
+    voice_url: str = "",
+) -> dict[str, Any]:
+    """Persist a Human Coach cue as advice, never as evidence or truth."""
+    session = require_session(session_id)
+    if session["status"] != "ACTIVE":
+        raise ValueError("Human Coach 只能给进行中的 Conversation 发送建议")
+    policy = _normalize_session_policy(session.get("policy"))
+    if policy["human_assistance"] != "HUMAN_ALLOWED":
+        raise ValueError("本场 Human Assistance 未允许")
+    cleaned = str(text or "").strip()[:1200]
+    if not cleaned and not voice_url:
+        raise ValueError("教练建议不能为空")
+    label = cleaned or "教练发送了一段语音建议"
+    if voice_url:
+        label = f"{label} · voice={voice_url}"
+    return _persist_guidance(
+        session_id,
+        kind=GuidanceKind.HUMAN_COACH.value,
+        action=ExpressionAction.ADD_TALKING_POINT.value,
+        text=label,
+        source_refs=[],
+        status="SHOWN",
+        reason=f"HUMAN_COACH:{coach_session_id}",
+    )
 
 
 def evaluate_guidance(session_id: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -4511,22 +4709,19 @@ def diagnostics() -> dict[str, Any]:
             "capture": "AVAILABLE" if not capture["active"] else "IN_USE",
             "continuity": "AVAILABLE" if spaces > 0 else "LIMITED",
             "review_queue": "NEEDS_ACTION" if pending_items > 0 else "AVAILABLE",
-            "session_pack_context": "AVAILABLE",
-            "retrieval": "AVAILABLE",
-            "state_engine": "AVAILABLE",
-            "guidance_arbiter": "AVAILABLE",
-            "export_delete_integrity": "AVAILABLE",
-            "processing_policy": "AVAILABLE",
-            "speaker_diarization": "LIMITED_CHANNEL_ONLY",
-            "external_connectors": (
-                "AVAILABLE"
-                if conversation_connectors.diagnostics()["available_capabilities"]
-                else "NOT_CONFIGURED"
+            "external_connectors": "NOT_CONFIGURED",
+            "conversation_share_privacy": (
+                "AVAILABLE_DESKTOP"
+                if os.environ.get("CHENGZHU_DESKTOP_RUNTIME") == "1"
+                else "BLOCKED_NON_DESKTOP"
             ),
-            "conversation_screen_context": "MANUAL_AND_EXPLICIT_AUTO_RUNTIME_AVAILABLE",
-            "conversation_share_privacy": "DESKTOP_RUNTIME_AVAILABLE_VERIFY_AT_START",
-            "conversation_human_coach": "RUNTIME_CANDIDATE_EXPLICIT_SESSION_LINK",
-            "external_writeback_execution": "CONNECTOR_RUNTIME_AVAILABLE" if connector_connected else "DRAFT_ONLY_NO_CONNECTED_PROVIDER",
+            "conversation_screen_context": (
+                "MANUAL_AVAILABLE_DESKTOP_WITH_VISION"
+                if os.environ.get("CHENGZHU_DESKTOP_RUNTIME") == "1" and _has_vision_runtime()
+                else "BLOCKED_CAPABILITY_MISSING"
+            ),
+            "conversation_human_coach": "AVAILABLE_LOCAL_AND_LAN",
+            "external_writeback_execution": "DRAFT_ONLY_NO_CONNECTOR_EXECUTION",
         },
         "evidence": {
             "engineering": "SYNTHETIC_AND_LOCAL_RUNTIME",

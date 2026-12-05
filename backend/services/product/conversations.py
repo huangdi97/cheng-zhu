@@ -16,8 +16,7 @@ import json
 import re
 from typing import Any, Optional
 
-from services import build_provenance as runtime_build_provenance
-from services.product import conversation_connectors, conversation_integrations, conversation_screen, materials
+from services.product import conversation_screen, materials
 from services.product.future_profile import (
     AssistanceMode,
     ConversationItemState,
@@ -1201,7 +1200,6 @@ def _preflight_context_fingerprint(
     policy: dict[str, Any],
     processing_runtime: dict[str, Any],
     screen_runtime: dict[str, Any],
-    connector_runtime: dict[str, Any],
 ) -> str:
     """Hash every mutable input that can materially change the eventual Pack.
 
@@ -1292,7 +1290,6 @@ def _preflight_context_fingerprint(
         },
         "processing_runtime": processing_runtime,
         "screen_runtime": screen_runtime,
-        "connector_runtime": connector_runtime,
     }
     raw = json.dumps(snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
@@ -1325,6 +1322,27 @@ def preflight(session_id: str, *, record_fingerprint: bool = True) -> dict[str, 
             "label": "屏幕上下文",
             "message": message,
         })
+
+    connector_ok = not bool(policy.get("connector_permissions"))
+    if not connector_ok:
+        blockers.append({
+            "key": "connector_runtime",
+            "label": "连接器权限",
+            "message": "Conversation read-only connector runtime 尚未接线；当前不能把非空 connector permission 伪装成已生效。",
+        })
+
+    share_ok = policy["share_privacy"] == "OFF"
+    if not share_ok:
+        blockers.append({
+            "key": "share_privacy_runtime",
+            "label": "屏幕共享保护",
+            "message": "现有 Private Overlay 仍属于 Interview Live 路径；Conversation 还没有独立 runtime 证明，因此当前必须保持 OFF。",
+        })
+
+    screen_ok = (
+        policy["screen_context"] == "OFF"
+        or (policy["screen_context"] == "MANUAL" and not screen_runtime["blockers"])
+    )
 
     connector_runtime = conversation_integrations.resolve_session_permissions(
         list(policy.get("connector_permissions") or [])
@@ -1412,7 +1430,7 @@ def preflight(session_id: str, *, record_fingerprint: bool = True) -> dict[str, 
         })
 
     context_fingerprint = _preflight_context_fingerprint(
-        session, space, pack_inputs, policy, processing_runtime, screen_runtime, connector_runtime
+        session, space, pack_inputs, policy, processing_runtime, screen_runtime
     )
     if record_fingerprint and session["status"] == "UPCOMING":
         state = dict(session.get("state") or {})
@@ -1463,7 +1481,7 @@ def preflight(session_id: str, *, record_fingerprint: bool = True) -> dict[str, 
         {"key": "participant_transparency", "label": "参与者透明告知（用户计划）", "value": policy["participant_transparency_plan"], "ok": participant_transparency_ok},
         {"key": "screen", "label": "屏幕上下文", "value": (
             f"{policy['screen_context']} · {screen_runtime['route']}"
-            if policy["screen_context"] in {"MANUAL", "AUTO"}
+            if policy["screen_context"] == "MANUAL"
             else policy["screen_context"]
         ), "ok": screen_ok},
         {"key": "ai", "label": "AI Assistance", "value": policy["ai_assistance"], "ok": ai_ok},
@@ -1492,8 +1510,6 @@ def preflight(session_id: str, *, record_fingerprint: bool = True) -> dict[str, 
         "resolved_ai_behavior": ai_behavior,
         "processing_runtime": processing_runtime,
         "screen_runtime": screen_runtime,
-        "connector_runtime": connector_runtime,
-        "share_privacy_runtime": share_privacy_runtime,
         "pack_preview": {
             "goal_ids": list(session.get("goal_ids") or []),
             "selected_source_ids": list(space.get("selected_source_ids") or []),
@@ -1540,8 +1556,6 @@ def preflight(session_id: str, *, record_fingerprint: bool = True) -> dict[str, 
             "resolved_ai_behavior": ai_behavior,
             "processing_runtime": processing_runtime,
             "screen_runtime": screen_runtime,
-            "connector_runtime": connector_runtime,
-            "share_privacy_runtime": share_privacy_runtime,
             "policy": {
                 **policy,
                 "capture_mode": session["capture_mode"],
@@ -1627,19 +1641,6 @@ def freeze_pack(
         "resolved_ai_behavior": resolved_ai_behavior(_normalize_session_policy(session.get("policy"))),
         "processing_runtime": processing_runtime_status(session),
         "screen_runtime": conversation_screen.vision_runtime_status(session),
-        "connector_runtime": (
-            dict(connector_runtime)
-            if isinstance(connector_runtime, dict)
-            else conversation_integrations.resolve_session_permissions(
-                list(_normalize_session_policy(session.get("policy")).get("connector_permissions") or [])
-            )
-        ),
-        "share_privacy_runtime": (
-            dict(share_privacy_runtime)
-            if isinstance(share_privacy_runtime, dict)
-            else share_privacy_runtime_status(session)
-        ),
-        "runtime_provenance": dict(session.get("runtime_provenance") or {}),
         "policy": {
             **_normalize_session_policy(session.get("policy")),
             "capture_mode": session["capture_mode"],
@@ -1864,11 +1865,6 @@ def session_context(session_id: str) -> dict[str, Any]:
         "resolved_ai_behavior": payload.get("resolved_ai_behavior") or resolved_ai_behavior(_normalize_session_policy(session.get("policy"))),
         "processing_runtime": payload.get("processing_runtime") or {},
         "screen_runtime": payload.get("screen_runtime") or {},
-        "connector_runtime": payload.get("connector_runtime") or conversation_integrations.resolve_session_permissions(
-            list(_normalize_session_policy(session.get("policy")).get("connector_permissions") or [])
-        ),
-        "share_privacy_runtime": payload.get("share_privacy_runtime") or share_privacy_runtime_status(session),
-        "runtime_provenance": payload.get("runtime_provenance") or session.get("runtime_provenance") or {},
         "policy": payload.get("policy") or _normalize_session_policy(session.get("policy")),
         "pack_digest": str((pack_row or {}).get("digest") or ""),
     }
@@ -1888,43 +1884,6 @@ def capture_screen_context(session_id: str, *, region: str = "configured") -> di
         region=region,
         frozen_runtime=frozen_runtime,
     )
-
-
-def screen_auto_status(session_id: str) -> dict[str, Any]:
-    require_session(session_id)
-    return conversation_screen.auto_status(session_id)
-
-
-def start_auto_screen_context(
-    session_id: str,
-    *,
-    interval_seconds: int = 30,
-    region: str = "configured",
-) -> dict[str, Any]:
-    session = require_session(session_id)
-    payload = _frozen_pack_payload(session)
-    frozen_runtime = dict(payload.get("screen_runtime") or {})
-    return conversation_screen.start_auto(
-        session,
-        interval_seconds=interval_seconds,
-        region=region,
-        frozen_runtime=frozen_runtime,
-    )
-
-
-def pause_auto_screen_context(session_id: str) -> dict[str, Any]:
-    require_session(session_id)
-    return conversation_screen.pause_auto(session_id)
-
-
-def resume_auto_screen_context(session_id: str) -> dict[str, Any]:
-    require_session(session_id)
-    return conversation_screen.resume_auto(session_id)
-
-
-def stop_auto_screen_context(session_id: str) -> dict[str, Any]:
-    require_session(session_id)
-    return conversation_screen.stop_auto(session_id)
 
 
 def _query_tokens(text: str) -> set[str]:
@@ -2107,32 +2066,34 @@ def ask(session_id: str, question: str) -> dict[str, Any]:
                 "source_refs": [{"kind": "QUICK_NOTE", "id": str(note.get("id") or ""), "visibility": "PRIVATE"}],
             }))
 
-    # 5) Manual screen observations are source-aware but never confirmed truth.
-    for observation in conversation_screen.list_context(session_id, limit=40):
-        lexical = _text_match_score(question, str(observation.get("text") or ""))
+    # 4) Manual Screen Context is a current-session observation. The raw image
+    # is never persisted; only extracted text + image hash/model provenance is
+    # queryable, and it never becomes confirmed truth by itself.
+    for screen in conversation_screen.list_context(session_id, 40):
+        lexical = _text_match_score(question, str(screen.get("text") or ""))
         if lexical:
-            ranked.append((lexical + 2, float(observation.get("created_at") or 0), {
-                "id": observation.get("id") or "",
+            ranked.append((lexical + 2, float(screen.get("created_at") or 0), {
+                "id": screen.get("id") or "",
                 "kind": "SCREEN_CONTEXT",
                 "authority": "OBSERVED_NOT_CONFIRMED",
-                "title": "本场屏幕观察",
-                "excerpt": str(observation.get("text") or "")[:500],
+                "title": f"屏幕上下文 · {screen.get('region') or 'screen'}",
+                "excerpt": str(screen.get("text") or "")[:500],
                 "item_type": "",
                 "state": "",
                 "review_status": "",
                 "source_refs": [{
                     "kind": "SCREEN_CONTEXT",
-                    "id": observation.get("id") or "",
+                    "id": screen.get("id") or "",
                     "session_id": session_id,
-                    "timestamp": observation.get("created_at"),
-                    "image_hash": observation.get("image_hash") or "",
-                    "vision_model": observation.get("vision_model") or "",
-                    "vision_route": observation.get("vision_route") or "",
+                    "image_hash": screen.get("image_hash") or "",
+                    "vision_model": screen.get("vision_model") or "",
+                    "vision_route": screen.get("vision_route") or "",
+                    "timestamp": screen.get("created_at"),
                     "visibility": "PRIVATE",
                 }],
             }))
 
-    # 6) The current-session transcript supports catch-up, but remains observation.
+    # 5) The current-session transcript supports catch-up, but remains observation.
     transcript = store.select(
         "conversation_transcript_segment",
         where="session_id = ?",
@@ -2165,7 +2126,7 @@ def ask(session_id: str, question: str) -> dict[str, Any]:
     matches = [match for _, _, match in ranked[:6]]
     if not matches:
         return {
-            "answer": "没有在本场冻结来源、外部快照、已确认历史、屏幕观察或当前转写中找到足够直接的可追溯内容。",
+            "answer": "没有在本场冻结来源、已确认历史、屏幕观察或当前转写中找到足够直接的可追溯内容。",
             "matches": [],
             "grounded": False,
             "truth_confirmed": False,
@@ -2177,7 +2138,7 @@ def ask(session_id: str, question: str) -> dict[str, Any]:
         "PERSONAL_EVIDENCE": "本场个人证据",
         "REFERENCE_SOURCE": "本场参考来源",
         "USER_NOTE_NOT_EVIDENCE": "本场 Quick Note",
-        "OBSERVED_NOT_CONFIRMED": "本场转写观察",
+        "OBSERVED_NOT_CONFIRMED": "本场观察",
     }.get(top["authority"], "可追溯来源")
     answer = f"{prefix}：{top['title']}"
     if top.get("excerpt") and top["excerpt"] != top["title"]:
@@ -4066,12 +4027,36 @@ def retention_preview(space_id: str, now: Optional[float] = None) -> dict[str, A
     space = require_space(space_id)
     policy = dict(space.get("retention_policy") or RETENTION_PRESETS["STANDARD"])
     now_value = float(now if now is not None else store.now())
-    candidates = _retention_candidates(space_id, policy, now_value)
-    counts = {key: len(rows) for key, rows in candidates.items()}
+    transcript_days = int(policy.get("transcript_days", 30) or 0)
+    guidance_days = int(policy.get("guidance_days", 30) or 0)
+    draft_days = int(policy.get("draft_days", 30) or 0)
+    transcript_count = int(store.scalar(
+        "SELECT COUNT(*) FROM conversation_transcript_segment WHERE space_id = ? AND created_at <= ?",
+        (space_id, _retention_cutoff(transcript_days, now_value)),
+    ) or 0)
+    screen_context_count = int(store.scalar(
+        "SELECT COUNT(*) FROM conversation_screen_context WHERE space_id = ? AND created_at <= ?",
+        (space_id, _retention_cutoff(transcript_days, now_value)),
+    ) or 0)
+    guidance_count = int(store.scalar(
+        "SELECT COUNT(*) FROM conversation_guidance_event g "
+        "JOIN conversation_session s ON s.id = g.session_id "
+        "WHERE s.space_id = ? AND g.created_at <= ?",
+        (space_id, _retention_cutoff(guidance_days, now_value)),
+    ) or 0)
+    draft_count = int(store.scalar(
+        "SELECT COUNT(*) FROM conversation_draft_action WHERE space_id = ? AND created_at <= ?",
+        (space_id, _retention_cutoff(draft_days, now_value)),
+    ) or 0)
     return {
         "space_id": space_id,
         "policy": policy,
-        "would_delete": counts,
+        "would_delete": {
+            "transcript_segments": transcript_count,
+            "screen_context_observations": screen_context_count,
+            "guidance_events": guidance_count,
+            "draft_actions": draft_count,
+        },
         "kept": {
             "confirmed_items": "KEEP",
             "session_packs": "KEEP",
@@ -4081,10 +4066,7 @@ def retention_preview(space_id: str, now: Optional[float] = None) -> dict[str, A
             "drafts_with_external_execution_audit": "KEEP",
             "session_level_human_feedback": "KEEP_UNTIL_SESSION_OR_SPACE_DELETE",
         },
-        "dependent_cleanup": {
-            "guidance_or_silence_feedback": "DELETE_WITH_TARGET_GUIDANCE",
-        },
-        "destructive": any(counts.values()),
+        "destructive": any((transcript_count, screen_context_count, guidance_count, draft_count)),
     }
 
 
@@ -4093,22 +4075,41 @@ def apply_retention(space_id: str, *, confirm: bool = False) -> dict[str, Any]:
     if preview["destructive"] and not confirm:
         raise ValueError("Retention 会删除本地数据；请先预览并明确确认")
     policy = preview["policy"]
-    candidates = _retention_candidates(space_id, policy, store.now())
-    deleted = {key: 0 for key in candidates}
+    now_value = store.now()
+    deleted = {"transcript_segments": 0, "screen_context_observations": 0, "guidance_events": 0, "draft_actions": 0}
 
-    table_by_category = {
-        "transcript_segments": "conversation_transcript_segment",
-        "orphan_human_feedback": "conversation_human_feedback",
-        "dependent_human_feedback": "conversation_human_feedback",
-        "guidance_events": "conversation_guidance_event",
-        "draft_actions": "conversation_draft_action",
-        "screen_context_observations": "conversation_screen_context",
-        "connector_snapshots": "conversation_connector_snapshot",
-    }
-    for category, rows in candidates.items():
-        table = table_by_category[category]
-        for row in rows:
-            deleted[category] += int(store.delete(table, row["id"]))
+    transcript_cutoff = _retention_cutoff(int(policy.get("transcript_days", 30) or 0), now_value)
+    for row in store.select(
+        "conversation_transcript_segment",
+        where="space_id = ? AND created_at <= ?",
+        params=(space_id, transcript_cutoff),
+    ):
+        deleted["transcript_segments"] += int(store.delete("conversation_transcript_segment", row["id"]))
+
+    for row in store.select(
+        "conversation_screen_context",
+        where="space_id = ? AND created_at <= ?",
+        params=(space_id, transcript_cutoff),
+    ):
+        deleted["screen_context_observations"] += int(store.delete("conversation_screen_context", row["id"]))
+
+    guidance_cutoff = _retention_cutoff(int(policy.get("guidance_days", 30) or 0), now_value)
+    guidance_rows = store.rows(
+        "SELECT g.* FROM conversation_guidance_event g "
+        "JOIN conversation_session s ON s.id = g.session_id "
+        "WHERE s.space_id = ? AND g.created_at <= ?",
+        (space_id, guidance_cutoff),
+    )
+    for row in guidance_rows:
+        deleted["guidance_events"] += int(store.delete("conversation_guidance_event", row["id"]))
+
+    draft_cutoff = _retention_cutoff(int(policy.get("draft_days", 30) or 0), now_value)
+    for row in store.select(
+        "conversation_draft_action",
+        where="space_id = ? AND created_at <= ?",
+        params=(space_id, draft_cutoff),
+    ):
+        deleted["draft_actions"] += int(store.delete("conversation_draft_action", row["id"]))
     return {"space_id": space_id, "deleted": deleted, "policy": policy}
 
 def delete_session(session_id: str, *, confirmed_policy: str = "BLOCK") -> dict[str, Any]:
@@ -4391,28 +4392,6 @@ def diagnostics() -> dict[str, Any]:
     active_sessions = int(store.scalar("SELECT COUNT(*) FROM conversation_session WHERE status = 'ACTIVE'") or 0)
     ended_sessions = int(store.scalar("SELECT COUNT(*) FROM conversation_session WHERE status = 'ENDED'") or 0)
     transcripts = int(store.scalar("SELECT COUNT(*) FROM conversation_transcript_segment") or 0)
-    transcript_eval_rows = store.rows(
-        "SELECT analysis_json FROM conversation_transcript_segment "
-        "WHERE is_final = 1 AND UPPER(channel) != 'SELF_MIC' ORDER BY created_at ASC"
-    )
-    direct_question_prediction_available = 0
-    direct_question_prediction_ineligible = 0
-    direct_question_prediction_unavailable = 0
-    for transcript_row in transcript_eval_rows:
-        analysis = transcript_row.get("analysis")
-        direct = analysis.get("direct_question") if isinstance(analysis, dict) else None
-        versioned = (
-            isinstance(direct, dict)
-            and isinstance(direct.get("eligible"), bool)
-            and isinstance(direct.get("predicted"), bool)
-            and bool(str(direct.get("detector_version") or "").strip())
-        )
-        if not versioned:
-            direct_question_prediction_unavailable += 1
-        elif direct.get("eligible") is True:
-            direct_question_prediction_available += 1
-        else:
-            direct_question_prediction_ineligible += 1
     screen_observations = int(store.scalar("SELECT COUNT(*) FROM conversation_screen_context") or 0)
     confirmed_items = int(store.scalar(
         "SELECT COUNT(*) FROM conversation_item WHERE review_status IN ('USER_CONFIRMED','USER_EDITED','SOURCE_CONFIRMED')"
@@ -4558,7 +4537,7 @@ def diagnostics() -> dict[str, Any]:
             "processing_policy": "AVAILABLE",
             "speaker_diarization": "LIMITED_CHANNEL_ONLY",
             "external_connectors": "NOT_CONFIGURED",
-            "conversation_screen_context": "MANUAL_AND_EXPLICIT_AUTO_RUNTIME_AVAILABLE",
+            "conversation_screen_context": "MANUAL_AVAILABLE_AUTO_BLOCKED",
             "conversation_human_coach": "BLOCKED_NOT_WIRED",
             "external_writeback_execution": "DRAFT_ONLY_NO_CONNECTOR_EXECUTION",
         },
@@ -4574,12 +4553,6 @@ def diagnostics() -> dict[str, Any]:
             "emotion_sentiment_profiling": "OFF",
             "hidden_intent_claims": "OFF",
             "screen_raw_image_persistence": "OFF",
-            "share_privacy_default": "OFF",
-            "share_privacy_runtime": "ELECTRON_CONTENT_PROTECTION_BEST_EFFORT",
-            "share_privacy_undetectability_claim": "NEVER",
-            "human_coach_default": "OFF_EXPLICIT_START_ONLY",
-            "human_coach_truth_authority": "ADVICE_ONLY_NOT_EVIDENCE",
-            "human_coach_public_relay": "BLOCKED_UNLESS_CONFIGURED",
         },
         "connectors": conversation_connectors.diagnostics(),
         "integrations": integration,
@@ -4643,9 +4616,7 @@ def export_space(space_id: str) -> dict[str, Any]:
         "export_manifest": {
             "categories": [
                 "transcript", "screen_context_observations", "notes", "confirmed_items", "unconfirmed_candidates",
-                "guidance", "source_manifest", "connector_snapshots", "connector_connections",
-                "external_execution_audit", "open_threads", "draft_actions", "session_packs",
-                "provenance_tombstones", "human_feedback",
+                "guidance", "source_manifest", "open_threads", "draft_actions", "session_packs", "provenance_tombstones",
             ],
             "privacy": "LOCAL_EXPORT",
             "contains_external_secrets": False,

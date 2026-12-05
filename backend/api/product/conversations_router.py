@@ -467,45 +467,6 @@ def capture_screen_context(session_id: str, body: ScreenContextCapture):
         return conversations.capture_screen_context(session_id, region=body.region)
 
 
-class ScreenContextAutoStart(BaseModel):
-    interval_seconds: int = Field(default=30, ge=10, le=300)
-    region: str = Field(default="configured", max_length=40)
-
-
-@router.get("/sessions/{session_id}/screen-context/auto")
-def screen_context_auto_status(session_id: str):
-    with domain_errors():
-        return conversations.screen_auto_status(session_id)
-
-
-@router.post("/sessions/{session_id}/screen-context/auto/start")
-def screen_context_auto_start(session_id: str, body: ScreenContextAutoStart):
-    with domain_errors():
-        return conversations.start_auto_screen_context(
-            session_id,
-            interval_seconds=body.interval_seconds,
-            region=body.region,
-        )
-
-
-@router.post("/sessions/{session_id}/screen-context/auto/pause")
-def screen_context_auto_pause(session_id: str):
-    with domain_errors():
-        return conversations.pause_auto_screen_context(session_id)
-
-
-@router.post("/sessions/{session_id}/screen-context/auto/resume")
-def screen_context_auto_resume(session_id: str):
-    with domain_errors():
-        return conversations.resume_auto_screen_context(session_id)
-
-
-@router.post("/sessions/{session_id}/screen-context/auto/stop")
-def screen_context_auto_stop(session_id: str):
-    with domain_errors():
-        return conversations.stop_auto_screen_context(session_id)
-
-
 class CaptureStart(BaseModel):
     device_id: int
     candidate_mic_device_id: Optional[int] = None

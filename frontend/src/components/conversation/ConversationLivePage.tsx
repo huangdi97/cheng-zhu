@@ -1,10 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Camera, Mic, PauseCircle, Pin, Play, Square, Volume2 } from 'lucide-react'
 import { api } from '@/lib/api'
 import { conversationApi } from '@/lib/conversationApi'
-import { activateConversationSharePrivacy, inspectConversationSharePrivacy, restoreConversationSharePrivacy, type ConversationSharePrivacyRuntime } from '@/lib/conversationSharePrivacy'
-import { captureViewState, createLivePollGate, latestVisibleGuidance } from './liveViewState'
-import type { AssistanceMode, ConversationAskResult, ConversationCaptureStatus, ConversationContinue, ConversationExpressionPlan, ConversationGuidance, ConversationItemType, ConversationScreenAutoStatus, ConversationScreenContext, ConversationTranscriptSegment } from '@/lib/conversationContracts'
+import type { AssistanceMode, ConversationAskResult, ConversationCaptureStatus, ConversationContinue, ConversationGuidance, ConversationItemType, ConversationScreenContext, ConversationTranscriptSegment } from '@/lib/conversationContracts'
 import { navigate, paths } from '@/lib/router'
 import { ErrorState, Field, Loading, Page, PageHeader, PrimaryButton, SecondaryButton, StatusBadge, inputCls, useAsync } from '@/components/os/ui'
 import CoachPanel from '@/components/coach/CoachPanel'
@@ -53,10 +51,6 @@ export default function ConversationLivePage({ sessionId }: { sessionId: string 
   const [screenRegion, setScreenRegion] = useState<'configured' | 'full' | 'left_half' | 'right_half' | 'top_half' | 'bottom_half'>('configured')
   const [screenBusy, setScreenBusy] = useState(false)
   const [screenObservations, setScreenObservations] = useState<ConversationScreenContext[]>([])
-  const [screenAuto, setScreenAuto] = useState<ConversationScreenAutoStatus | null>(null)
-  const [screenAutoStatusError, setScreenAutoStatusError] = useState(true)
-  const [screenAutoInterval, setScreenAutoInterval] = useState('30')
-  const capturePollGate = useRef(createLivePollGate()).current
 
   useEffect(() => {
     if (session.data?.assistance_mode) setMode(session.data.assistance_mode)
@@ -123,15 +117,19 @@ export default function ConversationLivePage({ sessionId }: { sessionId: string 
 
   useEffect(() => {
     let alive = true
-    const mode = liveContext.data?.screen_runtime?.mode
-    if (mode !== 'MANUAL' && mode !== 'AUTO') {
+    if (liveContext.data?.screen_runtime?.mode !== 'MANUAL') {
       setScreenObservations([])
-      setScreenAuto(null)
-      setScreenAutoStatusError(false)
       return () => { alive = false }
     }
+    conversationApi.screenContext(sessionId, 12)
+      .then((payload) => { if (alive) setScreenObservations(payload.items) })
+      .catch(() => {})
+    return () => { alive = false }
+  }, [sessionId, liveContext.data?.screen_runtime?.mode])
 
-    const refreshObservations = async () => {
+  useEffect(() => {
+    let alive = true
+    const poll = async () => {
       try {
         const payload = await conversationApi.screenContext(sessionId, 12)
         if (alive) setScreenObservations(payload.items)
@@ -309,34 +307,6 @@ export default function ConversationLivePage({ sessionId }: { sessionId: string 
       const saved = await conversationApi.captureScreenContext(sessionId, screenRegion)
       setScreenObservations((current) => [saved, ...current.filter((item) => item.id !== saved.id)].slice(0, 12))
     } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
-    finally { setScreenBusy(false) }
-  }
-
-  const startAutoScreen = async () => {
-    setScreenBusy(true); setError('')
-    try {
-      setScreenAuto(await conversationApi.screenAutoStart(sessionId, Number(screenAutoInterval), screenRegion))
-      setScreenAutoStatusError(false)
-    } catch (e) { setScreenAutoStatusError(true); setError(e instanceof Error ? e.message : String(e)) }
-    finally { setScreenBusy(false) }
-  }
-
-  const toggleAutoScreenPause = async () => {
-    setScreenBusy(true); setError('')
-    try {
-      const next = screenAuto?.paused
-        ? await conversationApi.screenAutoResume(sessionId)
-        : await conversationApi.screenAutoPause(sessionId)
-      setScreenAuto(next)
-      setScreenAutoStatusError(false)
-    } catch (e) { setScreenAutoStatusError(true); setError(e instanceof Error ? e.message : String(e)) }
-    finally { setScreenBusy(false) }
-  }
-
-  const stopAutoScreen = async () => {
-    setScreenBusy(true); setError('')
-    try { setScreenAuto(await conversationApi.screenAutoStop(sessionId)); setScreenAutoStatusError(false) }
-    catch (e) { setScreenAutoStatusError(true); setError(e instanceof Error ? e.message : String(e)) }
     finally { setScreenBusy(false) }
   }
 
@@ -551,74 +521,39 @@ export default function ConversationLivePage({ sessionId }: { sessionId: string 
                 <span>Frozen external snapshots · {liveContext.data.connector_snapshots?.length ?? 0}</span>
                 <span>Inference · {liveContext.data.processing_runtime.data_path?.inference ?? '—'}</span>
                 <span>Retention · {liveContext.data.processing_runtime.data_path?.retention ?? '—'}</span>
-                <span>Reviewed draft · {liveContext.data.processing_runtime.data_path?.writeback ?? '—'}</span>
-                <span>External execution · {liveContext.data.processing_runtime.data_path?.external_execution ?? '—'}</span>
-                <span>Screen · {liveContext.data.screen_runtime?.mode === 'MANUAL' ? `${liveContext.data.screen_runtime.route ?? '—'} / ${liveContext.data.screen_runtime.model_id || liveContext.data.screen_runtime.model_name || 'vision'}` : liveContext.data.screen_runtime?.mode ?? 'OFF'}</span>
-                <span>Raw screen image · {liveContext.data.screen_runtime?.raw_image_persisted ? 'PERSISTED' : 'NOT STORED'}</span>
+                <span>Write-back · {liveContext.data.processing_runtime.data_path?.writeback ?? '—'}</span>
+                <span>Screen · {liveContext.data.screen_runtime?.mode ?? 'OFF'} / {liveContext.data.screen_runtime?.route ?? '—'}</span>
               </div>
             </div>
           </div> : null}
-
-          {s.policy?.human_assistance === 'HUMAN_ALLOWED'
-            ? <CoachPanel sessionKind="conversation" targetSessionId={sessionId} />
-            : null}
 
           {liveContext.data?.screen_runtime?.mode === 'MANUAL' ? <div className="rounded-2xl border border-bg-tertiary p-4" data-testid="conversation-screen-context">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <div className="flex items-center gap-2"><Camera className="h-4 w-4 text-accent-blue" /><h2 className="text-sm font-semibold text-text-primary">Manual Screen Context</h2></div>
-                <p className="mt-1 text-[11px] text-text-muted">只在你主动点击时抓取一次；原图不保存。仅保留提取文本、image hash 与视觉模型/route provenance。</p>
+                <h2 className="text-sm font-semibold text-text-primary">Screen Context · Manual</h2>
+                <p className="mt-1 text-[11px] text-text-muted">只在你点击时抓取一次本机屏幕区域。原图不保存；只保留提取文本、image hash、vision route/model provenance。</p>
               </div>
-              <StatusBadge tone={liveContext.data.screen_runtime.route === 'LOCAL' ? 'ok' : 'warn'}>{liveContext.data.screen_runtime.route ?? 'UNAVAILABLE'}</StatusBadge>
+              <StatusBadge tone={liveContext.data.screen_runtime.available ? 'ok' : 'warn'}>{liveContext.data.screen_runtime.route ?? '—'}</StatusBadge>
             </div>
             <div className="mt-3 grid gap-2 sm:grid-cols-[1fr_auto]">
-              <select className={inputCls} value={screenRegion} onChange={(e) => setScreenRegion(e.target.value as typeof screenRegion)} aria-label="屏幕区域">
-                <option value="configured">使用设置中的区域</option><option value="full">全屏</option><option value="left_half">左半屏</option><option value="right_half">右半屏</option><option value="top_half">上半屏</option><option value="bottom_half">下半屏</option>
+              <select aria-label="Screen Context 区域" className={inputCls} value={screenRegion} onChange={(e) => setScreenRegion(e.target.value as typeof screenRegion)}>
+                <option value="configured">沿用设置区域</option>
+                <option value="full">全屏</option>
+                <option value="left_half">左半屏</option>
+                <option value="right_half">右半屏</option>
+                <option value="top_half">上半屏</option>
+                <option value="bottom_half">下半屏</option>
               </select>
-              <SecondaryButton disabled={screenBusy || s.status !== 'ACTIVE'} onClick={captureScreen} icon={<Camera className="h-3.5 w-3.5" />}>{screenBusy ? '提取中…' : '抓取一次'}</SecondaryButton>
+              <SecondaryButton disabled={screenBusy || !liveContext.data.screen_runtime.available} onClick={captureScreen} icon={<Camera className="h-3.5 w-3.5" />}>{screenBusy ? '提取中…' : '抓取一次'}</SecondaryButton>
             </div>
-            <div className="mt-2 text-[10px] text-text-muted">Model · {liveContext.data.screen_runtime.model_id || liveContext.data.screen_runtime.model_name || '—'} · fingerprint {liveContext.data.screen_runtime.fingerprint ? liveContext.data.screen_runtime.fingerprint.slice(0, 10) : '—'} · raw image NOT STORED</div>
-            {screenObservations.length ? <div className="mt-3 space-y-2">{screenObservations.map((item) => <div key={item.id} className="rounded-xl bg-bg-secondary/40 px-3 py-2">
-              <div className="flex flex-wrap items-center gap-2"><StatusBadge tone="muted">OBSERVED_NOT_CONFIRMED</StatusBadge><span className="text-[10px] text-text-muted">{item.vision_route} · {item.vision_model} · {item.region}</span></div>
-              <p className="mt-1 text-xs leading-relaxed text-text-primary">{item.text}</p>
-            </div>)}</div> : <p className="mt-3 text-[11px] text-text-muted">本场还没有屏幕观察。截图提取结果不会自动升级成 Decision / Commitment。</p>}
-          </div> : null}
-
-
-          {liveContext.data?.screen_runtime?.mode === 'AUTO' ? <div className="rounded-2xl border border-bg-tertiary p-4" data-testid="conversation-screen-context-auto">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <div className="flex items-center gap-2"><Camera className="h-4 w-4 text-accent-blue" /><h2 className="text-sm font-semibold text-text-primary">Auto Screen Context</h2></div>
-                <p className="mt-1 text-[11px] text-text-muted">AUTO 只表示本场允许自动屏幕上下文；不会随会话自动启动。你必须在这里再次显式开始，且可以随时 Off the record。原图永不持久化。</p>
+            {liveContext.data.screen_runtime.blockers?.length ? <p className="mt-2 text-[11px] text-status-risk">{liveContext.data.screen_runtime.blockers[0]}</p> : null}
+            {screenObservations.length ? <div className="mt-3 max-h-56 space-y-2 overflow-y-auto">{screenObservations.map((item) => (
+              <div key={item.id} className="rounded-xl bg-bg-secondary/45 px-3 py-2">
+                <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-text-muted"><StatusBadge tone="muted">OBSERVED_NOT_CONFIRMED</StatusBadge><span>{item.region}</span><span>·</span><span>{item.vision_route}</span><span>·</span><span>{item.vision_model || 'vision'}</span></div>
+                <p className="mt-1 line-clamp-5 text-xs leading-relaxed text-text-primary">{item.text}</p>
+                <p className="mt-1 font-mono text-[9px] text-text-muted">image sha256 · {item.image_hash.slice(0, 12)}… · raw image NOT STORED</p>
               </div>
-              <StatusBadge tone={screenAutoStatusError ? 'warn' : screenAuto?.active ? (screenAuto.paused ? 'warn' : 'ok') : screenAuto?.last_error ? 'warn' : 'muted'}>
-                {screenAutoStatusError ? 'UNKNOWN' : screenAuto?.active ? (screenAuto.paused ? 'OFF THE RECORD' : 'ACTIVE') : screenAuto?.last_error ? 'AUTO STOPPED' : 'NOT STARTED'}
-              </StatusBadge>
-            </div>
-            <div className="mt-3 grid gap-2 sm:grid-cols-2">
-              <select className={inputCls} value={screenRegion} onChange={(e) => setScreenRegion(e.target.value as typeof screenRegion)} aria-label="自动屏幕区域" disabled={Boolean(screenAuto?.active)}>
-                <option value="configured">使用设置中的区域</option><option value="full">全屏</option><option value="left_half">左半屏</option><option value="right_half">右半屏</option><option value="top_half">上半屏</option><option value="bottom_half">下半屏</option>
-              </select>
-              <select className={inputCls} value={screenAutoInterval} onChange={(e) => setScreenAutoInterval(e.target.value)} aria-label="自动屏幕间隔" disabled={Boolean(screenAuto?.active)}>
-                <option value="15">每 15 秒</option><option value="30">每 30 秒</option><option value="60">每 60 秒</option>
-              </select>
-            </div>
-            <div className="mt-3 flex flex-wrap gap-2">
-              {!screenAuto?.active && !screenAutoStatusError ? <PrimaryButton disabled={screenBusy || s.status !== 'ACTIVE'} onClick={startAutoScreen} icon={<Camera className="h-3.5 w-3.5" />}>{screenBusy ? '启动中…' : '开始自动屏幕上下文'}</PrimaryButton> : null}
-              {screenAuto?.active && !screenAutoStatusError ? <SecondaryButton disabled={screenBusy} onClick={toggleAutoScreenPause}>{screenAuto.paused ? '恢复自动观察' : 'Off the record'}</SecondaryButton> : null}
-              {screenAuto?.active ? <SecondaryButton disabled={screenBusy} onClick={stopAutoScreen}>停止 AUTO</SecondaryButton> : null}
-              {screenAutoStatusError && !screenAuto?.active ? <SecondaryButton disabled={screenBusy} onClick={stopAutoScreen}>尝试停止 AUTO</SecondaryButton> : null}
-            </div>
-            {screenAutoStatusError ? <p role="alert" className="mt-3 text-[11px] text-status-risk">无法确认后端 AUTO Screen Context 的当前状态。不要把连接中断视为屏幕捕获已经停止；恢复连接并确认，或尝试发送停止命令。</p> : null}
-            <div className="mt-3 rounded-xl bg-bg-secondary/35 px-3 py-2 text-[10px] text-text-muted">
-              <div>Model · {liveContext.data.screen_runtime.model_id || liveContext.data.screen_runtime.model_name || '—'} · route {liveContext.data.screen_runtime.route ?? 'UNAVAILABLE'} · raw image NOT STORED</div>
-              <div className="mt-1">Interval · {screenAuto?.interval_seconds ?? Number(screenAutoInterval)}s · last observation {screenAuto?.last_capture_at ? new Date(screenAuto.last_capture_at * 1000).toLocaleTimeString() : '—'} · duplicate frames skipped</div>
-              {screenAuto?.last_error ? <div className="mt-1 text-status-risk">AUTO 已因错误停止/受限：{screenAuto.last_error}</div> : null}
-            </div>
-            {screenObservations.length ? <div className="mt-3 space-y-2">{screenObservations.map((item) => <div key={item.id} className="rounded-xl bg-bg-secondary/40 px-3 py-2">
-              <div className="flex flex-wrap items-center gap-2"><StatusBadge tone="muted">OBSERVED_NOT_CONFIRMED</StatusBadge><span className="text-[10px] text-text-muted">{item.capture_mode} · {item.vision_route} · {item.vision_model} · {item.region}</span></div>
-              <p className="mt-1 text-xs leading-relaxed text-text-primary">{item.text}</p>
-            </div>)}</div> : <p className="mt-3 text-[11px] text-text-muted">尚无自动屏幕观察。AUTO 不会把屏幕内容自动升级成 Decision / Commitment。</p>}
+            ))}</div> : <p className="mt-3 text-[11px] text-text-muted">还没有本场屏幕观察。</p>}
           </div> : null}
 
           <div className="rounded-2xl border border-bg-tertiary p-4">

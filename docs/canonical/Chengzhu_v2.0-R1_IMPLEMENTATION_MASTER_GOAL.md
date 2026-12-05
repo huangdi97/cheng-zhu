@@ -573,7 +573,9 @@ Capture start 必须二次校验，防止 Preflight 后配置改变。
 本节同时记录已经进入 beta.2 的真实 runtime，以及仍必须保持 unavailable / external-gated 的能力。禁止把“曾经 blocked”当成当前事实，也禁止把 external dependency 用 placeholder 冒充完成。
 
 ## Conversation Screen Context
-MANUAL 与 explicit-start AUTO 都已实现为 Conversation-owned capability。MANUAL 每次由用户主动抓取；AUTO 的 policy 选择不会启动捕获，必须进入 Live 后再次显式 start，并持续显示 ACTIVE / OFF THE RECORD / AUTO STOPPED。AUTO 要求 participant consent/allowance status 与 transparency plan（均为用户报告），支持 duplicate-frame suppression、rate limit、bounded error fail-stop，Session end/delete/Space erase 强制停止。两种模式都不落原图，只保存 observation text + image/model-route provenance；LOCAL processing 下 remote vision fail-closed，冻结 vision fingerprint 在会中变化时拒绝继续抓取。
+MANUAL 已进入 Conversation Beta productization：只复用通用本机 capture transport，使用独立 Conversation route / persistence / provenance；原始 screenshot 不持久化。LOCAL policy 会校验 vision route，Session Pack 冻结 vision fingerprint。
+
+AUTO 仍然 blocked：不能直接假设 Interview screenshot pipeline 或定时抓屏逻辑可以安全复用。
 
 ## Conversation Human Coach
 已形成独立 Conversation runtime，不直接映射 Interview global session：

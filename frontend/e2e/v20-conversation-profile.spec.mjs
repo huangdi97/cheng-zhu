@@ -68,28 +68,13 @@ const SESSION = {
 
 const SCREEN_RUNTIME_OFF = {
   mode: 'OFF',
-  available: true,
+  available: false,
   route: 'UNAVAILABLE',
   model_name: '',
   model_id: '',
   fingerprint: '',
   raw_image_persisted: false,
   blockers: [],
-}
-
-function expressionPlan(event, target = '') {
-  const silent = event.status !== 'SHOWN' || event.expression_action === 'SILENT'
-  return {
-    action: event.expression_action,
-    guidance_kind: event.kind || null,
-    target_participant_id: target,
-    text: event.text || '',
-    source_refs: event.source_refs || [],
-    warnings: silent && event.reason ? [`Suppressed: ${event.reason}`] : [],
-    max_length: silent ? 0 : 1200,
-    render_as: silent ? 'SILENCE' : 'PRIMARY_CARD',
-    suppression_reasons: silent && event.reason ? [event.reason] : [],
-  }
 }
 
 const DECISION = {
@@ -284,9 +269,9 @@ function mocks() {
     }
     if (pathname === `/api/product/conversation/spaces/${SPACE.id}/retention`) return {
       space_id: SPACE.id,
-      policy: { preset: 'STANDARD', transcript_days: 30, guidance_days: 30, draft_days: 30, connector_snapshot_days: 30 },
-      would_delete: { transcript_segments: 0, guidance_events: 0, draft_actions: 0, screen_context_observations: 0, connector_snapshots: 0 },
-      kept: { confirmed_items: 'KEEP', session_packs: 'KEEP', provenance_tombstones: 'KEEP', selected_connector_snapshots: 'KEEP', external_execution_audit: 'KEEP', drafts_with_external_execution_audit: 'KEEP' },
+      policy: { preset: 'STANDARD', transcript_days: 30, guidance_days: 30, draft_days: 30 },
+      would_delete: { transcript_segments: 0, screen_context_observations: 0, guidance_events: 0, draft_actions: 0 },
+      kept: { confirmed_items: 'KEEP', session_packs: 'KEEP', provenance_tombstones: 'KEEP' },
       destructive: false,
     }
     if (pathname === `/api/product/conversation/spaces/${SPACE.id}/sessions` && method === 'POST') return { ...SESSION, status: 'UPCOMING', started_at: null, pack_id: '' }
@@ -328,24 +313,6 @@ function mocks() {
         blockers: [],
       },
       screen_runtime: SCREEN_RUNTIME_OFF,
-      share_privacy_runtime: {
-        requested: 'OFF',
-        available: true,
-        requires_desktop: false,
-        proof_required: false,
-        verified: true,
-        runtime: 'OFF',
-        proof_kind: '',
-        note: '本场未请求 Share Privacy。',
-      },
-      connector_runtime: {
-        requested: [],
-        grants: [],
-        blocked: [],
-        ok: true,
-        providers: [],
-        write_execution_allowed: false,
-      },
       pack_preview: {
         goal_ids: [],
         selected_source_ids: ['benchmark-note'],
@@ -396,24 +363,6 @@ function mocks() {
           blockers: [],
         },
         screen_runtime: SCREEN_RUNTIME_OFF,
-        share_privacy_runtime: {
-        requested: 'OFF',
-        available: true,
-        requires_desktop: false,
-        proof_required: false,
-        verified: true,
-        runtime: 'OFF',
-        proof_kind: '',
-        note: '本场未请求 Share Privacy。',
-      },
-        connector_runtime: {
-          requested: [],
-          grants: [],
-          blocked: [],
-          ok: true,
-          providers: [],
-          write_execution_allowed: false,
-        },
         policy: { ...SESSION.policy, capture_mode: 'NOTES_ONLY', processing_mode: 'LOCAL', assistance_mode: 'BALANCED' },
       },
       privacy_note: '记录规则依场景与组织政策而异。',
@@ -513,24 +462,6 @@ function mocks() {
         blockers: [],
       },
       screen_runtime: SCREEN_RUNTIME_OFF,
-      share_privacy_runtime: {
-        requested: 'OFF',
-        available: true,
-        requires_desktop: false,
-        proof_required: false,
-        verified: true,
-        runtime: 'OFF',
-        proof_kind: '',
-        note: '本场未请求 Share Privacy。',
-      },
-      connector_runtime: {
-        requested: [],
-        grants: [],
-        blocked: [],
-        ok: true,
-        providers: [],
-        write_execution_allowed: false,
-      },
       policy: SESSION.policy,
       pack_digest: 'abcdef1234567890',
     }
@@ -1665,6 +1596,65 @@ test.describe('v2.0 Conversation Profile', () => {
 
     await page.getByRole('button', { name: '停止 AUTO' }).click()
     await expect(page.getByText('NOT STARTED', { exact: true })).toBeVisible()
+    await expect(page.getByText(/raw image NOT STORED/)).toBeVisible()
+    await expect(page.locator('body')).not.toContainText('data:image/')
+  })
+
+
+  test('MANUAL Screen Context stays in Conversation namespace and never returns raw screenshot bytes', async ({ context, page }) => {
+    const base = mocks()
+    const manualScreen = async (pathname, method, request) => {
+      if (pathname === `/api/product/conversation/sessions/${SESSION.id}` && method === 'GET') {
+        return { ...SESSION, policy: { ...SESSION.policy, screen_context: 'MANUAL' } }
+      }
+      if (pathname === `/api/product/conversation/sessions/${SESSION.id}/context` && method === 'GET') {
+        const original = await base(pathname, method, request)
+        return {
+          ...original,
+          policy: { ...SESSION.policy, screen_context: 'MANUAL' },
+          screen_runtime: {
+            mode: 'MANUAL',
+            available: true,
+            route: 'LOCAL',
+            model_name: 'local-vision',
+            model_id: 'vision-local',
+            fingerprint: 'vision-fp',
+            raw_image_persisted: false,
+            blockers: [],
+          },
+        }
+      }
+      if (pathname === `/api/product/conversation/sessions/${SESSION.id}/screen-context` && method === 'GET') return { items: [] }
+      if (pathname === `/api/product/conversation/sessions/${SESSION.id}/screen-context/capture` && method === 'POST') {
+        return {
+          id: 'csc-e2e',
+          space_id: SPACE.id,
+          session_id: SESSION.id,
+          capture_mode: 'MANUAL',
+          region: request.postDataJSON().region === 'configured' ? 'left_half' : request.postDataJSON().region,
+          text: '截图可见：rollback owner = Alex；版本 v2。',
+          image_hash: 'abcdef1234567890abcdef1234567890',
+          vision_model: 'vision-local',
+          vision_route: 'LOCAL',
+          vision_fingerprint: 'vision-fp',
+          source: 'LOCAL_SCREEN_CAPTURE',
+          created_at: 4,
+        }
+      }
+      return base(pathname, method, request)
+    }
+    await installMocks(context, {
+      messages: COMMON_WS_BOOTSTRAP,
+      localStorage: { 'ia-color-scheme': 'vscode-light-plus', 'chengzhu-product-profile': 'conversation' },
+      apiOverrides: manualScreen,
+    })
+    await page.goto(`/#/conversation/live/${SESSION.id}`)
+    await expect(page.getByTestId('conversation-screen-context')).toBeVisible()
+    await expect(page.getByText('原图不保存', { exact: false })).toBeVisible()
+    await expect(page.getByText('LOCAL', { exact: true }).last()).toBeVisible()
+    await page.getByRole('button', { name: '抓取一次' }).click()
+    await expect(page.getByText('截图可见：rollback owner = Alex；版本 v2。')).toBeVisible()
+    await expect(page.getByText('OBSERVED_NOT_CONFIRMED')).toBeVisible()
     await expect(page.getByText(/raw image NOT STORED/)).toBeVisible()
     await expect(page.locator('body')).not.toContainText('data:image/')
   })

@@ -90,12 +90,6 @@ export interface SourceRef {
   image_hash?: string
   vision_model?: string
   vision_route?: string
-  provider_id?: string
-  connection_id?: string
-  capability?: string
-  external_kind?: string
-  external_id?: string
-  occurred_at?: number | null
 }
 
 export interface ConversationTemplate {
@@ -443,8 +437,6 @@ export interface ConversationScreenRuntime {
   model_id: string
   fingerprint: string
   raw_image_persisted: boolean
-  auto_requires_explicit_start?: boolean
-  auto_default_interval_seconds?: number
   blockers: string[]
 }
 
@@ -452,7 +444,7 @@ export interface ConversationScreenContext {
   id: string
   space_id: string
   session_id: string
-  capture_mode: 'MANUAL' | 'AUTO' | string
+  capture_mode: 'MANUAL' | string
   region: string
   text: string
   image_hash: string
@@ -461,20 +453,6 @@ export interface ConversationScreenContext {
   vision_fingerprint: string
   source: string
   created_at: number
-}
-
-export interface ConversationScreenAutoStatus {
-  active: boolean
-  session_id: string
-  owns_requested_session: boolean
-  paused: boolean
-  interval_seconds: number
-  region: string
-  last_capture_at: number | null
-  last_error: string
-  consecutive_errors: number
-  raw_image_persisted: boolean
-  explicit_start_required: boolean
 }
 
 export interface ConversationResolvedAiBehavior {
@@ -587,8 +565,6 @@ export interface ConversationPreflight {
   resolved_ai_behavior: ConversationResolvedAiBehavior
   processing_runtime: ConversationProcessingRuntime
   screen_runtime: ConversationScreenRuntime
-  connector_runtime: ConversationConnectorRuntime
-  share_privacy_runtime: ConversationSharePrivacyRuntime
   pack_preview: {
     goal_ids: string[]
     selected_source_ids: string[]
@@ -614,8 +590,6 @@ export interface ConversationPreflight {
     resolved_ai_behavior: ConversationResolvedAiBehavior
     processing_runtime: ConversationProcessingRuntime
     screen_runtime: ConversationScreenRuntime
-    connector_runtime: ConversationConnectorRuntime
-    share_privacy_runtime: ConversationSharePrivacyRuntime
     policy: ConversationSessionPolicy & { capture_mode: CaptureMode; processing_mode: ProcessingMode; assistance_mode: AssistanceMode }
   }
   privacy_note: string
@@ -672,7 +646,7 @@ export interface ConversationTranscriptSegment {
 
 export interface ConversationAskMatch {
   id: string
-  kind: 'CONFIRMED_ITEM' | 'FROZEN_SOURCE' | 'CONNECTOR_SNAPSHOT' | 'QUICK_NOTE' | 'SCREEN_CONTEXT' | 'TRANSCRIPT_SEGMENT'
+  kind: 'CONFIRMED_ITEM' | 'FROZEN_SOURCE' | 'QUICK_NOTE' | 'SCREEN_CONTEXT' | 'TRANSCRIPT_SEGMENT'
   authority: 'CONFIRMED_TRUTH' | 'PERSONAL_EVIDENCE' | 'REFERENCE_SOURCE' | 'USER_NOTE_NOT_EVIDENCE' | 'OBSERVED_NOT_CONFIRMED'
   title: string
   excerpt: string
@@ -745,9 +719,6 @@ export interface ConversationSessionContext {
   resolved_ai_behavior: ConversationResolvedAiBehavior
   processing_runtime: Partial<ConversationProcessingRuntime>
   screen_runtime: Partial<ConversationScreenRuntime>
-  connector_runtime: Partial<ConversationConnectorRuntime>
-  share_privacy_runtime: Partial<ConversationSharePrivacyRuntime>
-  runtime_provenance: ConversationBuildProvenance | Record<string, never>
   policy: ConversationSessionPolicy
   pack_digest: string
 }

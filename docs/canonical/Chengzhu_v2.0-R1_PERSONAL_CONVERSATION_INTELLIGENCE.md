@@ -918,7 +918,7 @@ Audio store        = OFF
 
 这里的 `Inference = LOCAL_DETERMINISTIC` 只描述当前 Conversation Guidance / Manual Ask runtime；未来一旦接入 LLM provider，必须改成按真实 resolved provider 计算，不能继续沿用这个标签。
 
-Conversation Screen Context 已产品化 **MANUAL + explicit-start AUTO**。MANUAL 每次由用户主动抓取一次；AUTO 只表示本场 policy 允许自动观察，**不会随 Session 自动启动**，进入 Live 后仍要求用户第二次显式启动，并持续显示 ACTIVE / OFF THE RECORD / AUTO STOPPED 状态。AUTO 要求用户报告 participant consent/allowance 与 transparency plan；支持一键 Off the record、显式停止、同帧去重、限频、连续错误 fail-stop，Session end/delete/Space erase 强制停止。两种模式的原图都只在内存中送入冻结的 vision route，不落库；product.db 只保存提取文本、image hash、vision model/route/fingerprint，并作为 `OBSERVED_NOT_CONFIRMED` source。LOCAL processing 下 remote vision 必须 fail-closed，Session 开始后 vision fingerprint 变化也必须拒绝继续。Human Coach、Private Overlay / Share Privacy 与 external connector permission 仍保持 blocked / fail-closed。
+MANUAL Screen Context 只在存在可证明的数据路径时允许：它使用独立 Conversation namespace，原图不持久化，只保存提取文本与 image/model route provenance；LOCAL processing 必须匹配本地 vision route。AUTO Screen Context、Human Coach、Private Overlay / Share Privacy 与 external connector permission 在未接线前仍必须显式阻断，不能把 policy 选择伪装成已生效能力。
 
 外部 action 先进入 Review Queue，再由用户确认。
 

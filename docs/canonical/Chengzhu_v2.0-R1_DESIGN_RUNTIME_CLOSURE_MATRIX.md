@@ -551,12 +551,11 @@ reviewed output evidence
 | 能力 | 当前状态 | 为什么不伪装 |
 | --- | --- | --- |
 | Conversation Manual Screen Context | RUNTIME_AVAILABLE | 独立 Conversation namespace；单次用户触发；raw image 不持久化；提取文本为 OBSERVED_NOT_CONFIRMED；vision route/fingerprint 冻结并受 processing policy 约束 |
-| Conversation AUTO Screen Context | RUNTIME_AVAILABLE | policy 允许 ≠ 自动启动；Live 二次显式 start；ACTIVE/OFF THE RECORD 可见；consent/transparency user-report gate；同帧去重/限频/连续错误 fail-stop；raw image 不持久化；frozen vision route；Session/Space lifecycle 强制 stop |
-| Conversation Human Coach | RUNTIME_AVAILABLE | Conversation-specific session kind/target + frozen HUMAN_ALLOWED policy + transparency gate + per-field permissions + helper-side session scoping + Interview Resume/JD isolation + advice-only audit + lifecycle revoke；beta.2 public prerelease / real-session evidence 仍是独立发布/用户证据门禁 |
-| Conversation Private Overlay / Share Privacy | RUNTIME_AVAILABLE_DESKTOP | 复用 Electron `setContentProtection`，但由 Conversation Session Policy 显式请求；Start 前临时启用并验证 runtime proof，Pack 冻结 verified state，Live 显示 ACTIVE/UNKNOWN，End 后恢复会话前全局默认；Web fallback fail-closed；best-effort only，不声称安全/隐身/不可检测 |
-| Connector capability contract / registry | RUNTIME_AVAILABLE · NO PROVIDER BY DEFAULT | capability registry 默认空且 fail-closed；Session read permissions 只有真实 provider 精确注册后才放行，并冻结 grant/provider；write capability 不允许由 Session permission 夹带 |
-| Calendar / Mail / Docs / project tracker provider | NOT WIRED | external dependency；registry contract 已完成，但没有真实 provider/auth/runtime evidence 就不能宣称可用 |
-| External task/email/issue write-back execution | NOT WIRED | 当前只有 reviewed local drafts；未来必须 Draft → review → explicit provider/target → capability re-check → execute → audit |
+| Conversation AUTO Screen Context | BLOCKED | 连续/自动第三方屏幕采集尚无独立 disclosure / off-the-record / runtime evidence |
+| Conversation Human Coach | BLOCKED | 需要独立 policy / disclosure / runtime evidence |
+| Conversation Private Overlay / Share Privacy | BLOCKED | 需要 presenter-visible control 与 Conversation namespace |
+| Calendar / Mail / Docs / project tracker connector | NOT WIRED | external dependency；不能用 placeholder 伪装 |
+| External task/email/issue write-back execution | NOT WIRED | 当前只有 reviewed local drafts |
 | 自动 participant chat notice / watermark | NOT WIRED | 当前只记录 user transparency plan |
 | Organization / shared team truth registry | FUTURE | 必须在个人 v2 真实验证后再做 |
 | Native interactive Windows BrowserWindow visual acceptance | EXTERNAL EVIDENCE GATE | hosted runner 可诚实 fallback；真实 `BrowserWindow.capturePage()` / human visual acceptance 仍需本机交互桌面 replay，见 GitHub issue #34 |
@@ -775,8 +774,10 @@ PR #19 合并后的最终仓库审计只关闭**不依赖外部系统、Windows 
 
 - provider-specific Calendar / Mail / Docs / project tracker adapters 与真实账户授权；
 - OS notification/discovery；
-- Human Coach real-session evidence；
-- real-provider external write-back execution evidence；
+- Conversation AUTO Screen Context；
+- Human Coach；
+- Private Overlay；
+- actual external write-back execution；
 - participant auto chat notice / watermark；
 - Windows v2 stable packaged release；
 - real-user validation。

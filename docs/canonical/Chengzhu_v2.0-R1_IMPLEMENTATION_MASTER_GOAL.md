@@ -605,9 +605,7 @@ Capture start 必须二次校验，防止 Preflight 后配置改变。
 本节同时记录已经进入 beta.2 的真实 runtime，以及仍必须保持 unavailable / external-gated 的能力。禁止把“曾经 blocked”当成当前事实，也禁止把 external dependency 用 placeholder 冒充完成。
 
 ## Conversation Screen Context
-MANUAL 已进入 Conversation Beta productization：只复用通用本机 capture transport，使用独立 Conversation route / persistence / provenance；原始 screenshot 不持久化。LOCAL policy 会校验 vision route，Session Pack 冻结 vision fingerprint。
-
-AUTO 仍然 blocked：不能直接假设 Interview screenshot pipeline 或定时抓屏逻辑可以安全复用。
+MANUAL 已实现为 Conversation-owned capability：每次由用户主动抓取，原图不落库，保存的只是 observation text + image/model-route provenance；LOCAL processing 下 remote vision fail-closed，冻结 vision fingerprint 在会中变化时拒绝继续抓取。AUTO 仍未接线，不能直接假设 Interview screenshot pipeline 可以安全复用。
 
 ## Conversation Human Coach
 已形成独立 Conversation runtime，不直接映射 Interview global session：
@@ -919,7 +917,7 @@ PMF_PROVEN = TRUE
 - Counterparty 不做隐藏心理事实化；
 - participant consent / transparency 只记录用户报告，不伪装系统已验证/已通知；
 - Local processing fail-closed；
-- Manual + explicit-start AUTO Screen Context、Conversation Human Coach、desktop Private Overlay / Share Privacy 均已有真实 runtime并进入 beta.2；provider-agnostic Connector Runtime 与 reviewed external execution state machine 已进入仓库，但真实 Calendar / Docs / Mail / project-tracker provider adapter、账户授权与 provider execution evidence 仍属于 external dependency；
+- Manual Screen Context 可用且 AUTO screen / coach / private overlay / connectors 明确 blocked；
 - diagnostics 分 observed proxy 与 human-label metrics，并暴露 Pack / retrieval / state / arbiter / export-delete 等子系统健康；
 - 全局 Conversation Search 返回 grounded Item + Space / Session / time / source；
 - Ctrl+K Find Decision / Commitment / Open Question 与 current Session export 为真实 runtime；

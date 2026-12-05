@@ -57,6 +57,11 @@ export interface SourceRef {
   timestamp?: number
   excerpt?: string
   visibility?: string
+  version_id?: string
+  content_hash?: string
+  image_hash?: string
+  vision_model?: string
+  vision_route?: string
 }
 
 export interface ConversationTemplate {
@@ -202,11 +207,94 @@ export interface ConversationHome {
   recent_change: ConversationItem | null
 }
 
+export interface ConversationProcessingRuntime {
+  mode: ProcessingMode
+  capture_mode: CaptureMode
+  configured_stt_provider: string
+  main_audio_remote_possible: boolean
+  self_mic_remote_possible: boolean
+  data_path: {
+    capture: 'LOCAL_DEVICE_CAPTURE' | 'NO_CAPTURE' | 'STRUCTURED_NOTES_ONLY' | string
+    stt: 'LOCAL_ONLY' | 'REMOTE_POSSIBLE' | 'NOT_USED' | string
+    inference: 'LOCAL_DETERMINISTIC' | string
+    retention: 'LOCAL_PRODUCT_DB' | string
+    writeback: 'DISABLED' | 'LOCAL_REVIEWED_DRAFT_ONLY' | string
+    audio_retention: string
+    transcript_retention: string
+  }
+  blockers: string[]
+}
+
+export interface ConversationScreenRuntime {
+  mode: 'OFF' | 'MANUAL' | 'AUTO'
+  available: boolean
+  route: 'LOCAL' | 'REMOTE' | 'UNAVAILABLE' | string
+  model_name: string
+  model_id: string
+  fingerprint: string
+  raw_image_persisted: boolean
+  blockers: string[]
+}
+
+export interface ConversationScreenContext {
+  id: string
+  space_id: string
+  session_id: string
+  capture_mode: 'MANUAL' | string
+  region: string
+  text: string
+  image_hash: string
+  vision_model: string
+  vision_route: string
+  vision_fingerprint: string
+  source: string
+  created_at: number
+}
+
+export interface ConversationResolvedAiBehavior {
+  policy: ConversationSessionPolicy['ai_assistance']
+  manual_ask: boolean
+  manual_guidance: boolean
+  automatic_transcript_guidance: boolean
+  automatic_candidate_extraction: boolean
+  expected_by_user_report: boolean
+  engine: string
+}
+
 export interface ConversationPreflight {
   session: ConversationSession
   space: ConversationSpace
   items: Array<{ key: string; label: string; value: string | number | boolean; ok: boolean }>
   blockers: Array<{ key: string; label: string; message: string }>
+  warnings: Array<{ key: string; label: string; message: string }>
+  policy: ConversationSessionPolicy
+  resolved_ai_behavior: ConversationResolvedAiBehavior
+  processing_runtime: ConversationProcessingRuntime
+  screen_runtime: ConversationScreenRuntime
+  pack_preview: {
+    goal_ids: string[]
+    selected_source_ids: string[]
+    selected_quick_note_ids: string[]
+    sources: Array<{
+      material_id: string
+      version_id: string
+      title: string
+      kind: string
+      usage: string
+      content_hash: string
+      is_personal_evidence: boolean
+    }>
+    skipped_sources: Array<{ id: string; title: string; reason: string }>
+    quick_notes: Array<{ id: string; title: string }>
+    missing_quick_note_ids: string[]
+    participants_count: number
+    confirmed_items_count: number
+    expression_profile: Record<string, unknown>
+    resolved_ai_behavior: ConversationResolvedAiBehavior
+    processing_runtime: ConversationProcessingRuntime
+    screen_runtime: ConversationScreenRuntime
+    policy: ConversationSessionPolicy & { capture_mode: CaptureMode; processing_mode: ProcessingMode; assistance_mode: AssistanceMode }
+  }
   privacy_note: string
 }
 
@@ -247,6 +335,83 @@ export interface ConversationTranscriptSegment {
   created_at: number
 }
 
+export interface ConversationAskMatch {
+  id: string
+  kind: 'CONFIRMED_ITEM' | 'FROZEN_SOURCE' | 'QUICK_NOTE' | 'SCREEN_CONTEXT' | 'TRANSCRIPT_SEGMENT'
+  authority: 'CONFIRMED_TRUTH' | 'PERSONAL_EVIDENCE' | 'REFERENCE_SOURCE' | 'USER_NOTE_NOT_EVIDENCE' | 'OBSERVED_NOT_CONFIRMED'
+  title: string
+  excerpt: string
+  item_type: string
+  state: string
+  review_status: string
+  source_refs: SourceRef[]
+}
+
+export interface ConversationAskResult {
+  answer: string
+  matches: ConversationAskMatch[]
+  grounded: boolean
+  truth_confirmed: boolean
+}
+
+export interface ConversationStateView {
+  phase: string
+  current_topic: string
+  user_speaking: boolean
+  direct_question_pending: boolean
+  audience_context: Record<string, string>
+  items: Array<{ id: string; type: string; state: string; title: string; review_status: string }>
+  open_threads: Array<{ id: string; kind: string; text: string; owner_id: string }>
+  last_guidance_id: string
+}
+
+export interface ConversationSessionContext {
+  session_id: string
+  conversation_state: ConversationStateView
+  space: { id: string; profile?: ConversationProfile; title?: string }
+  brief: {
+    title?: string
+    scheduled_at?: number | null
+    goal?: string
+    goals?: Array<{ id: string; title: string; outcome_definition: string; priority: number }>
+    agenda?: string[]
+    expected_questions?: string[]
+    open_threads?: Array<{
+      id: string
+      kind: string
+      text: string
+      owner_id: string
+      source_refs: SourceRef[]
+    }>
+    unresolved_count?: number
+    known_participants?: number
+    contribution_candidates?: Array<{ text: string; source_refs: SourceRef[]; kind: string }>
+  }
+  sources: Array<{
+    material_id: string
+    version_id: string
+    title: string
+    kind: string
+    usage: string
+    content_hash: string
+    is_personal_evidence: boolean
+  }>
+  quick_notes: Array<{ id: string; title: string }>
+  participants: Array<{
+    id: string
+    display_name: string
+    role: string
+    organization: string
+    counterparty_state: CounterpartyState
+  }>
+  expression_profile: Record<string, unknown>
+  resolved_ai_behavior: ConversationResolvedAiBehavior
+  processing_runtime: Partial<ConversationProcessingRuntime>
+  screen_runtime: Partial<ConversationScreenRuntime>
+  policy: ConversationSessionPolicy
+  pack_digest: string
+}
+
 export interface ConversationCaptureStatus {
   active: boolean
   session_id: string
@@ -255,4 +420,42 @@ export interface ConversationCaptureStatus {
   candidate_mic_device_id: number | null
   mode: 'TRANSCRIPTION_ONLY' | 'IDLE'
   paused?: boolean
+}
+
+export interface ConversationSearchItem extends ConversationItem {
+  space_title: string
+  space_profile: ConversationProfile
+  session_title: string
+  session_started_at: number | null
+  session_ended_at: number | null
+}
+
+export interface ConversationSessionExport {
+  kind: 'CONVERSATION_SESSION'
+  contract: string
+  export_manifest: {
+    categories: string[]
+    privacy: string
+    contains_external_secrets: boolean
+  }
+  space: { id: string; title: string; profile: ConversationProfile }
+  session: ConversationSession
+  transcript: ConversationTranscriptSegment[]
+  screen_context_observations: ConversationScreenContext[]
+  quick_notes: Array<{ id: string; title: string; content: string; kind: 'USER_NOTE' }>
+  confirmed_items: ConversationItem[]
+  unconfirmed_candidates: ConversationItem[]
+  guidance: ConversationGuidance[]
+  draft_actions: ConversationDraftAction[]
+  source_manifest: Array<Record<string, unknown>>
+  session_packs: Array<Record<string, unknown>>
+}
+
+export interface ConversationHistoryItem extends ConversationSession {
+  space_title: string
+  space_profile: ConversationProfile
+  decisions_count: number
+  commitments_count: number
+  open_questions_count: number
+  review_required: number
 }

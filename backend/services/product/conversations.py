@@ -15,7 +15,7 @@ import hashlib
 import json
 from typing import Any, Optional
 
-from services.product import materials
+from services.product import conversation_screen, materials
 from services.product.future_profile import (
     AssistanceMode,
     ConversationItemState,
@@ -355,25 +355,320 @@ def list_sessions(space_id: str) -> list[dict[str, Any]]:
     )
 
 
-def preflight(session_id: str) -> dict[str, Any]:
+def _pack_inputs(space: dict[str, Any]) -> dict[str, Any]:
+    """Resolve the exact Ready sources and existing Quick Notes a new pack would freeze."""
+    selected_sources: list[dict[str, Any]] = []
+    skipped_sources: list[dict[str, str]] = []
+    for source_id in space.get("selected_source_ids") or []:
+        ready = materials.ready_text(str(source_id))
+        if ready:
+            selected_sources.append(ready)
+        else:
+            raw = store.get("material", str(source_id))
+            skipped_sources.append({
+                "id": str(source_id),
+                "title": str((raw or {}).get("title") or ""),
+                "reason": "NOT_READY_OR_MISSING",
+            })
+
+    selected_notes: list[dict[str, Any]] = []
+    missing_note_ids: list[str] = []
+    for note_id in space.get("selected_quick_note_ids") or []:
+        note = store.get("quick_note", str(note_id))
+        if note:
+            selected_notes.append({
+                "id": note["id"],
+                "title": note.get("title", ""),
+                "content": note.get("content", ""),
+                "kind": "USER_NOTE",
+            })
+        else:
+            missing_note_ids.append(str(note_id))
+    return {
+        "sources": selected_sources,
+        "skipped_sources": skipped_sources,
+        "quick_notes": selected_notes,
+        "missing_quick_note_ids": missing_note_ids,
+    }
+
+
+def _preflight_context_fingerprint(
+    session: dict[str, Any],
+    space: dict[str, Any],
+    pack_inputs: dict[str, Any],
+    policy: dict[str, Any],
+    processing_runtime: dict[str, Any],
+    screen_runtime: dict[str, Any],
+) -> str:
+    """Hash every mutable input that can materially change the eventual Pack.
+
+    This is a TOCTOU guard, not a security signature. The user-facing Preview
+    and Start must refer to the same context revision; if any relevant input
+    changes after Preview, Start asks the user to run Preflight again.
+    """
+    goals = _goals_for_session(session)
+    participants = store.select(
+        "conversation_participant",
+        where="space_id = ?",
+        params=(space["id"],),
+        order="created_at ASC",
+    )
+    confirmed = _confirmed_context_items(space["id"])
+    threads = store.select(
+        "conversation_open_thread",
+        where="space_id = ? AND status = 'OPEN'",
+        params=(space["id"],),
+        order="created_at DESC",
+    )
+    prepared = prepare_space(space["id"])
+    snapshot = {
+        "session": {
+            "id": session["id"],
+            "title": session.get("title") or "",
+            "scheduled_at": session.get("scheduled_at"),
+            "goal_ids": list(session.get("goal_ids") or []),
+            "capture_mode": session.get("capture_mode"),
+            "processing_mode": session.get("processing_mode"),
+            "assistance_mode": session.get("assistance_mode"),
+            "consent_ack": bool(session.get("consent_ack")),
+            "policy": policy,
+        },
+        "space": {
+            "id": space["id"],
+            "profile": space.get("profile"),
+            "title": space.get("title"),
+            "selected_source_ids": list(space.get("selected_source_ids") or []),
+            "selected_quick_note_ids": list(space.get("selected_quick_note_ids") or []),
+            "retention_policy": dict(space.get("retention_policy") or {}),
+        },
+        "goals": [
+            {
+                "id": g.get("id"),
+                "title": g.get("title"),
+                "outcome_definition": g.get("outcome_definition"),
+                "priority": g.get("priority"),
+                "status": g.get("status"),
+                "updated_at": g.get("updated_at"),
+            }
+            for g in goals
+        ],
+        "sources": [
+            {
+                "material_id": s.get("material_id"),
+                "version_id": s.get("version_id"),
+                "content_hash": s.get("content_hash"),
+                "text": s.get("text"),
+            }
+            for s in pack_inputs.get("sources") or []
+        ],
+        "skipped_sources": list(pack_inputs.get("skipped_sources") or []),
+        "quick_notes": list(pack_inputs.get("quick_notes") or []),
+        "missing_quick_note_ids": list(pack_inputs.get("missing_quick_note_ids") or []),
+        "participants": participants,
+        "confirmed_items": confirmed,
+        "open_threads": threads,
+        "expression_profile": _expression_profile(),
+        "prepared": {
+            "agenda": list(prepared.get("agenda") or []),
+            "expected_questions": list(prepared.get("expected_questions") or []),
+            "contribution_candidates": list(prepared.get("contribution_candidates") or []),
+        },
+        "processing_runtime": processing_runtime,
+        "screen_runtime": screen_runtime,
+    }
+    raw = json.dumps(snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def preflight(session_id: str, *, record_fingerprint: bool = True) -> dict[str, Any]:
     session = require_session(session_id)
     space = require_space(session["space_id"])
     blockers: list[dict[str, str]] = []
     if session["capture_mode"] == "TRANSCRIPT" and not session["consent_ack"]:
         blockers.append({"key": "consent", "label": "转写确认", "message": "开启转写前，请确认当前场景允许记录/转写。"})
+
+    policy = _normalize_session_policy(session.get("policy"))
+    ai_behavior = resolved_ai_behavior(policy)
+    retention = dict(space.get("retention_policy") or RETENTION_PRESETS["STANDARD"])
+    processing_runtime = processing_runtime_status(session)
+    for message in processing_runtime["blockers"]:
+        blockers.append({
+            "key": "processing_runtime",
+            "label": "处理方式",
+            "message": message,
+        })
+
+    screen_runtime = conversation_screen.vision_runtime_status(session)
+    for message in screen_runtime["blockers"]:
+        blockers.append({
+            "key": "screen_context_runtime",
+            "label": "屏幕上下文",
+            "message": message,
+        })
+
+    connector_ok = not bool(policy.get("connector_permissions"))
+    if not connector_ok:
+        blockers.append({
+            "key": "connector_runtime",
+            "label": "连接器权限",
+            "message": "Conversation read-only connector runtime 尚未接线；当前不能把非空 connector permission 伪装成已生效。",
+        })
+
+    share_ok = policy["share_privacy"] == "OFF"
+    if not share_ok:
+        blockers.append({
+            "key": "share_privacy_runtime",
+            "label": "屏幕共享保护",
+            "message": "现有 Private Overlay 仍属于 Interview Live 路径；Conversation 还没有独立 runtime 证明，因此当前必须保持 OFF。",
+        })
+
+    screen_ok = (
+        policy["screen_context"] == "OFF"
+        or (policy["screen_context"] == "MANUAL" and not screen_runtime["blockers"])
+    )
+
+    human_ok = policy["human_assistance"] != "HUMAN_ALLOWED"
+    if not human_ok:
+        blockers.append({
+            "key": "human_assistance_runtime",
+            "label": "Human Assistance",
+            "message": "Conversation Human Coach runtime 尚未接线；当前只能使用 HUMAN_FORBIDDEN 或 HUMAN_PRACTICE_ONLY。",
+        })
+
+    pack_inputs = _pack_inputs(space)
+    for skipped in pack_inputs["skipped_sources"]:
+        warnings.append({
+            "key": "source_not_ready",
+            "label": "带入来源",
+            "message": f"“{skipped.get('title') or skipped['id']}” 当前不是 READY，本场 Session Pack 会明确跳过它。",
+        })
+    for note_id in pack_inputs["missing_quick_note_ids"]:
+        warnings.append({
+            "key": "quick_note_missing",
+            "label": "Quick Note",
+            "message": f"Quick Note {note_id} 已不存在，本场不会冻结它。",
+        })
+    if session["capture_mode"] == "TRANSCRIPT" and policy["participant_consent_status"] == "NOT_RECORDED":
+        warnings.append({
+            "key": "participant_consent_not_recorded",
+            "label": "参与者同意状态",
+            "message": "你已确认当前场景允许转写，但尚未记录参与者同意状态；成竹不会自行推断或验证该状态。",
+        })
+    if session["capture_mode"] == "TRANSCRIPT" and policy["participant_transparency_plan"] == "NOT_RECORDED":
+        warnings.append({
+            "key": "participant_transparency_not_recorded",
+            "label": "透明告知计划",
+            "message": "尚未记录你将如何让参与者知道正在使用转写/辅助。成竹当前不会自动发送 chat notice 或添加 watermark。",
+        })
+
+    context_fingerprint = _preflight_context_fingerprint(
+        session, space, pack_inputs, policy, processing_runtime, screen_runtime
+    )
+    if record_fingerprint and session["status"] == "UPCOMING":
+        state = dict(session.get("state") or {})
+        state["preflight_context_fingerprint"] = context_fingerprint
+        store.update("conversation_session", session_id, {
+            "state": state,
+            "updated_at": store.now(),
+        })
+
+    session_goals = _goals_for_session(session)
+    selected_source_count = len(space.get("selected_source_ids") or [])
+    ready_source_count = len(pack_inputs["sources"])
+    selected_note_count = len(space.get("selected_quick_note_ids") or [])
+    ready_note_count = len(pack_inputs["quick_notes"])
+    participant_consent_ok = (
+        session["capture_mode"] != "TRANSCRIPT"
+        or policy["participant_consent_status"] != "NOT_RECORDED"
+    )
+    participant_transparency_ok = (
+        session["capture_mode"] != "TRANSCRIPT"
+        or policy["participant_transparency_plan"] != "NOT_RECORDED"
+    )
+    ai_ok = not (
+        session["processing_mode"] == "OFF"
+        and policy["ai_assistance"] != "AI_FORBIDDEN"
+    )
+
     items = [
         {"key": "goal", "label": "本次目标", "value": space.get("default_goal") or "可在会中补充", "ok": True},
         {"key": "mode", "label": "帮助方式", "value": session["assistance_mode"], "ok": True},
-        {"key": "capture", "label": "记录方式", "value": session["capture_mode"], "ok": not blockers},
-        {"key": "processing", "label": "处理方式", "value": session["processing_mode"], "ok": True},
-        {"key": "sources", "label": "带入来源", "value": len(space.get("selected_source_ids") or []), "ok": True},
+        {"key": "capture", "label": "记录方式", "value": session["capture_mode"], "ok": consent_ok},
+        {"key": "processing", "label": "处理方式", "value": session["processing_mode"], "ok": not processing_runtime["blockers"]},
+        {"key": "stt_route", "label": "当前 STT 数据路径", "value": (
+            "REMOTE_POSSIBLE" if processing_runtime["main_audio_remote_possible"] else "LOCAL_ONLY"
+        ), "ok": not (session["processing_mode"] == "LOCAL" and processing_runtime["main_audio_remote_possible"])},
+        {"key": "retention", "label": "转写保留", "value": f"{retention.get('preset', 'STANDARD')} · {retention.get('transcript_days', 30)}d", "ok": True},
+        {"key": "sources", "label": "带入来源", "value": f"{ready_source_count}/{selected_source_count} Ready", "ok": ready_source_count == selected_source_count},
+        {"key": "quick_notes", "label": "Quick Notes", "value": f"{ready_note_count}/{selected_note_count} available", "ok": ready_note_count == selected_note_count},
+        {"key": "connectors", "label": "连接器权限", "value": len(policy.get("connector_permissions") or []), "ok": connector_ok},
+        {"key": "participant_consent", "label": "参与者同意状态（用户报告）", "value": policy["participant_consent_status"], "ok": participant_consent_ok},
+        {"key": "participant_transparency", "label": "参与者透明告知（用户计划）", "value": policy["participant_transparency_plan"], "ok": participant_transparency_ok},
+        {"key": "screen", "label": "屏幕上下文", "value": (
+            f"{policy['screen_context']} · {screen_runtime['route']}"
+            if policy["screen_context"] == "MANUAL"
+            else policy["screen_context"]
+        ), "ok": screen_ok},
+        {"key": "ai", "label": "AI Assistance", "value": policy["ai_assistance"], "ok": ai_ok},
+        {"key": "ai_behavior", "label": "AI 自动行为", "value": (
+            "AUTO_GUIDANCE_AND_EXTRACTION" if ai_behavior["automatic_transcript_guidance"]
+            else "MANUAL_ONLY" if ai_behavior["manual_ask"]
+            else "DISABLED"
+        ), "ok": True},
+        {"key": "human", "label": "Human Assistance", "value": policy["human_assistance"], "ok": human_ok},
+        {"key": "share", "label": "屏幕共享保护", "value": policy["share_privacy"], "ok": share_ok},
+        {"key": "writeback", "label": "外部写回", "value": policy["external_writeback"], "ok": True},
     ]
     return {
         "session": session,
         "space": space,
         "items": items,
         "blockers": blockers,
-        "privacy_note": "记录、转写与第三方数据应遵循当前场景、组织政策与适用规则；成竹不会把点击开始当作其他参与者的同意。",
+        "warnings": warnings,
+        "context_fingerprint": context_fingerprint,
+        "policy": policy,
+        "resolved_ai_behavior": ai_behavior,
+        "processing_runtime": processing_runtime,
+        "screen_runtime": screen_runtime,
+        "pack_preview": {
+            "goal_ids": list(session.get("goal_ids") or []),
+            "selected_source_ids": list(space.get("selected_source_ids") or []),
+            "selected_quick_note_ids": list(space.get("selected_quick_note_ids") or []),
+            "sources": [
+                {
+                    "material_id": source.get("material_id") or "",
+                    "version_id": source.get("version_id") or "",
+                    "title": source.get("title") or "",
+                    "kind": source.get("kind") or "",
+                    "usage": source.get("usage") or "",
+                    "content_hash": source.get("content_hash") or "",
+                    "is_personal_evidence": bool(source.get("is_personal_evidence")),
+                }
+                for source in pack_inputs["sources"]
+            ],
+            "skipped_sources": list(pack_inputs["skipped_sources"]),
+            "quick_notes": [
+                {"id": note.get("id") or "", "title": note.get("title") or ""}
+                for note in pack_inputs["quick_notes"]
+            ],
+            "missing_quick_note_ids": list(pack_inputs["missing_quick_note_ids"]),
+            "participants_count": int(store.scalar(
+                "SELECT COUNT(*) FROM conversation_participant WHERE space_id = ?",
+                (space["id"],),
+            ) or 0),
+            "confirmed_items_count": len(_confirmed_context_items(space["id"])),
+            "expression_profile": _expression_profile(),
+            "resolved_ai_behavior": ai_behavior,
+            "processing_runtime": processing_runtime,
+            "screen_runtime": screen_runtime,
+            "policy": {
+                **policy,
+                "capture_mode": session["capture_mode"],
+                "processing_mode": session["processing_mode"],
+                "assistance_mode": session["assistance_mode"],
+            },
+        },
+        "privacy_note": "记录、转写与第三方数据应遵循当前场景、组织政策与适用规则；参与者同意状态与透明告知计划仅来自用户报告，成竹不会自行验证、推断或自动通知其他参与者；也不会自动共享、自动发送或自动写入外部系统。",
     }
 
 
@@ -420,6 +715,39 @@ def freeze_pack(session_id: str) -> dict[str, Any]:
         "quick_notes": selected_notes,
         "confirmed_items": _confirmed_context_items(space["id"]),
         "participants": participants,
+        "session_brief": {
+            "title": session.get("title") or space.get("title") or "",
+            "scheduled_at": session.get("scheduled_at"),
+            "goal": frozen_goals[0]["title"] if frozen_goals else "",
+            "goals": [
+                {
+                    "id": goal["id"],
+                    "title": goal["title"],
+                    "outcome_definition": goal.get("outcome_definition") or "",
+                    "priority": goal.get("priority") or 0,
+                }
+                for goal in frozen_goals
+            ],
+            "agenda": list(prepared.get("agenda") or []),
+            "expected_questions": list(prepared.get("expected_questions") or []),
+            "open_threads": [
+                {
+                    "id": thread.get("id") or "",
+                    "kind": thread.get("kind") or "",
+                    "text": thread.get("text") or "",
+                    "owner_id": thread.get("owner_id") or "",
+                    "source_refs": list(thread.get("source_refs") or []),
+                }
+                for thread in (prepared.get("open_threads") or [])
+            ],
+            "unresolved_count": int((prepared.get("brief") or {}).get("unresolved_count") or 0),
+            "known_participants": int((prepared.get("brief") or {}).get("known_participants") or 0),
+            "contribution_candidates": list(prepared.get("contribution_candidates") or []),
+        },
+        "expression_profile": _expression_profile(),
+        "resolved_ai_behavior": resolved_ai_behavior(_normalize_session_policy(session.get("policy"))),
+        "processing_runtime": processing_runtime_status(session),
+        "screen_runtime": conversation_screen.vision_runtime_status(session),
         "policy": {
             "capture_mode": session["capture_mode"],
             "processing_mode": session["processing_mode"],
@@ -472,6 +800,194 @@ def update_session(session_id: str, patch: dict[str, Any]) -> dict[str, Any]:
     return require_session(session_id)
 
 
+def _frozen_pack_payload(session: dict[str, Any]) -> dict[str, Any]:
+    pack_id = str(session.get("pack_id") or "")
+    row = store.get("conversation_session_pack", pack_id) if pack_id else None
+    if row is None:
+        rows = store.select(
+            "conversation_session_pack",
+            where="session_id = ?",
+            params=(session["id"],),
+            order="created_at DESC",
+            limit=1,
+        )
+        row = rows[0] if rows else None
+    payload = (row or {}).get("payload") if row else None
+    return dict(payload) if isinstance(payload, dict) else {}
+
+
+def conversation_state(session_id: str) -> dict[str, Any]:
+    """Derived Conversation State read model; never a second truth store."""
+    session = require_session(session_id)
+    raw = dict(session.get("state") or {})
+    status = str(session.get("status") or "")
+    phase = "PREPARE" if status == "UPCOMING" else "PARTICIPATE" if status == "ACTIVE" else "CONTINUE" if status == "ENDED" else status
+    items = store.select(
+        "conversation_item",
+        where="session_id = ?",
+        params=(session_id,),
+        order="created_at ASC",
+        limit=200,
+    )
+    threads = store.select(
+        "conversation_open_thread",
+        where="space_id = ? AND status = 'OPEN'",
+        params=(session["space_id"],),
+        order="created_at DESC",
+        limit=100,
+    )
+    return {
+        "phase": phase,
+        "current_topic": str(raw.get("current_topic") or ""),
+        "user_speaking": bool(raw.get("user_speaking", False)),
+        "direct_question_pending": bool(raw.get("direct_question_pending", False)),
+        "audience_context": dict(raw.get("audience_context") or {}),
+        "items": [
+            {
+                "id": item["id"],
+                "type": item["type"],
+                "state": item["state"],
+                "title": item["title"],
+                "review_status": item["review_status"],
+            }
+            for item in items
+        ],
+        "open_threads": [
+            {"id": thread["id"], "kind": thread["kind"], "text": thread["text"], "owner_id": thread.get("owner_id") or ""}
+            for thread in threads
+        ],
+        "last_guidance_id": str(raw.get("last_guidance_id") or ""),
+    }
+
+
+def session_context(session_id: str) -> dict[str, Any]:
+    """Small Live read model derived from the frozen Session Pack.
+
+    It deliberately omits full source bodies; Manual Ask can query them through
+    the backend without dumping the whole private pack into the renderer.
+    """
+    session = require_session(session_id)
+    payload = _frozen_pack_payload(session)
+    pack_row = store.get("conversation_session_pack", str(session.get("pack_id") or "")) if session.get("pack_id") else None
+    sources = [
+        {
+            "material_id": source.get("material_id") or "",
+            "version_id": source.get("version_id") or "",
+            "title": source.get("title") or "",
+            "kind": source.get("kind") or "",
+            "usage": source.get("usage") or "",
+            "content_hash": source.get("content_hash") or "",
+            "is_personal_evidence": bool(source.get("is_personal_evidence")),
+        }
+        for source in payload.get("sources") or []
+    ]
+    notes = [
+        {"id": note.get("id") or "", "title": note.get("title") or ""}
+        for note in payload.get("quick_notes") or []
+    ]
+    participants = []
+    for p in payload.get("participants") or []:
+        counterparty = p.get("counterparty_state") or {}
+        if not isinstance(counterparty, dict):
+            counterparty = {}
+        participants.append({
+            "id": p.get("id") or "",
+            "display_name": p.get("display_name") or "",
+            "role": p.get("role") or "",
+            "organization": p.get("organization") or "",
+            "counterparty_state": {
+                "known_explicit": dict(counterparty.get("known_explicit") or {}),
+                "source_refs": list(counterparty.get("source_refs") or []),
+                "confidence": float(counterparty.get("confidence") or 0.0),
+                "temporary_inferences": list(counterparty.get("temporary_inferences") or []),
+                "unknown": list(counterparty.get("unknown") or []),
+            },
+        })
+    return {
+        "session_id": session_id,
+        "conversation_state": conversation_state(session_id),
+        "space": payload.get("space") or {"id": session["space_id"]},
+        "brief": payload.get("session_brief") or {},
+        "sources": sources,
+        "quick_notes": notes,
+        "participants": participants,
+        "expression_profile": payload.get("expression_profile") or {},
+        "resolved_ai_behavior": payload.get("resolved_ai_behavior") or resolved_ai_behavior(_normalize_session_policy(session.get("policy"))),
+        "processing_runtime": payload.get("processing_runtime") or {},
+        "screen_runtime": payload.get("screen_runtime") or {},
+        "policy": payload.get("policy") or _normalize_session_policy(session.get("policy")),
+        "pack_digest": str((pack_row or {}).get("digest") or ""),
+    }
+
+
+def screen_context(session_id: str, limit: int = 20) -> list[dict[str, Any]]:
+    require_session(session_id)
+    return conversation_screen.list_context(session_id, limit)
+
+
+def capture_screen_context(session_id: str, *, region: str = "configured") -> dict[str, Any]:
+    session = require_session(session_id)
+    payload = _frozen_pack_payload(session)
+    frozen_runtime = dict(payload.get("screen_runtime") or {})
+    return conversation_screen.capture_manual(
+        session,
+        region=region,
+        frozen_runtime=frozen_runtime,
+    )
+
+
+def _query_tokens(text: str) -> set[str]:
+    normalized = str(text or "").strip().lower()
+    if not normalized:
+        return set()
+    for ch in "？?，,。；;：:/\\|()（）[]【】":
+        normalized = normalized.replace(ch, " ")
+    tokens = {x for x in normalized.split() if len(x) >= 2}
+    if len(normalized.replace(" ", "")) >= 2:
+        tokens.add(normalized.replace(" ", ""))
+    return tokens
+
+
+def _text_match_score(question: str, haystack: str) -> int:
+    q = str(question or "").strip().lower()
+    h = str(haystack or "").lower()
+    if not q or not h:
+        return 0
+
+    q_tokens = _query_tokens(q)
+    # Distinctive alphanumeric tokens such as 50x, v2, sha256, Q4 or 30%
+    # carry factual identity. Only use *real segmented tokens* here: _query_tokens
+    # also adds a compact no-space token for CJK substring matching, and treating
+    # that synthetic token as a required numeric identity would incorrectly
+    # reject legitimate queries such as "offline migration v2".
+    segmented = q
+    for ch in "？?，,。；;：:/\\|()（）[]【】":
+        segmented = segmented.replace(ch, " ")
+    base_tokens = {x for x in segmented.split() if len(x) >= 2}
+    distinctive = {
+        token for token in base_tokens
+        if any(ch.isdigit() for ch in token)
+    }
+    if distinctive and any(token not in h for token in distinctive):
+        return 0
+
+    score = 4 if q in h else 0
+    matched = 0
+    for token in q_tokens:
+        if token and token in h:
+            score += 1
+            matched += 1
+
+    # For multi-token questions without an exact phrase, require more than one
+    # meaningful overlap. This keeps Manual Ask precision-biased and avoids a
+    # single generic word turning unrelated frozen context into "grounded".
+    if not score:
+        return 0
+    if q not in h and len(q_tokens) >= 2 and matched < 2:
+        return 0
+    return score
+
+
 def ask(session_id: str, question: str) -> dict[str, Any]:
     """Source-aware local recall. It never invents an answer when no source matches."""
     session = require_session(session_id)
@@ -486,15 +1002,125 @@ def ask(session_id: str, question: str) -> dict[str, Any]:
             str(item.get("title") or ""),
             str(item.get("detail") or ""),
             str(item.get("source_excerpt") or ""),
-        ]).lower()
-        score = sum(1 for token in tokens if token in haystack)
-        if score:
-            ranked.append((score, item))
-    ranked.sort(key=lambda pair: (pair[0], pair[1].get("updated_at") or 0), reverse=True)
-    matches = [item for _, item in ranked[:5]]
+        ])
+        lexical = _text_match_score(question, haystack)
+        if lexical:
+            ranked.append((lexical + 8, float(item.get("updated_at") or 0), {
+                "id": item.get("id") or "",
+                "kind": "CONFIRMED_ITEM",
+                "authority": "CONFIRMED_TRUTH",
+                "title": str(item.get("title") or "")[:1000],
+                "excerpt": str(item.get("source_excerpt") or item.get("detail") or item.get("title") or "")[:500],
+                "item_type": item.get("type") or "",
+                "state": item.get("state") or "",
+                "review_status": item.get("review_status") or "",
+                "source_refs": list(item.get("source_refs") or []),
+            }))
+
+    # 2) Ready source versions frozen when the session started.
+    for source in pack.get("sources") or []:
+        text_value = str(source.get("text") or "")
+        haystack = " ".join([str(source.get("title") or ""), text_value])
+        lexical = _text_match_score(question, haystack)
+        if lexical:
+            q_lower = question.lower()
+            pos = text_value.lower().find(q_lower)
+            excerpt_start = max(0, pos - 120) if pos >= 0 else 0
+            excerpt = text_value[excerpt_start:excerpt_start + 500]
+            ranked.append((lexical + 5, 0.0, {
+                "id": str(source.get("material_id") or source.get("version_id") or ""),
+                "kind": "FROZEN_SOURCE",
+                "authority": "PERSONAL_EVIDENCE" if source.get("is_personal_evidence") else "REFERENCE_SOURCE",
+                "title": str(source.get("title") or "本场来源")[:300],
+                "excerpt": excerpt,
+                "item_type": "",
+                "state": "",
+                "review_status": "",
+                "source_refs": [{
+                    "kind": "DOCUMENT",
+                    "id": str(source.get("material_id") or ""),
+                    "version_id": str(source.get("version_id") or ""),
+                    "content_hash": str(source.get("content_hash") or ""),
+                    "visibility": "PRIVATE",
+                }],
+            }))
+
+    # 3) User-authored frozen notes are usable context, but explicitly not evidence.
+    for note in pack.get("quick_notes") or []:
+        haystack = " ".join([str(note.get("title") or ""), str(note.get("content") or "")])
+        lexical = _text_match_score(question, haystack)
+        if lexical:
+            ranked.append((lexical + 3, 0.0, {
+                "id": str(note.get("id") or ""),
+                "kind": "QUICK_NOTE",
+                "authority": "USER_NOTE_NOT_EVIDENCE",
+                "title": str(note.get("title") or "Quick Note")[:300],
+                "excerpt": str(note.get("content") or "")[:500],
+                "item_type": "",
+                "state": "",
+                "review_status": "",
+                "source_refs": [{"kind": "QUICK_NOTE", "id": str(note.get("id") or ""), "visibility": "PRIVATE"}],
+            }))
+
+    # 4) Manual screen observations are source-aware but never confirmed truth.
+    for observation in conversation_screen.list_context(session_id, limit=40):
+        lexical = _text_match_score(question, str(observation.get("text") or ""))
+        if lexical:
+            ranked.append((lexical + 2, float(observation.get("created_at") or 0), {
+                "id": observation.get("id") or "",
+                "kind": "SCREEN_CONTEXT",
+                "authority": "OBSERVED_NOT_CONFIRMED",
+                "title": "本场屏幕观察",
+                "excerpt": str(observation.get("text") or "")[:500],
+                "item_type": "",
+                "state": "",
+                "review_status": "",
+                "source_refs": [{
+                    "kind": "SCREEN_CONTEXT",
+                    "id": observation.get("id") or "",
+                    "session_id": session_id,
+                    "timestamp": observation.get("created_at"),
+                    "image_hash": observation.get("image_hash") or "",
+                    "vision_model": observation.get("vision_model") or "",
+                    "vision_route": observation.get("vision_route") or "",
+                    "visibility": "PRIVATE",
+                }],
+            }))
+
+    # 5) The current-session transcript supports catch-up, but remains observation.
+    transcript = store.select(
+        "conversation_transcript_segment",
+        where="session_id = ?",
+        params=(session_id,),
+        order="created_at DESC",
+        limit=120,
+    )
+    for seg in transcript:
+        lexical = _text_match_score(question, str(seg.get("text") or ""))
+        if lexical:
+            ranked.append((lexical + 1, float(seg.get("created_at") or 0), {
+                "id": seg.get("id") or "",
+                "kind": "TRANSCRIPT_SEGMENT",
+                "authority": "OBSERVED_NOT_CONFIRMED",
+                "title": "本场转写",
+                "excerpt": str(seg.get("text") or "")[:500],
+                "item_type": "",
+                "state": "",
+                "review_status": "",
+                "source_refs": [{
+                    "kind": "TRANSCRIPT_SEGMENT",
+                    "id": seg.get("id") or "",
+                    "session_id": session_id,
+                    "timestamp": seg.get("created_at"),
+                    "visibility": "PRIVATE",
+                }],
+            }))
+
+    ranked.sort(key=lambda pair: (pair[0], pair[1]), reverse=True)
+    matches = [match for _, _, match in ranked[:6]]
     if not matches:
         return {
-            "answer": "没有找到足够可靠、已确认且与当前问题直接相关的历史记录。",
+            "answer": "没有在本场冻结来源、已确认历史、屏幕观察或当前转写中找到足够直接的可追溯内容。",
             "matches": [],
             "grounded": False,
         }
@@ -882,6 +1508,184 @@ def prepare_space(space_id: str) -> dict[str, Any]:
     }
 
 
+
+def search_items(
+    *,
+    query: str = "",
+    item_type: str = "",
+    limit: int = 50,
+) -> list[dict[str, Any]]:
+    """Global Conversation search over item truth with provenance context.
+
+    Results always carry Space, Session, review/state and source refs so the
+    command/search surface cannot become an ungrounded AI answer box.
+    """
+    q = str(query or "").strip()
+    requested = str(item_type or "").strip()
+    allowed_types = {
+        "Decision", "Commitment", "Task", "Deadline", "Risk", "Assumption",
+        "OpenQuestion", "Proposal", "Objection", "Metric", "Status",
+    }
+    params: list[Any] = []
+    clauses = ["1=1"]
+
+    if requested:
+        if requested == "Commitment":
+            clauses.append("i.type IN ('Commitment','Task')")
+        else:
+            if requested not in allowed_types:
+                raise ValueError("不支持的 Conversation Item 类型")
+            clauses.append("i.type = ?")
+            params.append(requested)
+
+    if q:
+        like = f"%{q}%"
+        clauses.append("(i.title LIKE ? OR i.detail LIKE ? OR i.source_excerpt LIKE ?)")
+        params.extend([like, like, like])
+
+    params.append(max(1, min(200, int(limit))))
+    rows = store.rows(
+        "SELECT i.*, sp.title AS space_title, sp.profile AS space_profile, "
+        "s.title AS session_title, s.started_at AS session_started_at, "
+        "s.ended_at AS session_ended_at "
+        "FROM conversation_item i "
+        "JOIN conversation_space sp ON sp.id = i.space_id "
+        "JOIN conversation_session s ON s.id = i.session_id "
+        f"WHERE {' AND '.join(clauses)} "
+        "ORDER BY i.updated_at DESC, i.created_at DESC LIMIT ?",
+        tuple(params),
+    )
+    return rows
+
+
+def export_session(session_id: str) -> dict[str, Any]:
+    session = require_session(session_id)
+    space = require_space(session["space_id"])
+    transcript = store.select(
+        "conversation_transcript_segment",
+        where="session_id = ?",
+        params=(session_id,),
+        order="created_at ASC",
+    )
+    screen_context = store.select(
+        "conversation_screen_context",
+        where="session_id = ?",
+        params=(session_id,),
+        order="created_at ASC",
+    )
+    items = store.select(
+        "conversation_item",
+        where="session_id = ?",
+        params=(session_id,),
+        order="created_at ASC",
+    )
+    guidance = store.select(
+        "conversation_guidance_event",
+        where="session_id = ?",
+        params=(session_id,),
+        order="created_at ASC",
+    )
+    drafts = store.select(
+        "conversation_draft_action",
+        where="session_id = ?",
+        params=(session_id,),
+        order="created_at ASC",
+    )
+    packs = store.select(
+        "conversation_session_pack",
+        where="session_id = ?",
+        params=(session_id,),
+        order="created_at ASC",
+    )
+    confirmed = [
+        item for item in items
+        if item["review_status"] in {"USER_CONFIRMED", "USER_EDITED", "SOURCE_CONFIRMED"}
+    ]
+    candidates = [item for item in items if item["review_status"] == "AI_EXTRACTED"]
+    source_manifest: list[dict[str, Any]] = []
+    quick_notes: list[dict[str, Any]] = []
+    for pack in packs:
+        payload = dict(pack.get("payload") or {})
+        for source in payload.get("sources") or []:
+            source_manifest.append({
+                "material_id": source.get("material_id") or "",
+                "version_id": source.get("version_id") or "",
+                "title": source.get("title") or "",
+                "kind": source.get("kind") or "",
+                "usage": source.get("usage") or "",
+                "content_hash": source.get("content_hash") or "",
+                "is_personal_evidence": bool(source.get("is_personal_evidence")),
+            })
+        for note in payload.get("quick_notes") or []:
+            quick_notes.append({
+                "id": note.get("id") or "",
+                "title": note.get("title") or "",
+                "content": note.get("content") or "",
+                "kind": "USER_NOTE",
+            })
+
+    return {
+        "kind": "CONVERSATION_SESSION",
+        "contract": "v2.0-R1",
+        "export_manifest": {
+            "categories": [
+                "session", "transcript", "screen_context_observations", "quick_notes", "confirmed_items",
+                "unconfirmed_candidates", "guidance", "draft_actions",
+                "source_manifest", "session_packs",
+            ],
+            "privacy": "LOCAL_EXPORT",
+            "contains_external_secrets": False,
+        },
+        "space": {
+            "id": space["id"],
+            "title": space["title"],
+            "profile": space["profile"],
+        },
+        "session": session,
+        "transcript": transcript,
+        "screen_context_observations": screen_context,
+        "quick_notes": quick_notes,
+        "confirmed_items": confirmed,
+        "unconfirmed_candidates": candidates,
+        "guidance": guidance,
+        "draft_actions": drafts,
+        "source_manifest": source_manifest,
+        "session_packs": packs,
+    }
+
+
+def conversation_history(limit: int = 100) -> list[dict[str, Any]]:
+    rows = store.rows(
+        "SELECT s.*, sp.title AS space_title, sp.profile AS space_profile "
+        "FROM conversation_session s JOIN conversation_space sp ON sp.id = s.space_id "
+        "WHERE s.status = 'ENDED' "
+        "ORDER BY COALESCE(s.ended_at, s.started_at, s.created_at) DESC LIMIT ?",
+        (max(1, min(500, int(limit))),),
+    )
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        session_id = row["id"]
+        row["decisions_count"] = int(store.scalar(
+            "SELECT COUNT(*) FROM conversation_item WHERE session_id = ? AND type = 'Decision' AND state = 'AGREED'",
+            (session_id,),
+        ) or 0)
+        row["commitments_count"] = int(store.scalar(
+            "SELECT COUNT(*) FROM conversation_item WHERE session_id = ? AND type IN ('Commitment','Task') AND state IN ('COMMITTED','DONE')",
+            (session_id,),
+        ) or 0)
+        row["open_questions_count"] = int(store.scalar(
+            "SELECT COUNT(*) FROM conversation_item WHERE session_id = ? AND type = 'OpenQuestion' "
+            "AND state NOT IN ('DONE','SUPERSEDED','UNKNOWN') AND review_status IN ('USER_CONFIRMED','USER_EDITED','SOURCE_CONFIRMED')",
+            (session_id,),
+        ) or 0)
+        row["review_required"] = int(store.scalar(
+            "SELECT COUNT(*) FROM conversation_item WHERE session_id = ? AND review_status = 'AI_EXTRACTED'",
+            (session_id,),
+        ) or 0)
+        out.append(row)
+    return out
+
+
 def home_summary() -> dict[str, Any]:
     spaces = list_spaces("ACTIVE")
     if not spaces:
@@ -982,6 +1786,10 @@ def retention_preview(space_id: str, now: Optional[float] = None) -> dict[str, A
         "SELECT COUNT(*) FROM conversation_draft_action WHERE space_id = ? AND created_at <= ?",
         (space_id, _retention_cutoff(draft_days, now_value)),
     ) or 0)
+    screen_count = int(store.scalar(
+        "SELECT COUNT(*) FROM conversation_screen_context WHERE space_id = ? AND created_at <= ?",
+        (space_id, _retention_cutoff(transcript_days, now_value)),
+    ) or 0)
     return {
         "space_id": space_id,
         "policy": policy,
@@ -989,13 +1797,14 @@ def retention_preview(space_id: str, now: Optional[float] = None) -> dict[str, A
             "transcript_segments": transcript_count,
             "guidance_events": guidance_count,
             "draft_actions": draft_count,
+            "screen_context_observations": screen_count,
         },
         "kept": {
             "confirmed_items": "KEEP",
             "session_packs": "KEEP",
             "provenance_tombstones": "KEEP",
         },
-        "destructive": any((transcript_count, guidance_count, draft_count)),
+        "destructive": any((transcript_count, guidance_count, draft_count, screen_count)),
     }
 
 
@@ -1005,7 +1814,7 @@ def apply_retention(space_id: str, *, confirm: bool = False) -> dict[str, Any]:
         raise ValueError("Retention 会删除本地数据；请先预览并明确确认")
     policy = preview["policy"]
     now_value = store.now()
-    deleted = {"transcript_segments": 0, "guidance_events": 0, "draft_actions": 0}
+    deleted = {"transcript_segments": 0, "guidance_events": 0, "draft_actions": 0, "screen_context_observations": 0}
 
     transcript_cutoff = _retention_cutoff(int(policy.get("transcript_days", 30) or 0), now_value)
     for row in store.select(
@@ -1014,6 +1823,13 @@ def apply_retention(space_id: str, *, confirm: bool = False) -> dict[str, Any]:
         params=(space_id, transcript_cutoff),
     ):
         deleted["transcript_segments"] += int(store.delete("conversation_transcript_segment", row["id"]))
+
+    for row in store.select(
+        "conversation_screen_context",
+        where="space_id = ? AND created_at <= ?",
+        params=(space_id, transcript_cutoff),
+    ):
+        deleted["screen_context_observations"] += int(store.delete("conversation_screen_context", row["id"]))
 
     guidance_cutoff = _retention_cutoff(int(policy.get("guidance_days", 30) or 0), now_value)
     guidance_rows = store.rows(
@@ -1220,6 +2036,7 @@ def diagnostics() -> dict[str, Any]:
     active_sessions = int(store.scalar("SELECT COUNT(*) FROM conversation_session WHERE status = 'ACTIVE'") or 0)
     ended_sessions = int(store.scalar("SELECT COUNT(*) FROM conversation_session WHERE status = 'ENDED'") or 0)
     transcripts = int(store.scalar("SELECT COUNT(*) FROM conversation_transcript_segment") or 0)
+    screen_observations = int(store.scalar("SELECT COUNT(*) FROM conversation_screen_context") or 0)
     confirmed_items = int(store.scalar(
         "SELECT COUNT(*) FROM conversation_item WHERE review_status IN ('USER_CONFIRMED','USER_EDITED','SOURCE_CONFIRMED')"
     ) or 0)
@@ -1248,6 +2065,7 @@ def diagnostics() -> dict[str, Any]:
             "active_sessions": active_sessions,
             "ended_sessions": ended_sessions,
             "transcript_segments": transcripts,
+            "screen_context_observations": screen_observations,
             "confirmed_items": confirmed_items,
             "pending_review_items": pending_items,
             "guidance_shown": shown,
@@ -1262,6 +2080,9 @@ def diagnostics() -> dict[str, Any]:
             "continuity": "AVAILABLE" if spaces > 0 else "LIMITED",
             "review_queue": "NEEDS_ACTION" if pending_items > 0 else "AVAILABLE",
             "external_connectors": "NOT_CONFIGURED",
+            "conversation_screen_context": "MANUAL_AVAILABLE_AUTO_BLOCKED",
+            "conversation_human_coach": "BLOCKED_NOT_WIRED",
+            "external_writeback_execution": "DRAFT_ONLY_NO_CONNECTOR_EXECUTION",
         },
         "evidence": {
             "engineering": "SYNTHETIC_AND_LOCAL_RUNTIME",
@@ -1272,6 +2093,9 @@ def diagnostics() -> dict[str, Any]:
             "remote_telemetry": "OFF",
             "auto_external_writeback": "OFF",
             "speaker_biometric_identity": "OFF",
+            "emotion_sentiment_profiling": "OFF",
+            "hidden_intent_claims": "OFF",
+            "screen_raw_image_persistence": "OFF",
         },
     }
 
@@ -1281,6 +2105,9 @@ def export_space(space_id: str) -> dict[str, Any]:
     items = store.select("conversation_item", where="space_id = ?", params=(space_id,), order="created_at ASC")
     transcript = store.select(
         "conversation_transcript_segment", where="space_id = ?", params=(space_id,), order="created_at ASC"
+    )
+    screen_context = store.select(
+        "conversation_screen_context", where="space_id = ?", params=(space_id,), order="created_at ASC"
     )
     guidance = store.rows(
         "SELECT g.* FROM conversation_guidance_event g JOIN conversation_session s ON s.id = g.session_id "
@@ -1323,8 +2150,8 @@ def export_space(space_id: str) -> dict[str, Any]:
         "contract": "v2.0-R1",
         "export_manifest": {
             "categories": [
-                "transcript", "notes", "confirmed_items", "unconfirmed_candidates",
-                "guidance", "source_manifest", "draft_actions", "provenance_tombstones",
+                "transcript", "screen_context_observations", "notes", "confirmed_items", "unconfirmed_candidates",
+                "guidance", "source_manifest", "open_threads", "draft_actions", "session_packs", "provenance_tombstones",
             ],
             "privacy": "LOCAL_EXPORT",
             "contains_external_secrets": False,
@@ -1334,6 +2161,7 @@ def export_space(space_id: str) -> dict[str, Any]:
         "sessions": detail["sessions"],
         "participants": detail["participants"],
         "transcript": transcript,
+        "screen_context_observations": screen_context,
         "notes": notes,
         "confirmed_items": confirmed,
         "unconfirmed_candidates": candidates,

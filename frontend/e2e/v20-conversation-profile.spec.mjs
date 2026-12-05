@@ -38,6 +38,17 @@ const SESSION = {
   updated_at: 2,
 }
 
+const SCREEN_RUNTIME_OFF = {
+  mode: 'OFF',
+  available: true,
+  route: 'UNAVAILABLE',
+  model_name: '',
+  model_id: '',
+  fingerprint: '',
+  raw_image_persisted: false,
+  blockers: [],
+}
+
 const DECISION = {
   id: 'ci-decision',
   space_id: SPACE.id,
@@ -128,7 +139,7 @@ function mocks() {
     if (pathname === `/api/product/conversation/spaces/${SPACE.id}/retention`) return {
       space_id: SPACE.id,
       policy: { preset: 'STANDARD', transcript_days: 30, guidance_days: 30, draft_days: 30 },
-      would_delete: { transcript_segments: 0, guidance_events: 0, draft_actions: 0 },
+      would_delete: { transcript_segments: 0, guidance_events: 0, draft_actions: 0, screen_context_observations: 0 },
       kept: { confirmed_items: 'KEEP', session_packs: 'KEEP', provenance_tombstones: 'KEEP' },
       destructive: false,
     }
@@ -141,6 +152,83 @@ function mocks() {
         { key: 'mode', label: '帮助方式', value: 'BALANCED', ok: true },
       ],
       blockers: [],
+      warnings: [],
+      policy: SESSION.policy,
+      resolved_ai_behavior: {
+        policy: 'AI_ALLOWED',
+        manual_ask: true,
+        manual_guidance: true,
+        automatic_transcript_guidance: true,
+        automatic_candidate_extraction: true,
+        expected_by_user_report: false,
+        engine: 'LOCAL_DETERMINISTIC',
+      },
+      processing_runtime: {
+        mode: 'LOCAL',
+        capture_mode: 'NOTES_ONLY',
+        configured_stt_provider: 'whisper',
+        main_audio_remote_possible: false,
+        self_mic_remote_possible: false,
+        data_path: {
+          capture: 'STRUCTURED_NOTES_ONLY',
+          stt: 'NOT_USED',
+          inference: 'LOCAL_DETERMINISTIC',
+          retention: 'LOCAL_PRODUCT_DB',
+          writeback: 'LOCAL_REVIEWED_DRAFT_ONLY',
+          audio_retention: 'OFF',
+          transcript_retention: 'SPACE_POLICY',
+        },
+        blockers: [],
+      },
+      screen_runtime: SCREEN_RUNTIME_OFF,
+      pack_preview: {
+        goal_ids: [],
+        selected_source_ids: ['benchmark-note'],
+        selected_quick_note_ids: [],
+        sources: [{
+          material_id: 'benchmark-note',
+          version_id: 'mv-benchmark-v1',
+          title: 'Q4 Benchmark',
+          kind: 'PROJECT',
+          usage: 'FACTS',
+          content_hash: 'sha256:fixture',
+          is_personal_evidence: true,
+        }],
+        skipped_sources: [],
+        quick_notes: [],
+        missing_quick_note_ids: [],
+        participants_count: 1,
+        confirmed_items_count: 1,
+        expression_profile: { conclusion_first: true, target_seconds: 60, shape: 'bullet' },
+        resolved_ai_behavior: {
+          policy: 'AI_ALLOWED',
+          manual_ask: true,
+          manual_guidance: true,
+          automatic_transcript_guidance: true,
+          automatic_candidate_extraction: true,
+          expected_by_user_report: false,
+          engine: 'LOCAL_DETERMINISTIC',
+        },
+        processing_runtime: {
+          mode: 'LOCAL',
+          capture_mode: 'NOTES_ONLY',
+          configured_stt_provider: 'whisper',
+          main_audio_remote_possible: false,
+          self_mic_remote_possible: false,
+          data_path: {
+            capture: 'STRUCTURED_NOTES_ONLY',
+            stt: 'NOT_USED',
+            inference: 'LOCAL_DETERMINISTIC',
+            retention: 'LOCAL_PRODUCT_DB',
+            writeback: 'LOCAL_REVIEWED_DRAFT_ONLY',
+            audio_retention: 'OFF',
+            transcript_retention: 'SPACE_POLICY',
+          },
+          blockers: [],
+        },
+        screen_runtime: SCREEN_RUNTIME_OFF,
+        policy: { ...SESSION.policy, capture_mode: 'NOTES_ONLY', processing_mode: 'LOCAL', assistance_mode: 'BALANCED' },
+      },
       privacy_note: '记录规则依场景与组织政策而异。',
     }
     if (pathname === `/api/product/conversation/sessions/${SESSION.id}/start` && method === 'POST') {
@@ -148,6 +236,96 @@ function mocks() {
       return { session, pack: { id: 'cpack-v2', digest: 'abc' } }
     }
     if (pathname === `/api/product/conversation/sessions/${SESSION.id}` && method === 'GET') return session
+    if (pathname === `/api/product/conversation/sessions/${SESSION.id}/context` && method === 'GET') return {
+      session_id: SESSION.id,
+      conversation_state: {
+        phase: 'PARTICIPATE',
+        current_topic: '',
+        user_speaking: false,
+        direct_question_pending: false,
+        audience_context: {},
+        items: [
+          { id: DECISION.id, type: DECISION.type, state: DECISION.state, title: DECISION.title, review_status: DECISION.review_status },
+        ],
+        open_threads: threadOpen ? [{ id: THREAD.id, kind: THREAD.kind, text: THREAD.text, owner_id: '' }] : [],
+        last_guidance_id: '',
+      },
+      space: { id: SPACE.id, profile: SPACE.profile, title: SPACE.title },
+      brief: {
+        goal: SPACE.default_goal,
+        agenda: [THREAD.text],
+        expected_questions: [REVIEWED_OPEN.title],
+        open_threads: [{
+          id: THREAD.id,
+          kind: THREAD.kind,
+          text: THREAD.text,
+          owner_id: THREAD.owner_id,
+          source_refs: THREAD.source_refs,
+        }],
+        unresolved_count: 1,
+        known_participants: 1,
+        contribution_candidates: [{ text: DECISION.title, source_refs: DECISION.source_refs, kind: 'RECALL' }],
+      },
+      sources: [{
+        material_id: 'benchmark-note',
+        version_id: 'mv-benchmark-v1',
+        title: 'Q4 Benchmark',
+        kind: 'PROJECT',
+        usage: 'FACTS',
+        content_hash: 'sha256:fixture',
+        is_personal_evidence: true,
+      }],
+      quick_notes: [],
+      participants: [{
+        id: 'cp-1',
+        display_name: 'Alex',
+        role: 'Backend',
+        organization: '',
+        counterparty_state: {
+          known_explicit: {
+            priority: '迁移稳定性',
+            concern: '回滚风险',
+            stated_position: '先灰度再全量',
+            decision_authority: '架构方案批准人',
+            relationship_context: '客户技术负责人',
+          },
+          source_refs: [{ kind: 'USER_NOTE', excerpt: 'Alex 明确关注回滚风险' }],
+          confidence: 1,
+          temporary_inferences: [],
+          unknown: [],
+        },
+      }],
+      expression_profile: { conclusion_first: true, target_seconds: 60, shape: 'bullet' },
+      resolved_ai_behavior: {
+        policy: 'AI_ALLOWED',
+        manual_ask: true,
+        manual_guidance: true,
+        automatic_transcript_guidance: true,
+        automatic_candidate_extraction: true,
+        expected_by_user_report: false,
+        engine: 'LOCAL_DETERMINISTIC',
+      },
+      processing_runtime: {
+        mode: 'LOCAL',
+        capture_mode: 'NOTES_ONLY',
+        configured_stt_provider: 'whisper',
+        main_audio_remote_possible: false,
+        self_mic_remote_possible: false,
+        data_path: {
+          capture: 'STRUCTURED_NOTES_ONLY',
+          stt: 'NOT_USED',
+          inference: 'LOCAL_DETERMINISTIC',
+          retention: 'LOCAL_PRODUCT_DB',
+          writeback: 'LOCAL_REVIEWED_DRAFT_ONLY',
+          audio_retention: 'OFF',
+          transcript_retention: 'SPACE_POLICY',
+        },
+        blockers: [],
+      },
+      screen_runtime: SCREEN_RUNTIME_OFF,
+      policy: SESSION.policy,
+      pack_digest: 'abcdef1234567890',
+    }
     if (pathname === `/api/product/conversation/sessions/${SESSION.id}` && method === 'PATCH') {
       session = { ...session, ...request.postDataJSON() }
       return session
@@ -254,6 +432,28 @@ test.describe('v2.0 Conversation Profile', () => {
     await page.getByRole('button', { name: '开始会话' }).click()
     await expect(page).toHaveURL(new RegExp(`#/conversation/live/${SESSION.id}`))
     await expect(page.getByTestId('conversation-live')).toBeVisible()
+    await expect(page.getByTestId('conversation-session-pulse')).toBeVisible()
+    await expect(page.getByText('Session Pulse')).toBeVisible()
+    await expect(page.getByText(SPACE.default_goal)).toBeVisible()
+    await expect(page.getByText('PACK abcdef12')).toBeVisible()
+    await expect(page.getByText('Frozen Open Threads')).toBeVisible()
+    await expect(page.getByText(REVIEWED_OPEN.title).last()).toBeVisible()
+    await expect(page.getByText('Inference · LOCAL_DETERMINISTIC')).toBeVisible()
+    await expect(page.getByText('Retention · LOCAL_PRODUCT_DB')).toBeVisible()
+    await expect(page.getByText('Write-back · LOCAL_REVIEWED_DRAFT_ONLY')).toBeVisible()
+    await expect(page.getByText('Screen · OFF')).toBeVisible()
+    await expect(page.getByText('Raw screen image · NOT STORED')).toBeVisible()
+    await expect(page.getByText('Frozen AI behavior')).toBeVisible()
+    await expect(page.getByText('Policy · AI_ALLOWED')).toBeVisible()
+    await expect(page.getByText('Auto Guidance · ON')).toBeVisible()
+    await expect(page.getByText('Auto Extraction · ON')).toBeVisible()
+    await page.getByText('高级 / 手动 Guidance 验证').click()
+    await expect(page.getByLabel('当前受众')).toHaveValue('cp-1')
+    await expect(page.getByPlaceholder('对方明确角色，例如 CTO / 客户')).toHaveValue('Backend')
+    await expect(page.getByPlaceholder('对方明确优先级')).toHaveValue('迁移稳定性')
+    await expect(page.getByPlaceholder('对方明确 concern')).toHaveValue('回滚风险')
+    await expect(page.getByPlaceholder('明确决策权限（可选）')).toHaveValue('架构方案批准人')
+    await expect(page.getByPlaceholder('关系上下文，例如客户技术负责人')).toHaveValue('客户技术负责人')
 
     await page.getByLabel('当前话题').fill('offline migration')
     await page.getByLabel('值得补充的候选内容（如有）').fill('Q4 benchmark 已覆盖 10x data scale')
@@ -362,6 +562,213 @@ test.describe('v2.0 Conversation Profile', () => {
     await page.getByRole('button', { name: '继续' }).click()
     await page.getByRole('button', { name: '停止转写' }).click()
     await expect(page.getByText('OFF', { exact: true })).toBeVisible()
+  })
+
+  test('Review Queue never silently assigns unknown commitment owner to me', async ({ context, page }) => {
+    const base = mocks()
+    let reviewed = false
+    let reviewBody = null
+    await installMocks(context, {
+      messages: COMMON_WS_BOOTSTRAP,
+      localStorage: { 'ia-color-scheme': 'vscode-light-plus', 'chengzhu-product-profile': 'conversation' },
+      apiOverrides: async (pathname, method, request) => {
+        if (pathname === `/api/product/conversation/sessions/${SESSION.id}/continue`) {
+          return {
+            session: { ...SESSION, status: 'ENDED', ended_at: 3 },
+            decisions: [DECISION],
+            commitments: reviewed ? [{ ...COMMITMENT_CANDIDATE, state: 'COMMITTED', owner_id: 'Alex', review_status: 'USER_CONFIRMED' }] : [],
+            open_questions: [],
+            candidates: reviewed ? [] : [COMMITMENT_CANDIDATE],
+            what_changed: reviewed ? [{ ...COMMITMENT_CANDIDATE, state: 'COMMITTED', owner_id: 'Alex', review_status: 'USER_CONFIRMED' }] : [DECISION],
+            pins: [],
+            next_focus: null,
+            review_required: reviewed ? 0 : 1,
+          }
+        }
+        if (pathname === `/api/product/conversation/items/${COMMITMENT_CANDIDATE.id}/review` && method === 'POST') {
+          reviewBody = request.postDataJSON()
+          reviewed = true
+          return { ...COMMITMENT_CANDIDATE, state: 'COMMITTED', owner_id: reviewBody.patch.owner_id, review_status: 'USER_CONFIRMED' }
+        }
+        return base(pathname, method, request)
+      },
+    })
+    await page.goto(`/#/conversation/spaces/${SPACE.id}/sessions`)
+    await page.getByRole('button', { name: 'Continue' }).click()
+    await expect(page.getByText('补 rollout plan')).toBeVisible()
+    const confirm = page.getByRole('button', { name: '确认' }).last()
+    await expect(confirm).toBeDisabled()
+    await expect(page.getByText(/不要把主音频里的“我”自动当成当前用户/)).toBeVisible()
+    await page.getByLabel('确认 Owner').fill('Alex')
+    await expect(confirm).toBeEnabled()
+    await confirm.click()
+    await expect.poll(() => reviewBody?.patch?.owner_id ?? '').toBe('Alex')
+    await expect(page.getByText('没有未确认事项。')).toBeVisible()
+  })
+
+
+  test('Decision supersession is explicit, directional, and preserves the old Decision', async ({ context, page }) => {
+    const base = mocks()
+    let oldState = 'AGREED'
+    let nextState = 'PROPOSED'
+    let nextReview = 'AI_EXTRACTED'
+    let nextSupersedes = ''
+    const replacement = {
+      ...DECISION,
+      id: 'ci-decision-v3',
+      state: nextState,
+      title: 'offline migration 采用 v3',
+      review_status: nextReview,
+      supersedes_id: nextSupersedes,
+      created_at: 3,
+      updated_at: 3,
+    }
+    await installMocks(context, {
+      messages: COMMON_WS_BOOTSTRAP,
+      localStorage: { 'ia-color-scheme': 'vscode-light-plus', 'chengzhu-product-profile': 'conversation' },
+      apiOverrides: async (pathname, method, request) => {
+        if (pathname === `/api/product/conversation/spaces/${SPACE.id}` && method === 'GET') {
+          const original = await base(pathname, method, request)
+          return {
+            ...original,
+            decisions: [
+              { ...DECISION, state: oldState },
+              { ...replacement, state: nextState, review_status: nextReview, supersedes_id: nextSupersedes },
+            ],
+          }
+        }
+        if (pathname === '/api/product/conversation/items/ci-decision-v3/review' && method === 'POST') {
+          const body = request.postDataJSON()
+          if (body.action === 'SUPERSEDE') {
+            oldState = 'SUPERSEDED'
+            nextState = 'AGREED'
+            nextReview = 'USER_CONFIRMED'
+            nextSupersedes = DECISION.id
+          }
+          return { ...replacement, state: nextState, review_status: nextReview, supersedes_id: nextSupersedes }
+        }
+        return base(pathname, method, request)
+      },
+    })
+    await page.goto(`/#/conversation/spaces/${SPACE.id}/decisions`)
+    await expect(page.getByText('offline migration 采用 v3')).toBeVisible()
+    await page.getByLabel('要替代的旧 Decision').selectOption(DECISION.id)
+    await page.getByRole('button', { name: '确认并替代旧 Decision' }).click()
+    await expect(page.getByText(`supersedes ${DECISION.id}`)).toBeVisible()
+    await expect(page.getByText('SUPERSEDED', { exact: true })).toBeVisible()
+    await expect(page.getByText('AGREED', { exact: true })).toBeVisible()
+  })
+
+
+  test('Continue exposes reviewed local write-back drafts without claiming connector execution', async ({ context, page }) => {
+    await installMocks(context, {
+      messages: COMMON_WS_BOOTSTRAP,
+      localStorage: { 'ia-color-scheme': 'vscode-light-plus', 'chengzhu-product-profile': 'conversation' },
+      apiOverrides: mocks(),
+    })
+    await page.goto(`/#/conversation/spaces/${SPACE.id}/sessions`)
+    await page.getByRole('button', { name: 'Continue' }).click()
+    await expect(page.getByText('这场之后')).toBeVisible()
+    await page.getByRole('button', { name: 'Decision Log Draft' }).click()
+    await expect(page.getByText('Architecture Review · Decision Log Draft')).toBeVisible()
+    await expect(page.getByText('- offline migration 采用 v2 · state=AGREED')).toBeVisible()
+    await expect(page.getByText(/不代表已发送邮件、创建 task \/ issue 或写入 decision log/)).toBeVisible()
+    await page.getByRole('button', { name: '确认草稿' }).click()
+    await expect(page.getByText('APPROVED')).toBeVisible()
+  })
+
+
+  test('Conversation global search stays grounded in Space Session time and source', async ({ context, page }) => {
+    await installMocks(context, {
+      messages: COMMON_WS_BOOTSTRAP,
+      localStorage: { 'ia-color-scheme': 'vscode-light-plus', 'chengzhu-product-profile': 'conversation' },
+      apiOverrides: mocks(),
+    })
+    await page.goto('/#/conversation/spaces?find=Decision')
+    await expect(page.getByTestId('conversation-search')).toBeVisible()
+    await expect(page.getByText('查找长期对话事实')).toBeVisible()
+    await expect(page.getByText('offline migration 采用 v2')).toBeVisible()
+    await expect(page.getByText(/PDIG · Android Architecture · Architecture Review/)).toBeVisible()
+    await expect(page.getByText(/来源：TRANSCRIPT_SEGMENT/)).toBeVisible()
+    await page.getByRole('button', { name: /offline migration 采用 v2/ }).click()
+    await expect(page).toHaveURL(new RegExp(`#/conversation/spaces/${SPACE.id}/decisions`))
+  })
+
+
+  test('MANUAL Screen Context stays in Conversation namespace and never returns raw screenshot bytes', async ({ context, page }) => {
+    const base = mocks()
+    const manualScreen = async (pathname, method, request) => {
+      if (pathname === `/api/product/conversation/sessions/${SESSION.id}` && method === 'GET') {
+        return { ...SESSION, policy: { ...SESSION.policy, screen_context: 'MANUAL' } }
+      }
+      if (pathname === `/api/product/conversation/sessions/${SESSION.id}/context` && method === 'GET') {
+        const original = await base(pathname, method, request)
+        return {
+          ...original,
+          policy: { ...SESSION.policy, screen_context: 'MANUAL' },
+          screen_runtime: {
+            mode: 'MANUAL',
+            available: true,
+            route: 'LOCAL',
+            model_name: 'local-vision',
+            model_id: 'vision-local',
+            fingerprint: 'vision-fp',
+            raw_image_persisted: false,
+            blockers: [],
+          },
+        }
+      }
+      if (pathname === `/api/product/conversation/sessions/${SESSION.id}/screen-context` && method === 'GET') return { items: [] }
+      if (pathname === `/api/product/conversation/sessions/${SESSION.id}/screen-context/capture` && method === 'POST') {
+        return {
+          id: 'csc-e2e',
+          space_id: SPACE.id,
+          session_id: SESSION.id,
+          capture_mode: 'MANUAL',
+          region: request.postDataJSON().region === 'configured' ? 'left_half' : request.postDataJSON().region,
+          text: '截图可见：rollback owner = Alex；版本 v2。',
+          image_hash: 'abcdef1234567890abcdef1234567890',
+          vision_model: 'vision-local',
+          vision_route: 'LOCAL',
+          vision_fingerprint: 'vision-fp',
+          source: 'LOCAL_SCREEN_CAPTURE',
+          created_at: 4,
+        }
+      }
+      return base(pathname, method, request)
+    }
+    await installMocks(context, {
+      messages: COMMON_WS_BOOTSTRAP,
+      localStorage: { 'ia-color-scheme': 'vscode-light-plus', 'chengzhu-product-profile': 'conversation' },
+      apiOverrides: manualScreen,
+    })
+    await page.goto(`/#/conversation/live/${SESSION.id}`)
+    await expect(page.getByTestId('conversation-screen-context')).toBeVisible()
+    await expect(page.getByText(/原图不保存/)).toBeVisible()
+    await expect(page.getByText('LOCAL', { exact: true }).last()).toBeVisible()
+    await page.getByRole('button', { name: '抓取一次' }).click()
+    await expect(page.getByText('截图可见：rollback owner = Alex；版本 v2。')).toBeVisible()
+    await expect(page.getByText('OBSERVED_NOT_CONFIRMED')).toBeVisible()
+    await expect(page.getByText(/raw image NOT STORED/)).toBeVisible()
+    await expect(page.locator('body')).not.toContainText('data:image/')
+  })
+
+
+  test('Conversation History stays inside Conversation Profile and returns to the same Space', async ({ context, page }) => {
+    await installMocks(context, {
+      messages: COMMON_WS_BOOTSTRAP,
+      localStorage: { 'ia-color-scheme': 'vscode-light-plus', 'chengzhu-product-profile': 'conversation' },
+      apiOverrides: mocks(),
+    })
+    await page.goto('/#/conversation')
+    await page.getByRole('button', { name: /历史/ }).first().click()
+    await expect(page).toHaveURL(/#\/history/)
+    await expect(page.getByTestId('conversation-history')).toBeVisible()
+    await expect(page.getByText('Review #1')).toBeVisible()
+    await expect(page.getByText('1 Decisions')).toBeVisible()
+    await page.getByRole('button', { name: /Review #1/ }).click()
+    await expect(page).toHaveURL(new RegExp(`#/conversation/spaces/${SPACE.id}/sessions`))
+    await expect(page.getByTestId('conversation-space')).toBeVisible()
   })
 
   test('Conversation surfaces remain usable at 390px', async ({ context, page }) => {

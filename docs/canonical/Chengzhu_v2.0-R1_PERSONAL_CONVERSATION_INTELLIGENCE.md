@@ -952,11 +952,7 @@ Audio store        = OFF
 
 这里的 `Inference = LOCAL_DETERMINISTIC` 只描述当前 Conversation Guidance / Manual Ask runtime；未来一旦接入 LLM provider，必须改成按真实 resolved provider 计算，不能继续沿用这个标签。
 
-Conversation Screen Context 已产品化 **MANUAL + explicit-start AUTO**。MANUAL 每次由用户主动抓取一次；AUTO 只表示本场 policy 允许自动观察，**不会随 Session 自动启动**，进入 Live 后仍要求用户第二次显式启动，并持续显示 ACTIVE / OFF THE RECORD / AUTO STOPPED 状态。AUTO 要求用户报告 participant consent/allowance 与 transparency plan；支持一键 Off the record、显式停止、同帧去重、限频、连续错误 fail-stop，Session end/delete/Space erase 强制停止。两种模式的原图都只在内存中送入冻结的 vision route，不落库；product.db 只保存提取文本、image hash、vision model/route/fingerprint，并作为 `OBSERVED_NOT_CONFIRMED` source。LOCAL processing 下 remote vision 必须 fail-closed，Session 开始后 vision fingerprint 变化也必须拒绝继续。
-
-Conversation `PRIVATE_OVERLAY` 已接入桌面 runtime：policy 选择本身不会被当成“已保护”；点击 Start 前前端必须通过 Electron bridge 临时启用 `setContentProtection`、回读验证，并把 runtime proof 交给 backend。proof 缺失/无效时 fail-closed；verified state 冻结进 Session Pack，Live 显示 ACTIVE / UNKNOWN；正常 End 后恢复会话开始前的全局 Share Privacy 默认。Web fallback 没有 Electron bridge 时不能以该 policy 开始。该机制只是受支持窗口捕获路径上的 best-effort content protection，**不构成安全、隐身或“不可检测”承诺**。
-
-Conversation Human Coach 已进入真实 runtime：`HUMAN_ALLOWED` 只在本场 frozen policy + participant transparency plan 满足时可用；必须进入 Live 后显式创建一次性 session-scoped link，并逐项授权 transcript / AI Guidance / frozen Session Context。helper 不读取 Interview Resume/JD，未授权字段不会旁路暴露；每条 advice 同时通过 session-targeted realtime cue 与 `conversation_guidance_event(kind=HUMAN_COACH)` 审计，但 source 明确 `is_evidence=false`，不会进入 Conversation Item truth / memory / extraction。Session end/delete/Space erase 自动 revoke。`RUNTIME_AVAILABLE` 仍不等于 beta.2 public prerelease、stable v2 或真实用户验证。external connector permission 仍保持 blocked / fail-closed。
+Conversation Screen Context 当前只产品化 **MANUAL**：用户每次主动抓取一次，原图仅在内存中送入冻结的 vision route，不落库；product.db 只保存提取文本、image hash、vision model/route/fingerprint，并作为 `OBSERVED_NOT_CONFIRMED` source 进入 Manual Ask。LOCAL processing 下 remote vision 必须 fail-closed，Session 开始后 vision fingerprint 变化也必须拒绝继续抓取。AUTO Screen Context、Human Coach、Private Overlay / Share Privacy 与 external connector permission 仍必须显式阻断。
 
 外部 action 先进入 Review Queue，再由用户确认。
 
@@ -978,10 +974,10 @@ Conversation Human Coach 已进入真实 runtime：`HUMAN_ALLOWED` 只在本场 
 
 以下能力不能因为 Interview 已有就直接复用，而必须通过 Conversation 自己的 policy / runtime proof：
 
-- Share Privacy / Private Overlay；
-- screenshot / screen monitoring。
+- overlay / Private Share；
+- automatic screenshot / screen monitoring。
 
-Manual 与 AUTO Screen Context 都已使用独立 Conversation namespace。AUTO 的进入条件冻结为：
+Manual Screen Context 已以独立 Conversation namespace 落地；任何进一步的自动 screen capture 或 overlay 进入 Conversation 前仍必须同时满足：
 
 1. 不写入 Interview state / history；
 2. 独立 Session Policy / source visibility；
@@ -994,7 +990,7 @@ Manual 与 AUTO Screen Context 都已使用独立 Conversation namespace。AUTO 
 9. Session end/delete/Space erase 强制停止；
 10. runtime evidence 必须证明没有静默捕获或共享。
 
-Private Overlay 仍未满足独立 Conversation presenter-visible runtime，因此继续保持 Preflight blocked。
+Manual Screen Context 已满足这些边界并只允许显式单次抓取；AUTO Screen Context 与 Private Overlay 在这些条件满足前继续保持 Preflight blocked。
 
 ## Phase 2 — Read-only Context Connectors
 

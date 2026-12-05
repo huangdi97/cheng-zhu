@@ -353,10 +353,7 @@ export default function ConversationLivePage({ sessionId }: { sessionId: string 
   return (
     <Page wide testId="conversation-live">
       <PageHeader eyebrow="Conversation Beta" title={s.title} subtitle={`${s.status} · ${s.assistance_mode} · ${s.processing_mode} · AI ${s.policy?.ai_assistance ?? 'AI_ALLOWED'} · Human ${s.policy?.human_assistance ?? 'HUMAN_PRACTICE_ONLY'}`}
-        actions={<div className="flex flex-wrap items-center gap-2">
-          {s.policy?.screen_context === 'AUTO' ? <StatusBadge tone={screenAutoStatusError ? 'warn' : screenAuto?.active ? (screenAuto.paused ? 'warn' : 'ok') : screenAuto?.last_error ? 'warn' : 'muted'}>SCREEN AUTO · {screenAutoStatusError ? 'UNKNOWN' : screenAuto?.active ? (screenAuto.paused ? 'OFF THE RECORD' : 'ACTIVE') : screenAuto?.last_error ? 'STOPPED' : 'NOT STARTED'}</StatusBadge> : null}
-          <PrimaryButton disabled={busy || captureBusy || s.status === 'ENDED'} onClick={end} icon={<Square className="h-3.5 w-3.5" />}>结束并 Continue</PrimaryButton>
-        </div>} />
+        actions={<PrimaryButton testId="conversation-end-session" disabled={busy || s.status === 'ENDED'} onClick={end} icon={<Square className="h-3.5 w-3.5" />}>结束并 Continue</PrimaryButton>} />
 
       {error ? <ErrorState message={error} /> : null}
 
@@ -600,8 +597,7 @@ export default function ConversationLivePage({ sessionId }: { sessionId: string 
           <p className="mt-2 text-[10px] text-text-muted">{summary.profile_outcome.interpretation}</p>
         </div> : null}
         {summary.next_focus ? <p className="mt-4 text-sm text-text-primary">Next Focus · {summary.next_focus.title}</p> : null}
-        <ConversationPilotFeedbackPanel sessionId={summary.session.id} presentation="POST_SESSION" />
-        <div className="mt-4"><PrimaryButton onClick={() => navigate(paths.conversationSpace(s.space_id, 'sessions'))}>回到 Space · Continue</PrimaryButton></div>
+        <div className="mt-4"><PrimaryButton testId="conversation-return-continue" onClick={() => navigate(paths.conversationSpace(s.space_id, 'sessions'))}>回到 Space · Continue</PrimaryButton></div>
       </div> : null}
     </Page>
   )

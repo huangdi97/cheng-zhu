@@ -31,13 +31,12 @@ from typing import Any, Iterable
 
 
 ROOT = Path(__file__).resolve().parents[1]
-WORKSPACE_CONTRACT = "v2.0-R1-pilot-workspace-7"
-MIN_PRODUCT_SCHEMA = 13
+WORKSPACE_CONTRACT = "v2.0-R1-pilot-workspace-5"
+MIN_PRODUCT_SCHEMA = 12
 DEFAULT_POLICY = ROOT / "docs" / "evals" / "V2_CONVERSATION_STABLE_PROMOTION_POLICY.json"
 
-TOOLCHAIN_FINGERPRINT_CONTRACT = "v2.0-R1-pilot-toolchain-3"
+TOOLCHAIN_FINGERPRINT_CONTRACT = "v2.0-R1-pilot-toolchain-1"
 TOOLCHAIN_RELATIVE_PATHS = (
-    "scripts/runtime_fingerprint.py",
     "scripts/v2_conversation_pilot_workspace.py",
     "scripts/v2_conversation_label_seed.py",
     "scripts/v2_conversation_feedback_export.py",
@@ -70,7 +69,7 @@ def _require_toolchain(metadata: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(frozen, dict):
         raise ValueError(
             "pilot workspace has no frozen evaluator toolchain; historical workspace remains historical evidence "
-            "and cannot be re-evaluated under workspace contract v7"
+            "and cannot be re-evaluated under workspace contract v5"
         )
     current = _toolchain_fingerprint()
     if frozen != current:
@@ -1021,10 +1020,9 @@ This directory is **local evidence workspace**, not a release artifact and not p
    favorable self-report or independent-review subsets, leaving required labels
    null, or using a disallowed source fails closed before Stable evaluation.
 3. Keep raw labels and review seeds local. Do not commit them to a public repository.
-4. Use only Sessions created by a packaged prerelease that embeds build provenance. All selected Sessions must share one normalized product-runtime fingerprint. Source-checkout Sessions, pre-v13 historical Sessions, or mixed runtime fingerprints are not Stable-pilot eligible.
-5. Keep the exact evaluator checkout/toolchain used to initialize this workspace. Contract v6 freezes SHA256 for the workspace orchestrator and all evidence-evaluator helper scripts; finalize/evaluate fail closed if they drift.
-6. Finalize only after you can truthfully make every required operator attestation.
-7. Evaluate with the finalized manifest plus independent-review file(s).
+4. Keep the exact evaluator checkout/toolchain used to initialize this workspace. Contract v5 freezes SHA256 for the workspace orchestrator and all evidence-evaluator helper scripts; finalize/evaluate fail closed if they drift.
+5. Finalize only after you can truthfully make every required operator attestation.
+6. Evaluate with the finalized manifest plus independent-review file(s).
 
 The workspace tool never verifies human identity, real-world authorization, participant consent or PMF.
 A Stable Gate PASS only permits a separate stable-release review.
@@ -1123,7 +1121,6 @@ def init_workspace(
                 "cross_session_space_user_binding": policy.get("cross_session_space_user_binding"),
             },
             "toolchain": _toolchain_fingerprint(),
-            "runtime_baseline": runtime_baseline,
             "cohort": cohort_summary,
             "selected_session_ids": sorted(selected_ids),
             "outputs": {
@@ -1262,7 +1259,6 @@ def finalize_workspace(
         "final_manifest_sha256": _sha256(final_path),
         "policy_sha256": _sha256(workspace / "stable-promotion-policy.json"),
         "toolchain": toolchain,
-        "runtime_baseline": runtime_baseline,
         "cohort": cohort_summary,
         "attestations_are_operator_declarations": True,
         "real_user_identity_system_verified": False,
@@ -1400,7 +1396,6 @@ def evaluate_workspace(
             "contract_version": WORKSPACE_CONTRACT,
             "evaluated_at": _utc_now(),
             "toolchain": toolchain,
-            "runtime_baseline": runtime_baseline,
             "inputs": {
                 "selected_cohort_snapshot_sha256": _sha256(cohort_snapshot_path),
                 "selected_cohort_logical_sha256": _canonical_json_sha256(

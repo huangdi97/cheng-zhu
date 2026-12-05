@@ -27,28 +27,17 @@ Current channel truth:
 
 ```text
 Stable Latest = v1.4.2
-Conversation Public Beta = v2.0.0-beta.2
+Conversation Beta Published = v2.0.0-beta.7
+Published Beta tag/source SHA = dc2188cd6b796b5dca9baf0eac2372da7be5bbf2
+Published Beta packaged Stable Policy = v2.0-R1-stable-promotion-7
+V2_BETA_PRERELEASE_PUBLISHED = TRUE
 Stable v2 = NOT CLAIMED
 PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW = FALSE
 REAL_USER_VALIDATED = FALSE
 PMF_PROVEN = FALSE
 ```
 
-Current beta.2 checkpoint:
-
-```text
-INITIAL_DRAFT_SOURCE_SHA = b0c9e9bd7e46070dd9777fc3951ff993855790a8
-FINAL_PUBLISH_SOURCE_SHA = cac605edf413ec248babf02ea9f73da708d156f8
-RELEASE_RUN = 37871601889
-DRAFT_RELEASE = v2.0.0-beta.2
-DRAFT_ASSETS = UPLOADED
-DOWNLOAD_BACK_SHA256 = PASS
-DOWNLOADED_INSTALLER_REPLAY = PASS
-DOWNLOADED_PACKAGED_SMOKE = PASS
-PUBLICATION = PUBLISHED_PRERELEASE
-```
-
-The first publish attempt failed only in the final PowerShell publish step after download-back verification. PR #54 fixed that release-engineering parser defect and merged as `cac605edf413ec248babf02ea9f73da708d156f8`. After PR #54 merged, `cac605...` itself completed the full main CI gate, and the generic publisher automatically dispatched Release run `37871601889` with `source_sha=cac605...`. That run is now the authoritative final beta.2 publish attempt; if it succeeds, tag and binaries must both resolve to `cac605...`. The earlier `b0c9...` draft remains historical verification evidence only.
+Published beta.7 provenance is recorded in `docs/releases/V2_0_0_BETA_7_PUBLICATION_PROVENANCE.md`. beta.7 is the **Stable-evidence correctness** prerelease. It was published from exact green main/tag SHA `dc2188cd6b796b5dca9baf0eac2372da7be5bbf2` through main CI #992 and Release run #324 after dependency-security, Backend/Frontend/Desktop gates, Windows build, packaged UI evidence, clean-install replay, installed-layout smoke, draft download-back, SHA256 verification, final publish, Release-page truth regression, Stable-Latest preservation, public tag/source equality and post-publish verification-artifact upload all completed successfully. It retains beta.6's real-pilot operationalization stack and packages **Stable Policy v7**: a qualifying longitudinal Space must contain >=3 authorized Sessions all bound to the same pseudonymous `user_ref`; mixed-user Spaces fail closed. Numerical quality thresholds, min_n values, profile floors, label-source rules and the unique-event-per-metric sample unit remain unchanged. beta.6 / beta.5 / beta.4 / beta.3 remain immutable historical releases and must not be rewritten as containing beta.7 changes. The original beta.7 release-notes asset was authored pre-publication and remains immutable; the generated published-status block plus beta.7 publication provenance are authoritative for current publication state.
 
 The generic publisher is `.github/workflows/publish-current-version-on-green-main.yml`. It reads the version from the exact green main SHA and dispatches `release.yml` against that immutable SHA. Historical version-specific publishers may remain for release provenance; they must no-op when the current version does not match their pinned version.
 

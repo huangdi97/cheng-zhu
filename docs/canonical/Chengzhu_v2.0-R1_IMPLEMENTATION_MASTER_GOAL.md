@@ -909,14 +909,54 @@ PMF_PROVEN = TRUE
 
 当前下一阶段按顺序是：
 
-1. **公开 beta.2 已完成**：`v2.0.0-beta.2` 于 2026-10-09 作为 GitHub Prerelease 发布，exact source/tag SHA = `cac605edf413ec248babf02ea9f73da708d156f8`；draft download-back、SHA256、downloaded installer replay、packaged smoke、channel invariant 与 tag/source provenance 均已通过，Stable Latest 仍为 v1.4.2；
-2. 用该公开可下载安装包进行 local dogfood；
-3. 真实 Project Sync / Design Review 小规模使用；
-4. 收集 human-labeled Guidance / missed-moment / continuity evidence；
-5. 根据真实证据再决定是否继续投入：
-   - Calendar / Docs / Mail / project-tracker connectors；
-   - actual external email/task/issue/decision-log write-back；
-   - Presentation / 1:1 / Client Call / Negotiation 的真实场景专项验证与优化；
-   - stable v2 发布门槛。
+1. 使用当前公开发布的 `v2.0.0-beta.7` 进行授权 local dogfood / real pilot，优先 Project Sync / Design Review，并以 packaged Stable Policy v7 作为新 pilot workspace 的冻结基线；
+2. 进行真实 Project Sync / Design Review 小规模使用；
+3. 用现有 human-label tooling 标注 Recall Precision、Opportunity Precision、Interruption Regret、Useful Silence、continuity value 与 cognitive load；
+4. 只有真实证据满足门槛后，才决定是否进入 stable v2 发布门禁；
+5. 根据真实使用再决定六类 Profile 的专属行为优化优先级；
+6. 外部依赖按独立能力推进：
+   - Calendar / Docs / Mail / project-tracker read connectors：必须遵循 [Connector Capability Contract](Chengzhu_v2.0-R1_CONNECTOR_CAPABILITY_CONTRACT.md)，默认空 registry / fail-closed；
+   - actual external execution：GitHub `issue.create`、Gmail `email.send`、Microsoft To Do `task.create` 与 Local Markdown `decision_log.write` 已有 concrete opt-in adapter；仍必须走 reviewed DraftAction → exact connection/target → capability re-check → second explicit Execute → audit。GitHub 已有 2026-10-11 专用测试账号 real replay，Google / Microsoft 仍需要 provider-specific real-account evidence；
+   - Decision Log execution 已由 Local Markdown / Obsidian `decision_log.write` provider 收口：root path 只由 opaque env reference 解析且不进入 product.db，canonical relative .md target + traversal/backslash/symlink fail-closed；
+   - MCP 仍只有 capability contract，没有 concrete adapter/auth/account runtime；
+   - participant automatic chat notice / watermark；
+   - Organization / shared team truth registry；
+   - code signing、macOS signing/notarization 等发布治理。
+7. stable v2 不再使用“感觉可以了”作为升级条件：真实 pilot + human-label 指标先通过 [Stable Promotion Evidence Gate](Chengzhu_v2.0-R1_STABLE_PROMOTION_GATE.md)，再进入独立 release review；PASS 不等于 PMF。
 
-Human Coach、PRIVATE_OVERLAY 与 explicit-start AUTO Screen Context 已经是 runtime，不再列为“待实现”；它们仍需要 public beta / real-session evidence 才能升级成熟度。剩余外部项不是“源码里再补几个字段就能完成”的缺口，而是需要外部权限、真实 runtime 或真实用户证据才能合法升级状态。
+已经进入 beta.2 的 Human Coach、Share Privacy、Manual/AUTO Screen Context 不再列为“待实现”；它们下一步需要的是 dogfood / real-session evidence 与成熟度验证，而不是重复补一套 runtime。
+
+以上剩余项不是“再补几个字段就能合法完成”的纯仓库 gap：要么依赖真实用户证据，要么依赖外部系统权限/执行结果，要么属于 stable release / platform governance。
+
+
+---
+
+## Beta.7 publication freeze · 2026-10-13
+
+Published Conversation Beta is now `v2.0.0-beta.7 @ dc2188cd6b796b5dca9baf0eac2372da7be5bbf2`. It packages the post-beta.6 Stable Policy v7 single-user cross-session binding correction before real-pilot Stable-readiness evidence is accepted.
+
+Policy v7 changes no numerical quality threshold, no `min_n`, no launch-profile floor and no unique-event sample-unit rule. It only makes longitudinal continuity faithful to the product definition:
+
+```text
+same Space
++ same pseudonymous user_ref
++ >= 3 authorized Sessions
+= qualifying cross-session continuity
+
+mixed user_ref values inside one Space
+= FAIL_CLOSED
+```
+
+beta.7 also carries the published-Release-page authoritative-status hardening. Exact-main CI #992 and Release #324 completed successfully, including Windows package build, clean-install, installed-layout smoke, GitHub draft download-back, SHA256 verification, packaged smoke, prerelease-channel preservation, public tag/source equality and post-publish metadata verification.
+
+```text
+PUBLISHED_BETA = v2.0.0-beta.7
+PUBLISHED_BETA_SOURCE_SHA = dc2188cd6b796b5dca9baf0eac2372da7be5bbf2
+PUBLISHED_BETA_PACKAGED_POLICY = v2.0-R1-stable-promotion-7
+PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW = FALSE
+V2_STABLE_RELEASE = FALSE
+REAL_USER_VALIDATED = FALSE
+PMF_PROVEN = FALSE
+```
+
+Publication provenance: `docs/releases/V2_0_0_BETA_7_PUBLICATION_PROVENANCE.md`. Another prerelease is not the default next step; first run the authorized real Project Sync / Design Review pilot under packaged Policy v7.

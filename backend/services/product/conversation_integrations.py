@@ -234,6 +234,15 @@ def _capabilities(values: list[str] | tuple[str, ...] | set[str]) -> list[str]:
 
 
 def _expected_provider_scopes(provider: str, granted: set[str]) -> list[str]:
+    # Gmail send-only needs no mailbox read scope. The two identity scopes are
+    # standard OIDC scopes used solely to verify which Google account the
+    # access token represents; they do not grant inbox/message read access.
+    if provider == "GOOGLE_MAIL" and "email.send" in granted:
+        return sorted([
+            "openid",
+            "email",
+            "https://www.googleapis.com/auth/gmail.send",
+        ])
     # GitHub fine-grained repository permissions are one level per permission,
     # not independent read+write scopes. Issues: write subsumes read.
     if provider == "GITHUB":

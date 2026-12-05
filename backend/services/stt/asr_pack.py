@@ -169,6 +169,17 @@ def importable() -> bool:
     return _import_ok
 
 
+#: Only these mean "the pack is actually loaded": numpy ships inside the sidecar,
+#: so it is imported at startup whether or not a pack exists.
+HOT_MODULES = ("faster_whisper", "ctranslate2", "onnxruntime", "av")
+
+
+def runtime_loaded() -> bool:
+    """Is a downloaded runtime currently loaded in this process?"""
+    return any(name in sys.modules for name in HOT_MODULES)
+
+
+
 def activate() -> bool:
     """Put an installed pack on ``sys.path`` and its DLL folders on the loader.
 
@@ -178,6 +189,7 @@ def activate() -> bool:
     site = site_packages_dir()
     if not os.path.isdir(site):
         return False
+
     if site not in sys.path:
         sys.path.insert(0, site)
     if _activated:
@@ -528,16 +540,28 @@ def start_install(model: str = "") -> dict[str, Any]:
 
 
 def uninstall() -> dict[str, Any]:
-    """Delete the pack (runtime and cached weights)."""
+    """Delete the pack (runtime and cached weights).
+
+    Refuses *before* touching anything when the runtime is already loaded in this
+    process (Windows keeps the DLLs open), so a refused uninstall can never leave
+    half a pack behind - that was a real defect: rmtree ran first, the marker was
+    deleted, and the pack then reported "not installed" while files remained.
+    """
     global _activated, _import_ok
     with _state_lock:
         if _state["state"] in {"downloading", "installing"}:
             raise RuntimeError("正在安装本地语音识别组件，请等待完成后再卸载")
+    loaded = [name for name in HOT_MODULES if name in sys.modules]
+    if runtime_loaded():
+        raise RuntimeError(
+            "本地语音识别组件正在被当前进程使用（" + "、".join(loaded) + "），"
+            "请退出成竹后重新打开再卸载"
+        )
     root = pack_root()
     shutil.rmtree(root, ignore_errors=True)
     site = site_packages_dir()
     if os.path.isdir(site):
-        raise RuntimeError("本地语音识别组件正在被占用，请退出成竹后重试卸载")
+        raise RuntimeError("本地语音识别组件仍被其它程序占用，未能删除：" + str(root))
     _activated = False
     _import_ok = None
     while site in sys.path:

@@ -275,6 +275,11 @@ def test_uninstall_removes_pack(pack, server, monkeypatch):
     pack.activate()
     root = pack.pack_root()
 
+    # A fresh app process has not loaded the runtime, so the delete path is allowed.
+    for name in ("faster_whisper", "ctranslate2", "onnxruntime", "av"):
+        for module in [m for m in sys.modules if m == name or m.startswith(name + ".")]:
+            del sys.modules[module]
+
     status = pack.uninstall()
 
     assert status["installed"] is False
@@ -395,3 +400,20 @@ def test_manifest_does_not_duplicate_what_the_sidecar_ships():
     assert bundled & shipped == set()
     assert pack_manifest.TOTAL_BYTES == sum(entry[5] for entry in pack_manifest.FILES)
     assert pack_manifest.TOTAL_BYTES < 85_000_000, "the pack grew back past 85 MB"
+
+def test_uninstall_refuses_when_runtime_is_loaded(pack, server, monkeypatch):
+    """A refused uninstall must not delete anything (it used to half-delete)."""
+    wheels = [("packdemo-1.0-py3-none-any.whl", _wheel({FAKE_MODULE: "VALUE = 1\\n"}))]
+    _use_manifest(monkeypatch, server, wheels)
+    pack._install_sync("base")
+    root = pack.pack_root()
+    assert pack.installed() is True
+
+    monkeypatch.setitem(sys.modules, "faster_whisper", object())
+    with pytest.raises(RuntimeError, match="被当前进程使用"):
+        pack.uninstall()
+
+    assert os.path.isdir(root) is True
+    assert os.path.isfile(pack._marker_path()) is True
+    assert pack.status()["installed"] is True
+    monkeypatch.delitem(sys.modules, "faster_whisper", raising=False)

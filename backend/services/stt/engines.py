@@ -539,7 +539,7 @@ class STTEngine:
                 except ImportError as exc:
                     raise RuntimeError(
                         "本地语音识别组件尚未安装。请在 设置 → 语音 → 本地语音识别 中"
-                        "一键下载安装（约 91 MB），或改用外部流式 ASR 提供方。"
+                        "一键下载安装，或改用外部流式 ASR 提供方。"
                     ) from exc
                 device, compute_type = self._best_device()
                 try:

@@ -453,7 +453,7 @@ portable  sha256                           9d51e581196980310a9d3d7dcc70c7863209a
 **有 N 卡的用户会加载失败**。已改为「构造失败且属于 CUDA 类错误 → 回退 CPU int8」，
 并补 `test_whisper_cuda_load_failure_falls_back_to_cpu` / `test_whisper_load_error_is_not_hidden`。
 
-**测试**：`backend/tests/test_asr_pack.py` 19 项（本地 HTTP 服务器喂假 wheel，不联网；覆盖 SHA256/大小
+**测试**：`backend/tests/test_asr_pack.py` 22 项（本地 HTTP 服务器喂假 wheel，不联网；覆盖 SHA256/大小
 不符拒绝、zip 逃逸拒绝、`.data/purelib` 归位、失败保留旧包、staging 清理、幂等、卸载、进度上报、
 断线重试），`backend/tests/test_stt_whisper_cpu_fallback.py` +2；
 前端 `LocalAsrPackCard.test.tsx` 6 项。全量：backend **1560 passed**（0 failed），前端 `tsc -b` 通过、vitest **437 passed**。
@@ -486,6 +486,56 @@ CI run `47501128207`（windows job success）重新产出了安装包 artifact�
 state=ready / files=17 / bytes=78032643**；imports 阶段 5 个 ASR 模块全部来自 pack 且版本与清单一致，
 `numpy 2.2.4` 来自宿主（侧车固定 2.5.5，见下），**真实解码仍成功**——这也顺带证明 pack 里的
 ctranslate2/onnxruntime 与 2.2.x 的 numpy 运行时兼容（不依赖侧车版本的巧合）。
+
+### 8.8 本机重打安装包：做到了什么、卡在哪（可复现）
+
+这一轮按「要一个**带此功能**的本地安装包」把打包链路完整跑了一遍，结论分两半。
+
+**跑通的部分（真实执行）**
+
+- sidecar 重建 3 次（`scripts/build_sidecar.py --clean --python <py3.13.16>`），最终 **100.0 MB / 855 文件**，
+  provenance 校验通过。`--clean` 是必须的：复用旧 venv 会因 pip 报告不覆盖已装环境而报
+  `pip artifact provenance does not cover final environment distributions: ...`。
+- 前端 `npm run build`：**14.2 MB / 54 文件**，`tsc -b` 通过。
+- electron-builder 的 NSIS / winCodeSign 下载问题**已解决**：三个包（1.29 / 0.73 / 5.37 MB）用
+  `Invoke-WebRequest` 直接下好（合计 ~40 s），再用 `ELECTRON_BUILDER_BINARIES_DOWNLOAD_OVERRIDE_URL`
+  指到本地 HTTP 服务；electron-builder 自带下载器会在同样网络下 600 s 超时。
+
+**卡点（同一个原因，两种工具链都试过）**
+
+```
+downloading url=https://github.com/electron/electron/releases/download/v41.10.7/electron-v41.10.7-win32-x64.zip size=143 MB parts=8
+Timeout awaiting 'request' for 600000ms
+%LOCALAPPDATA%\electron\Cache -> 9.2 MB 的 .zip + 7 个 .part，合计约 57 MB / 143 MB
+```
+
+Electron 运行时本体 143 MB，本机每次拉到 57 MB 附近就断。试过两次独立工具链：工作树 junction 的
+electron 41.10.7（electron-builder 25.1.8）、C: 干净 `npm ci` 的 electron 42.11.18
+（与 `desktop/package-lock.json` 一致，electron-builder 26.17.0），两次都停在同一个下载。
+所以本机**没有**产出 Setup.exe / Portable zip；带此功能的安装包只能来自 CI Release artifact
+（提交 `9eecdb0`、`3a94051` 上已成功产出）。
+
+**改为在真实冻结产物上验证这个功能（比模拟更有价值）**
+
+```
+目标：electron-builder 已生成的 win-unpacked 里的 chengzhu-backend.exe（PyInstaller 冻结）
+GET  /api/stt/local-pack     -> bundled=false, wheels=17, pack_bytes=78032643, installed=false
+POST /api/stt/local-pack/install {"model":"tiny"}
+     403.5 s 后 state=ready, importable=True, files=17, bytes=78032643
+     site-packages/ 实际内容：av, ctranslate2, faster_whisper, filelock, colorama, flatbuffers, ...
+POST /api/stt/local-pack/uninstall -> 409（当前进程已加载 DLL）
+```
+
+`importable=True` 意味着 `verify_runtime()` 在**冻结进程**里真的 import 成功：pack 提供
+faster_whisper/ctranslate2/onnxruntime/av/tokenizers，numpy 由侧车提供。
+**PyInstaller 冻结解释器 + 外部 site-packages 这条路线由此从「推算」变成「实测可行」。**
+
+**这次实测又暴露一个真缺陷（已修）**：`uninstall()` 原来是「先 `rmtree` 再校验」，被占用时已经把
+pack 删掉一半——`pack.json` 被删 → `installed=False`，但文件还在（正是我在 ADR 里禁止的「静默半删」）。
+现在先判断 `runtime_loaded()`（只看 faster_whisper/ctranslate2/onnxruntime/av，不看始终随侧车内置的
+numpy），占用时**一个字节都不删**并明确提示「请退出成竹后重新打开再卸载」；
+新增 `test_uninstall_refuses_when_runtime_is_loaded`。同时把 engines 里写死的「约 91 MB」去掉
+（实际已 78 MB，且设置页本来就动态显示体积）——这条过期文案就是从冻结点日志里读出来的。
 
 ## 9. 仍未执行项（不得视为通过）
 

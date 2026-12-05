@@ -1216,6 +1216,113 @@ def _recall_for_topic(space_id: str, topic: str) -> Optional[dict[str, Any]]:
     return best[1] if best else None
 
 
+OPEN_THREAD_ITEM_TYPES = {"OpenQuestion", "Risk", "Objection"}
+THREAD_CONFIRMED_REVIEW = {"USER_CONFIRMED", "USER_EDITED", "SOURCE_CONFIRMED"}
+
+
+def _thread_for_item(item: dict[str, Any]) -> Optional[dict[str, Any]]:
+    # Scan the item's own session, not an arbitrary latest-500 window across
+    # the entire Space. A long-lived Space must never re-create an older Thread
+    # just because 500 newer projections have been stored.
+    for thread in store.select(
+        "conversation_open_thread",
+        where="space_id = ? AND session_id = ?",
+        params=(item["space_id"], item["session_id"]),
+        order="created_at DESC",
+    ):
+        for ref in thread.get("source_refs") or []:
+            if str(ref.get("kind") or "") == "CONVERSATION_ITEM" and str(ref.get("id") or "") == item["id"]:
+                return thread
+    return None
+
+
+def _sync_open_thread(item: dict[str, Any]) -> Optional[dict[str, Any]]:
+    """Project reviewed unresolved items into the longitudinal Open Thread view.
+
+    AI_EXTRACTED candidates never become persistent threads by themselves.
+    The Conversation Item remains the truth object; the thread is only a
+    continuity/read-model projection with a provenance edge back to that item.
+    """
+    if item.get("type") not in OPEN_THREAD_ITEM_TYPES:
+        return None
+
+    existing = _thread_for_item(item)
+    active = (
+        item.get("review_status") in THREAD_CONFIRMED_REVIEW
+        and item.get("state") not in {"DONE", "SUPERSEDED", "UNKNOWN"}
+    )
+    now = store.now()
+    item_ref = {
+        "kind": "CONVERSATION_ITEM",
+        "id": item["id"],
+        "session_id": item.get("session_id") or "",
+        "visibility": "PRIVATE",
+    }
+    source_refs = [item_ref, *list(item.get("source_refs") or [])]
+
+    if active:
+        if existing:
+            store.update("conversation_open_thread", existing["id"], {
+                "kind": item["type"],
+                "text": item["title"],
+                "owner_id": item.get("owner_id") or "",
+                "status": "OPEN",
+                "source_refs": source_refs,
+                "resolved_at": None,
+            })
+            return store.get("conversation_open_thread", existing["id"])
+        row = {
+            "id": store.new_id("cot_"),
+            "space_id": item["space_id"],
+            "session_id": item.get("session_id") or "",
+            "kind": item["type"],
+            "text": item["title"],
+            "owner_id": item.get("owner_id") or "",
+            "status": "OPEN",
+            "source_refs": source_refs,
+            "created_at": now,
+            "resolved_at": None,
+        }
+        store.insert("conversation_open_thread", row)
+        return store.get("conversation_open_thread", row["id"])
+
+    if existing and existing.get("status") == "OPEN":
+        store.update("conversation_open_thread", existing["id"], {
+            "status": "RESOLVED",
+            "resolved_at": now,
+            "text": item["title"],
+            "owner_id": item.get("owner_id") or "",
+            "source_refs": source_refs,
+        })
+        return store.get("conversation_open_thread", existing["id"])
+    return existing
+
+
+def resolve_open_thread(thread_id: str) -> dict[str, Any]:
+    thread = store.get("conversation_open_thread", thread_id)
+    if thread is None:
+        raise ValueError("Open Thread 不存在")
+    if thread.get("status") != "OPEN":
+        return thread
+
+    item_id = ""
+    for ref in thread.get("source_refs") or []:
+        if str(ref.get("kind") or "") == "CONVERSATION_ITEM":
+            item_id = str(ref.get("id") or "")
+            break
+    if not item_id:
+        raise ValueError("Open Thread 缺少对应 Conversation Item provenance，不能直接关闭")
+
+    item = require_item(item_id)
+    if item.get("space_id") != thread.get("space_id"):
+        raise ValueError("Open Thread provenance 与当前 Space 不一致")
+    review_item(item_id, "RESOLVE")
+    refreshed = store.get("conversation_open_thread", thread_id)
+    if refreshed is None:
+        raise ValueError("Open Thread 关闭后读取失败")
+    return refreshed
+
+
 def add_item(
     session_id: str,
     *,
@@ -2537,6 +2644,22 @@ def delete_session(session_id: str, *, confirmed_policy: str = "BLOCK") -> dict[
     if confirmed and policy != "TOMBSTONE":
         raise ValueError("这场包含已确认事项；删除前必须选择 TOMBSTONE 保留 provenance 标记")
     tombstones = 0
+    # One bounded-to-session read, instead of an O(items × Space threads)
+    # provenance scan for every confirmed item being deleted.
+    confirmed_ids = {item["id"] for item in confirmed}
+    projected_thread_ids = [
+        thread["id"]
+        for thread in store.select(
+            "conversation_open_thread",
+            where="space_id = ? AND session_id = ?",
+            params=(session["space_id"], session_id),
+        )
+        if any(
+            str(ref.get("kind") or "") == "CONVERSATION_ITEM"
+            and str(ref.get("id") or "") in confirmed_ids
+            for ref in (thread.get("source_refs") or [])
+        )
+    ]
     if confirmed:
         ts = store.now()
         with store.connect() as conn:

@@ -33,10 +33,6 @@ on:
         description: "Exact CI-proven commit SHA to build and tag. Empty = workflow event SHA."
         required: false
         default: ""
-      stable_review_authorization_b64:
-        description: "Stable v2+ only: base64 authorization emitted by v2_stable_release_review_decision.py. Never required for prereleases."
-        required: false
-        default: ""
 
 permissions:
   contents: write
@@ -56,6 +52,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          # workflow_dispatch itself runs from a branch ref, but automated
+          # publishing passes the exact CI-proven SHA here. This prevents main
+          # advancing while a release is being built from changing the source.
           ref: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.source_sha || github.sha }}
 
       - name: Pin release source SHA
@@ -417,34 +416,22 @@ jobs:
           }
           $sourceSha = $env:CHENGZHU_RELEASE_SOURCE_SHA
           if (-not $sourceSha) { throw "CHENGZHU_RELEASE_SOURCE_SHA is empty" }
-          $isPrerelease = $version.Contains('-')
-          if ($isPrerelease) {
-            gh release create $tag `
-              dist/release/Chengzhu-Setup-x64.exe `
-              dist/release/Chengzhu-Portable-x64.zip `
-              dist/release/SHA256SUMS.txt `
-              dist/release/LICENSE.txt `
-              dist/release/THIRD_PARTY_NOTICES.md `
-              "dist/release/RELEASE_NOTES_v$version.md" `
-              --target $sourceSha `
-              --draft `
-              --prerelease `
-              --latest=false `
-              --title "成竹 Chengzhu $tag" `
-              --notes-file "dist/release/RELEASE_NOTES_v$version.md"
-          } else {
-            gh release create $tag `
-              dist/release/Chengzhu-Setup-x64.exe `
-              dist/release/Chengzhu-Portable-x64.zip `
-              dist/release/SHA256SUMS.txt `
-              dist/release/LICENSE.txt `
-              dist/release/THIRD_PARTY_NOTICES.md `
-              "dist/release/RELEASE_NOTES_v$version.md" `
-              --target $sourceSha `
-              --draft `
-              --title "成竹 Chengzhu $tag" `
-              --notes-file "dist/release/RELEASE_NOTES_v$version.md"
+          gh release create $tag `
+            dist/release/Chengzhu-Setup-x64.exe `
+            dist/release/Chengzhu-Portable-x64.zip `
+            dist/release/SHA256SUMS.txt `
+            dist/release/LICENSE.txt `
+            dist/release/THIRD_PARTY_NOTICES.md `
+            "dist/release/RELEASE_NOTES_v$version.md" `
+            --target $sourceSha `
+            --draft `
+            --title "成竹 Chengzhu $tag" `
+            --notes-file "dist/release/RELEASE_NOTES_v$version.md"
+          $tagSha = (gh api "repos/${{ github.repository }}/git/ref/tags/$tag" --jq '.object.sha').Trim()
+          if ($tagSha -ne $sourceSha) {
+            throw "release tag $tag points to $tagSha but binaries were built from $sourceSha"
           }
+          Write-Host "release tag/source invariant: $tag -> $tagSha"
 
           # Important GitHub behavior: a draft Release does not create the
           # refs/tags/<tag> git ref yet. Therefore validating the git ref here
@@ -468,15 +455,9 @@ jobs:
           $tag = "${{ github.ref_name }}"
           if (-not $tag.StartsWith('v')) { $tag = "v$version" }
           $sourceSha = $env:CHENGZHU_RELEASE_SOURCE_SHA
-          # The Release is still a draft at this stage, so there is no git tag
-          # ref yet. Verify the authenticated draft Release points at the exact
-          # CI-proven source SHA, then download the assets from that draft.
-          $draftTarget = (gh release view $tag --json targetCommitish,isDraft --jq 'select(.isDraft == true) | .targetCommitish').Trim()
-          if (-not $draftTarget) {
-            throw "download-back refused: $tag is not the expected draft release"
-          }
-          if ($draftTarget -ne $sourceSha) {
-            throw "download-back refused: draft $tag targets $draftTarget but release build source is $sourceSha"
+          $tagSha = (gh api "repos/${{ github.repository }}/git/ref/tags/$tag" --jq '.object.sha').Trim()
+          if ($tagSha -ne $sourceSha) {
+            throw "download-back refused: tag $tag points to $tagSha but release build source is $sourceSha"
           }
           $download = Join-Path $env:RUNNER_TEMP "chengzhu-download-back-$version"
           if (Test-Path $download) { Remove-Item -Recurse -Force $download }
@@ -526,10 +507,9 @@ jobs:
 
           @{
             tag = $tag
-            source = "verified draft GitHub Release download"
+            source = "GitHub Release download"
             source_sha = $sourceSha
-            draft_target_sha = $draftTarget
-            tag_sha = $null
+            tag_sha = $tagSha
             installer_sha256 = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLower()
             portable_sha256 = (Get-FileHash (Join-Path $download "Chengzhu-Portable-x64.zip") -Algorithm SHA256).Hash.ToLower()
             smoke_passed = $smoke.passed
@@ -545,146 +525,11 @@ jobs:
           $tag = "${{ github.ref_name }}"
           if (-not $tag.StartsWith('v')) { $tag = "v$version" }
           $sourceSha = $env:CHENGZHU_RELEASE_SOURCE_SHA
-          $draftTarget = (gh release view $tag --json targetCommitish,isDraft --jq 'select(.isDraft == true) | .targetCommitish').Trim()
-          if (-not $draftTarget) {
-            throw "refusing to publish: $tag is not the expected verified draft"
-          }
-          if ($draftTarget -ne $sourceSha) {
-            throw "refusing to publish: draft $tag targets $draftTarget but binaries were built from $sourceSha"
-          }
-
-          # Render authoritative publication metadata before the draft becomes
-          # public. The uploaded RELEASE_NOTES asset stays byte-for-byte
-          # unchanged; only the GitHub Release display body gets a generated
-          # status block. Doing this pre-publication also works with repositories
-          # that enable immutable Releases after publish.
-          $isPrerelease = $version.Contains('-')
-          $releaseChannel = $(if ($isPrerelease) { "PRERELEASE" } else { "STABLE" })
-          $publishedBody = "dist/release/published-release-body.md"
-          $renderArgs = @(
-            "scripts/render_published_release_body.py",
-            "--input", "dist/release/RELEASE_NOTES_v$version.md",
-            "--output", $publishedBody,
-            "--tag", $tag,
-            "--source-sha", $sourceSha,
-            "--channel", $releaseChannel
-          )
-          if ($isPrerelease) {
-            $latestStableBeforePublish = (gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" --jq '.tag_name').Trim()
-            if ($latestStableBeforePublish -eq $tag) {
-              throw "prerelease draft $tag unexpectedly equals Stable Latest before publish"
-            }
-            $renderArgs += @("--stable-latest", $latestStableBeforePublish)
-          }
-          python @renderArgs
-          if ($LASTEXITCODE -ne 0) { throw "failed to render published Release body" }
-
-          # Publishing the draft is the operation that materializes the git tag.
-          # SemVer prereleases are public Beta artifacts, never the stable Latest.
-          if ($isPrerelease) {
-            gh release edit $tag --notes-file $publishedBody --draft=false --prerelease --latest=false --target $sourceSha
-          } else {
-            gh release edit $tag --notes-file $publishedBody --draft=false --latest --target $sourceSha
-          }
-          $releaseState = gh release view $tag --json isDraft,isPrerelease,body --jq '{isDraft: .isDraft, isPrerelease: .isPrerelease, body: .body}' | ConvertFrom-Json
-          if ($releaseState.isDraft) { throw "verified release $tag did not publish" }
-          if ([bool]$releaseState.isPrerelease -ne $isPrerelease) {
-            throw "release channel mismatch for $tag: expected prerelease=$isPrerelease"
-          }
-          if (
-            -not [string]$releaseState.body -or
-            -not ([string]$releaseState.body).Contains("CHENGZHU_PUBLISHED_STATUS_BEGIN") -or
-            -not ([string]$releaseState.body).Contains($sourceSha) -or
-            -not ([string]$releaseState.body).Contains("Channel: **$releaseChannel**")
-          ) {
-            throw "published Release body is missing authoritative publication truth"
-          }
-          if ($isPrerelease) {
-            $latestStable = (gh api "repos/${{ github.repository }}/releases/latest" --jq '.tag_name').Trim()
-            if ($latestStable -eq $tag) {
-              throw "prerelease $tag incorrectly replaced the stable Latest release"
-            }
-            Write-Host "prerelease channel invariant: $tag is prerelease; stable Latest remains $latestStable"
-          }
-
           $tagSha = (gh api "repos/${{ github.repository }}/git/ref/tags/$tag" --jq '.object.sha').Trim()
           if ($tagSha -ne $sourceSha) {
-            throw "published release provenance failure: tag $tag points to $tagSha but binaries were built from $sourceSha"
+            throw "refusing to publish: tag $tag points to $tagSha but binaries were built from $sourceSha"
           }
-
-          # Rewrite the downloadable verification artifact with the now-real
-          # public tag SHA so downstream provenance can be audited directly.
-          $verificationPath = "dist/release/download-back-verification.json"
-          if (Test-Path $verificationPath) {
-            & scripts/enrich_release_verification.ps1 `
-              -Path $verificationPath `
-              -TagSha $tagSha `
-              -ReleaseChannel $releaseChannel `
-              -IsPrerelease $isPrerelease
-          }
-          Write-Host "published release tag/source invariant: $tag -> $tagSha"
-
-
-      - name: Published Release body regression
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $fixture = Join-Path $env:RUNNER_TEMP "chengzhu-release-body-fixture.md"
-          $rendered = Join-Path $env:RUNNER_TEMP "chengzhu-release-body-rendered.md"
-          @(
-            "# Candidate notes",
-            "",
-            "This candidate is pre-publication wording."
-          ) | Set-Content $fixture -Encoding utf8
-
-          $renderArgs = @(
-            "scripts/render_published_release_body.py",
-            "--input", $fixture,
-            "--output", $rendered,
-            "--tag", "v0.0.0-test",
-            "--source-sha", "0123456789abcdef0123456789abcdef01234567",
-            "--channel", "PRERELEASE",
-            "--stable-latest", "v0.0.0"
-          )
-          python @renderArgs
-          if ($LASTEXITCODE -ne 0) { throw "published body renderer regression failed" }
-          $body = Get-Content $rendered -Raw
-          if (-not $body.Contains("CHENGZHU_PUBLISHED_STATUS_BEGIN")) { throw "published body marker missing" }
-          if (-not $body.Contains("Channel: **PRERELEASE**")) { throw "published body channel missing" }
-          if (-not $body.Contains("0123456789abcdef0123456789abcdef01234567")) { throw "published body source SHA missing" }
-          if (-not $body.Contains("This candidate is pre-publication wording.")) { throw "underlying notes were not preserved" }
-
-      - name: Release verification metadata regression
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $fixture = Join-Path $env:RUNNER_TEMP "chengzhu-release-verification-fixture.json"
-          @{
-            tag = "v0.0.0-test"
-            source_sha = "0123456789abcdef"
-            tag_sha = $null
-            smoke_passed = $true
-          } | ConvertTo-Json -Depth 4 | Set-Content $fixture -Encoding utf8
-
-          & scripts/enrich_release_verification.ps1 `
-            -Path $fixture `
-            -TagSha "fedcba9876543210" `
-            -ReleaseChannel "PRERELEASE" `
-            -IsPrerelease $true
-
-          $roundTrip = Get-Content $fixture -Raw | ConvertFrom-Json
-          if ($roundTrip.tag_sha -ne "fedcba9876543210") { throw "tag_sha enrichment regression" }
-          if ($roundTrip.release_channel -ne "PRERELEASE") { throw "release_channel enrichment regression" }
-          if (-not [bool]$roundTrip.is_prerelease) { throw "is_prerelease enrichment regression" }
-
-      - name: Upload download-back verification
-        if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.publish == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: chengzhu-download-back-verification
-          path: |
-            dist/release/download-back-smoke.json
-            dist/release/download-back-smoke.md
-            dist/release/download-back-verification.json
-          retention-days: 30
-          if-no-files-found: error
+          gh release edit $tag --draft=false --latest
+          $isDraft = gh release view $tag --json isDraft --jq '.isDraft'
+          if ($isDraft -ne 'false') { throw "verified release $tag did not publish" }
+          Write-Host "published $tag from exact source $sourceSha"

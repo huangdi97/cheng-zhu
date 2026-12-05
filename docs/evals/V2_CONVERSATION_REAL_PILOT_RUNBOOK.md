@@ -1,8 +1,8 @@
 # Chengzhu v2 Real Pilot Operator Runbook
 
-**Status**: BETA.10 PUBLISHED · CANONICAL STABLE-PILOT BASELINE · STABLE POLICY v8 · WORKSPACE v7  
-**Public Beta**: v2.0.0-beta.10  
-**Published source/tag SHA**: `a6a673326f64e1b6b78e06992e1e2a196bab9076`  
+**Status**: BETA.6 REAL-PILOT OPERATOR WORKFLOW  
+**Public Beta**: v2.0.0-beta.6  
+**Published source/tag SHA**: `38a70b719b2d5b0c9e8273e6a908fed9229ab706`  
 **Stable v2**: NOT CLAIMED  
 **REAL_USER_VALIDATED**: FALSE  
 **PMF_PROVEN**: FALSE
@@ -15,26 +15,9 @@ It does not change any release or evidence claim by itself.
 
 ## 1. Preconditions
 
-The canonical participant-facing/runtime baseline for **new Stable-readiness pilots is now `v2.0.0-beta.10`**, published from exact source/tag SHA `a6a673326f64e1b6b78e06992e1e2a196bab9076`.
+Use the current beta.6-compatible source/runtime with product schema >= v12.
 
-Do not initialize a new Stable-readiness workspace from beta.9 or earlier if you expect it to enter the current Stable handoff. Those releases predate the complete packaged runtime / wheel-artifact provenance baseline and remain immutable historical evidence.
-
-beta.10 packages all of the following together:
-
-```text
-Stable Policy = v2.0-R1-stable-promotion-8
-Product schema >= v13
-Pilot Workspace = v2.0-R1-pilot-workspace-7
-Pilot Toolchain = v2.0-R1-pilot-toolchain-3
-Pilot Runtime Baseline = v2.0-R1-pilot-runtime-baseline-2
-Python Artifact Provenance = v2.0-R1-python-artifact-provenance-1
-Stable Handoff = v2.0-R1-stable-review-handoff-4
-Stable Authorization = v2.0-R1-stable-release-authorization-3
-```
-
-Workspace v7 freezes evaluator implementation, exact packaged runtime/source provenance, resolved Python package versions **and the SHA256 of every installed wheel artifact**. A pre-v7 workspace or pre-artifact packaged Session remains valid historical evidence but cannot be upgraded after the fact into this baseline. **beta.10 is the first public prerelease that packages this canonical baseline and should be used for fresh Stable-readiness evidence unless a later prerelease explicitly preserves or strengthens the same contracts.**
-
-This runbook represents an operator workflow, not ordinary participant-facing Conversation UI, and its availability does not turn structurally selectable Sessions into authorized real use.
+The participant-facing/runtime product may use the published `v2.0.0-beta.6` Windows prerelease. The exact beta.6 source/tag SHA includes the current real-pilot operationalization/evidence-integrity chain described here. This runbook still represents an **operator workflow**, not ordinary participant-facing Conversation UI, and its availability does not turn structurally selectable Sessions into authorized real use.
 
 Required launch profiles:
 
@@ -422,84 +405,17 @@ A separate release review must still verify current main, current packaged artif
 
 ## 12.1 Freeze the Stable release-review handoff
 
-After and only after `evaluate` returns:
+After beta.6 publication:
 
 ```text
-PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW
-```
-
-create a privacy-minimized handoff bundle:
-
-```bash
-python scripts/v2_conversation_stable_review_handoff.py \
-  --workspace <LOCAL_PRIVATE_PATH>/pilot-2026-10 \
-  --out-dir <LOCAL_PRIVATE_PATH>/pilot-2026-10-stable-review
-```
-
-The tool fails closed when:
-
-- the Stable gate is `NO_GO`;
-- any frozen workspace/evaluation input no longer matches its SHA256 provenance;
-- workspace / finalization / evaluation contract or evaluator-toolchain metadata disagree;
-- selected-cohort physical or canonical-logical hashes disagree across workspace / finalization / evaluation;
-- Stable policy version/hash disagree across workspace / finalization / evaluation / stable-readiness;
-- evaluation claims disagree with `stable-readiness.json`;
-- evaluation Stable metric coverage disagrees with the coverage frozen into `human-report.json`;
-- the Stable evaluator tries to claim `V2_STABLE_RELEASE=true` or `PMF_PROVEN=true`;
-- the output directory already exists.
-
-The handoff contains only hashes, cohort/evaluation summaries, checkout context and pending release-review obligations. It does **not** copy transcript text, Guidance text, reviewer notes or direct identifiers.
-
-Current source Handoff v4 additionally requires Workspace v7 / Toolchain v3 / Runtime Baseline v2 and treats `evaluation-manifest.json` as a summary that must agree with independently frozen workspace/finalization/human/stable artifacts; it is not allowed to self-assert a different toolchain, claims set or Stable-coverage summary. Reviewer input JSONL files themselves remain evaluation-time local inputs: if they are no longer present, the handoff does not pretend to re-open or re-authenticate them. Their hashes remain evaluation-manifest provenance only.
-
-This is still local tamper-evident provenance, **not** a cryptographic signature/WORM archive. A coordinated rewrite of every local evidence file is outside the system-verification boundary; operators who need stronger custody should preserve the finalized workspace in an independently controlled read-only/archive layer.
-
-Expected output:
-
-```text
-stable-review-handoff.json
-stable-review-handoff.md
-SHA256.json
-```
-
-Every release item is intentionally emitted as:
-
-```text
-PENDING_HUMAN_RELEASE_REVIEW
-```
-
-The handoff does not auto-verify current main CI, packaging, download-back, privacy/security incidents, rollback, release notes or code-signing policy. Those belong to the separate human release decision.
-
-Therefore:
-
-```text
-Stable Gate PASS
-→ review handoff ready
-!= Stable release approved
-!= Stable published
-!= identity/consent independently verified
-!= PMF
-```
-
-## 13. Current product truth
-
-After beta.10 publication:
-
-```text
-PUBLIC_BETA = v2.0.0-beta.10
-PUBLIC_BETA_SOURCE_SHA = a6a673326f64e1b6b78e06992e1e2a196bab9076
+PUBLIC_BETA = v2.0.0-beta.6
+PUBLIC_BETA_SOURCE_SHA = 38a70b719b2d5b0c9e8273e6a908fed9229ab706
 PILOT_RUNTIME_AVAILABLE = TRUE
 PILOT_EVIDENCE_CAPTURE_RUNTIME = TRUE
 AUTHORIZED_PILOT_MANIFEST_BUILDER = TRUE
 PILOT_WORKSPACE_ORCHESTRATOR = AVAILABLE
 PILOT_SESSION_INVENTORY = PRIVACY_MINIMIZED
-PUBLIC_BETA_PACKAGED_STABLE_POLICY = v2.0-R1-stable-promotion-8
-PUBLIC_BETA_PACKAGED_WORKSPACE_CONTRACT = v2.0-R1-pilot-workspace-7
-PUBLIC_BETA_PACKAGED_TOOLCHAIN_CONTRACT = v2.0-R1-pilot-toolchain-3
-PUBLIC_BETA_PACKAGED_RUNTIME_BASELINE = v2.0-R1-pilot-runtime-baseline-2
-PUBLIC_BETA_PACKAGED_PYTHON_ARTIFACT_PROVENANCE = v2.0-R1-python-artifact-provenance-1
-CURRENT_OPERATOR_STABLE_POLICY = v2.0-R1-stable-promotion-8
-EVALUATOR_TOOLCHAIN_AND_RUNTIME_FINGERPRINT = REQUIRED_FOR_NEW_V7_WORKSPACES
+STABLE_POLICY = v2.0-R1-stable-promotion-6
 PRODUCT_VALIDATION_INFRA_COMPLETE = TRUE
 PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW = FALSE
 V2_STABLE_RELEASE = FALSE
@@ -507,9 +423,7 @@ REAL_USER_VALIDATED = FALSE
 PMF_PROVEN = FALSE
 ```
 
-Publication provenance: `docs/releases/V2_0_0_BETA_10_PUBLICATION_PROVENANCE.md`.
-
-Workspace v7, Toolchain v3, Runtime Baseline v2 and Python Artifact Provenance v1 are now **published beta.10 truth**. New Stable-readiness workspaces should be initialized from beta.10 (or a later prerelease explicitly retaining/elevating these contracts). beta.9 and earlier prereleases remain immutable historical evidence and must not be rewritten as if they had beta.10 capture-time runtime / wheel-artifact provenance.
+Publication provenance: `docs/releases/V2_0_0_BETA_6_PUBLICATION_PROVENANCE.md`.
 
 
 ### Finalize 的双重 cohort revalidation

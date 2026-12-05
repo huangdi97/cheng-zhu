@@ -147,6 +147,12 @@ export interface AppConfig {
   speech_adoption_analytics_live?: boolean
   fast_cue_model_index?: number
   onboarding_completed?: boolean
+  /** v1.3 Language Layering + guidance + analytics */
+  technical_term_policy?: 'AUTO' | 'KEEP_ENGLISH' | 'TRANSLATE' | 'BILINGUAL'
+  ui_language?: 'zh-CN' | 'en-US'
+  proactive_guidance_enabled?: boolean
+  practice_delivery_analytics_enabled?: boolean
+  remote_telemetry_opt_in?: boolean
 }
 
 export type QAStatus = 'streaming' | 'done' | 'cancelled' | 'error'
@@ -191,6 +197,8 @@ export interface CoachCue {
   text: string
   voiceUrl: string
   createdAt: number
+  sessionKind?: 'practice' | 'live' | 'conversation'
+  targetSessionId?: string
 }
 
 /** R2 Session Claim：本场口述但暂无来源的陈述，私有提示 + 同场纠错入口 */

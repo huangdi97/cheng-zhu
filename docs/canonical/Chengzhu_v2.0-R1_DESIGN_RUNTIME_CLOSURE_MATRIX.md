@@ -1,0 +1,1415 @@
+# Chengzhu v2.0-R1 Design → Runtime Closure Matrix
+
+> 日期：2026-10-08  
+> v2 closure：PR #19（已合并）  
+> post-merge semantics：已进入 main  
+> final pure-repo audit：`feat/chengzhu-v2-final-design-audit`  
+> Canonical：`Chengzhu_v2.0-R1_PERSONAL_CONVERSATION_INTELLIGENCE.md`  
+> 目标：证明“设计完成”对应真实 runtime / UI / tests / evidence，而不是只有文档、字段、数据库表或 mock。
+
+---
+
+## 0. 状态语义
+
+本矩阵严格区分：
+
+```text
+DESIGN_COMPLETE
+CONTRACT_COMPLETE
+RUNTIME_AVAILABLE
+ENGINEERING_EVIDENCE
+PRODUCTIZED_RELEASE
+REAL_USER_VALIDATED
+```
+
+当前允许声明：
+
+```text
+V2_DESIGN_COMPLETE = TRUE
+V2_CONTRACT_COMPLETE = TRUE
+V2_RUNTIME_AVAILABLE = TRUE
+V2_BETA_PACKAGED_ENGINEERING_EVIDENCE = TRUE
+V2_BETA_PRERELEASE_PUBLISHED = TRUE
+V2_PRODUCTIZED_RELEASE = FALSE
+REAL_CONVERSATION_USER_EVIDENCE_PENDING = TRUE
+PMF_PROVEN = FALSE
+```
+
+`RUNTIME_AVAILABLE` 只说明存在真实 route / persistence / UI / runtime path。当前主线已经具备 Windows packaged Conversation Beta engineering evidence 与独立 screenshot evidence，并且 `v2.0.0-beta.2` 已于 2026-10-09 公开发布为 GitHub Prerelease；tag/source SHA = `cac605edf413ec248babf02ea9f73da708d156f8`，Stable Latest 仍为 v1.4.2。这仍不等于 stable v2，也不等于真实用户价值已经验证。
+
+---
+
+# 1. 产品主循环
+
+| 设计对象 | Runtime / UI | 关键证据 | 当前状态 |
+| --- | --- | --- | --- |
+| Profile Switcher | Interview / Conversation 双 Profile shell | `frontend/src/App.tsx` + v2 Playwright | RUNTIME_AVAILABLE |
+| Conversation Home | Next Session / Next Focus / owed / reviewed open questions / recent change | `home_summary()` + Conversation Home E2E | RUNTIME_AVAILABLE |
+| Conversation Space | Overview / Prepare / Sessions / Decisions | `ConversationSpacePage.tsx` | RUNTIME_AVAILABLE |
+| Prepare | Brief / Agenda / expected questions / sources / Quick Notes / reviewed continuity | `prepare_space()` | RUNTIME_AVAILABLE |
+| Preflight | policy + resolved data path + Pack Preview + blockers/warnings | `preflight()` + E2E | RUNTIME_AVAILABLE |
+| Participate | Guidance-first Live + transcript + Session Pulse + Manual Ask | `ConversationLivePage.tsx` | RUNTIME_AVAILABLE |
+| Continue | What changed / Pins / Review Queue / Next Focus / DraftAction | `continue_summary()` | RUNTIME_AVAILABLE |
+| History | Conversation-only history，不回 Interview History | `ConversationHistoryPage.tsx` | RUNTIME_AVAILABLE |
+
+冻结主循环：
+
+```text
+Conversation Home
+→ Space
+→ Next Focus
+→ Prepare
+→ Preflight
+→ Frozen Session Pack
+→ Participate
+→ Continue
+→ Next Focus
+→ same Space
+```
+
+没有新增 Project Sync / Design Review / 1:1 / Client Call 等一级导航；它们仍是 Space template。
+
+---
+
+# 2. Goal / Space / Session 生命周期
+
+| 能力 | 真值实现 | 规则 |
+| --- | --- | --- |
+| Conversation Goal | `conversation_goal` + create/update | ACTIVE / RESOLVED |
+| 自动带入 Goal | Session 创建时默认捕获 ACTIVE Goal ids | 已开始 Session 不被后续 Goal 变化重写 |
+| 人工排期 | UPCOMING Session 支持 `scheduled_at` | 不伪装 Calendar connector |
+| Space archive | ACTIVE / ARCHIVED | 不删除历史 provenance |
+| Space complete erase | 显式 confirm 后 cascade erase | 和 Session tombstone 语义明确区分 |
+| Session delete | reviewed truth 需要 TOMBSTONE | 删除后 tombstone 不再参与 Recall |
+| Retention | transcript / guidance / draft 分类预览与删除 | confirmed items / Packs / tombstones 不被 retention 静默删 |
+
+---
+
+# 3. Frozen Session Pack
+
+Session 开始时冻结的不是“一个 prompt”，而是可审计输入快照。
+
+真实 Pack 包含：
+
+- Space identity；
+- Goal ids；
+- Ready material version；
+- skipped/unready source；
+- Quick Notes；
+- confirmed Conversation Items；
+- reviewed Open Threads；
+- participants / explicit Counterparty State；
+- Expression Profile；
+- Session Policy；
+- capture / processing / assistance mode；
+- consent acknowledgement；
+- retention policy；
+- resolved processing runtime / data path；
+- Prepare session brief；
+- selected immutable connector snapshots（用户显式选入时）；
+- exact connector grants / provider / connection ids（Session 请求 read capability 时）；
+- digest。
+
+已证明的时间一致性：
+
+1. material 在 Session 开始后被 replacement，不改变旧 Session 的 frozen version；
+2. Space goal / source 变化不重写已开始 Session；
+3. reviewed Open Thread 在 Session 开始后被 resolve，也不重写本场 Pack；
+4. Live `Session Pulse` 读取 frozen context，而不是重新读取 mutable Space truth。
+
+---
+
+# 4. Truth / Provenance Model
+
+一等 Conversation Item：
+
+```text
+Decision
+Commitment
+Task
+Deadline
+Risk
+Assumption
+OpenQuestion
+Proposal
+Objection
+Metric
+Status
+```
+
+状态：
+
+```text
+PROPOSED
+AGREED
+COMMITTED
+DONE
+SUPERSEDED
+UNKNOWN
+```
+
+审核：
+
+```text
+AI_EXTRACTED
+USER_CONFIRMED
+USER_EDITED
+USER_REJECTED
+SOURCE_CONFIRMED
+```
+
+硬门禁已经进入 runtime + tests：
+
+| 规则 | 实现状态 |
+| --- | --- |
+| transcript segment 只是 source，不是真值 | ENFORCED |
+| AI transcript extraction 默认 PROPOSED + AI_EXTRACTED | ENFORCED |
+| Decision → AGREED 需要 provenance + review | ENFORCED |
+| Commitment / Task → COMMITTED 需要 owner + provenance + review | ENFORCED |
+| 未知 owner 不自动写成 me | ENFORCED |
+| Deadline 必须带 source | ENFORCED |
+| Deadline / 带时间 Commitment 保存 original text / normalized datetime / timezone / ambiguity | ENFORCED · schema v6 |
+| 模糊 Deadline 在时间消歧前不得进入 reviewed long-term truth | ENFORCED |
+| Decision supersession 是 NEW → OLD，旧 Decision 保留为 SUPERSEDED | ENFORCED |
+| Quick Note 可检索但不自动升级成 evidence | ENFORCED |
+| 删除 reviewed truth 的 Session 先保留 tombstone | ENFORCED |
+| tombstone 不继续作为未来 Recall memory | ENFORCED |
+
+---
+
+# 5. Longitudinal Open Threads
+
+`conversation_open_thread` 不再是“有表无语义”。
+
+当前规则：
+
+```text
+AI_EXTRACTED OpenQuestion / Risk / Objection
+→ 不进入长期 Thread
+
+USER_CONFIRMED / USER_EDITED / SOURCE_CONFIRMED
++ unresolved
+→ 投影为 OPEN longitudinal thread
+
+RESOLVE / REJECT / DONE / SUPERSEDED / UNKNOWN
+→ 不再作为 OPEN continuity
+```
+
+Thread 是 read-model projection，不替代 Conversation Item truth。
+
+额外边界：
+
+- thread 带回原 Conversation Item 与 source refs；
+- Prepare / Overview 使用 reviewed Open Threads；
+- 新 Session Pack 显式冻结 reviewed Open Threads；
+- Live Session Pulse 显示 frozen Open Threads；
+- Session 开始后 Thread 被 resolve，不改写已经开始的 Pack；
+- 删除来源 Session 时移除派生 Thread projection，避免 phantom continuity；
+- tombstone 保留删除 provenance，但不会留下可行动的幽灵 Thread；
+- Space Overview 可直接 Resolve reviewed Open Thread；
+- thread-level Resolve 不自己改 truth，而是沿 `CONVERSATION_ITEM` provenance 调用原 Item 的 reviewed resolve transition。
+- Thread projection lookup 按源 Session 的完整记录检索，不再使用 Space 最新 500 条的截断窗口；Session 删除基于一次性 provenance 映射移除派生 Thread（长期 Space 超过 500 条的回归测试见 `test_long_lived_space_open_thread_lookup_survives_over_500_other_threads`）。
+
+---
+
+# 6. Manual Ask / Context Retrieval
+
+Manual Ask 的来源排序：
+
+```text
+confirmed cross-session state
+> frozen Ready source version
+> frozen connector snapshot（REFERENCE_SOURCE）
+> frozen Quick Note
+> current-session transcript
+```
+
+每个结果显式带 authority：
+
+- `CONFIRMED_TRUTH`
+- `PERSONAL_EVIDENCE`
+- `REFERENCE_SOURCE`
+- `USER_NOTE_NOT_EVIDENCE`
+- `OBSERVED_NOT_CONFIRMED`
+
+已收口：
+
+- started Session 只查询 frozen material version；
+- material replacement 不静默刷新本场；
+- 数字 / 版本 / 比例等 distinctive token 不允许靠泛词重合伪 grounded；
+- AI Assistance = FORBIDDEN 时 Manual Ask 无旁路；
+- current transcript 可作为观察上下文，但不自动升级为 confirmed truth。
+
+Manual Ask 是 baseline capability，不作为产品核心差异声明。
+
+全局 Conversation Search 同样遵守 grounded boundary：
+
+- Ctrl+K 可找 Decision / Commitment / Open Question；
+- 搜索结果必须带 Space / Session / time / review state / source kind；
+- 不提供无来源“AI 搜索答案”；
+- current Session 支持分类化 local JSON export，不声称同步到外部系统。
+
+---
+
+# 7. Live Guidance / Expression
+
+当前真实优先级：
+
+```text
+Direct Question / Answer Cue
+> Critical Risk
+> reviewed/frozen Recall or Contribution Opportunity
+> profile-allowed Talking Point / Question
+> Delivery
+> SILENT
+```
+
+已实现并测试：
+
+- PRIMARY_AUDIO direct-question detection；
+- Quiet 模式仍允许 Direct Question；
+- SELF_MIC 不自动弹 proactive Guidance；
+- frozen confirmed truth → Recall；
+- frozen Ready source → Contribution Opportunity；
+- Quick Note / current transcript 不自动抬成 proactive factual suggestion；
+- user speaking → SILENT；
+- duplicate suppression；
+- suggestion budget；
+- source visibility；
+- social-risk suppression；
+- Direct Question 取消尚未处理的 stale proactive card；
+- Profile-specific Guidance allowlist；
+- Stakeholder-aware Expression 只使用 explicit role / priority / concern / authority / relationship context；
+- Delivery cue 使用 Expression Profile；
+- 任意时刻一个 primary Guidance。
+
+高级手工 Guidance 注入被降级为 dogfood / verification surface，不作为普通用户主路径。
+
+Expression Planner runtime boundary：
+
+```text
+Conversation State
++ frozen Expression Profile
++ explicit audience context
++ provenance / policy / Profile lane
+→ Guidance(kind / expression_action / text / source / reason)
+```
+
+Expression Plan 已成为 Guidance 的 service-boundary 派生 read model：SHOWN 与 SILENT 都返回 `action / kind / target / source / warnings / render_as / suppression`；target 只来自 explicit frozen participant selection，清空选择会清除旧 target。它不建立第二套持久化 truth table；长期审计仍以 Guidance event + frozen Session Pack 为准。
+
+---
+
+# 8. Transcript → Review Queue
+
+真实转写不会直接制造长期组织事实。
+
+```text
+final transcript
+→ conservative explicit-language extraction
+→ PROPOSED + AI_EXTRACTED
+→ Continue Review Queue
+→ user confirm/edit/reject
+→ only then long-term truth / continuity
+```
+
+当前 deterministic beta 可提取显式：
+
+- OpenQuestion；
+- Decision candidate；
+- Commitment candidate；
+- Deadline candidate；
+- Risk candidate。
+
+这只是工程可验证的 review-first extraction，不宣称 model extraction recall/precision 已被真实用户验证。
+
+---
+
+# 9. Counterparty / Stakeholder State
+
+允许持久化：
+
+- role；
+- explicit priority；
+- explicit concern；
+- stated position；
+- decision authority；
+- relationship context；
+- source refs；
+- confidence。
+
+UI 明确显示：
+
+```text
+Known / Explicit
+Inferred / Temporary
+Unknown
+```
+
+禁止事实化：
+
+- emotion；
+- sentiment；
+- personality；
+- hidden intent；
+- “他其实想……”；
+- “他不信任你……”；
+- negotiation hidden bottom line。
+
+Counterparty State 可人工新增、修正；frozen into Session Pack。
+
+---
+
+# 10. Privacy / Consent / Transparency
+
+Session Policy 已进入真实 runtime，不只是文档：
+
+- capture mode；
+- processing mode；
+- transcript retention；
+- AI assistance；
+- Human assistance；
+- screen context；
+- share privacy；
+- external write-back；
+- participant consent status（user report）；
+- participant transparency plan（user report）；
+- connector permissions。
+
+透明性严格区分：
+
+```text
+user says current use is allowed
+!=
+user reports participants consented
+!=
+user plans to notify participants
+!=
+system verified consent
+!=
+system automatically notified participants
+```
+
+当前没有 Conversation chat-notice / watermark runtime，因此不会伪装已经通知其他参与者。
+
+固定 OFF：
+
+- speaker biometric identity；
+- emotion/sentiment profiling；
+- hidden-intent claims。
+
+---
+
+# 11. Resolved Data Path
+
+Preflight 与 frozen Session Pulse 都显示分段数据路径，而不是一个模糊“Local”：
+
+```text
+Capture
+STT
+Inference
+Retention
+Write-back
+Audio retention
+Transcript retention
+```
+
+当前 Conversation deterministic runtime：
+
+```text
+Inference = LOCAL_DETERMINISTIC
+Retention = LOCAL_PRODUCT_DB
+Reviewed Draft = LOCAL_REVIEWED_DRAFT / DISABLED
+External Execution = EXPLICIT_SECOND_STEP_PROVIDER / DISABLED
+Audio retention = OFF
+```
+
+Local processing 对可能进入 remote STT 的配置 fail-closed；Capture start 会重新校验，防止 Preflight 后配置变化绕过 policy。
+
+---
+
+# 12. Continue / Reviewed Write-back
+
+Continue 不是 summary-only 页面。
+
+当前具有：
+
+- What changed；
+- Pins；
+- reviewed Decision；
+- Commitment；
+- Open Question；
+- Review Queue；
+- Next Focus；
+- Follow-up Draft；
+- Task Draft；
+- Issue Draft；
+- Decision Log Draft。
+
+DraftAction 状态：
+
+```text
+DRAFT
+→ APPROVED / DISMISSED
+```
+
+`APPROVED` 只表示用户审核了本地草稿：
+
+```text
+APPROVED
+!= email sent
+!= external task created
+!= issue created
+!= decision log written
+```
+
+PR #61 引入 reviewed two-step external execution boundary：
+
+```text
+APPROVED DraftAction
+→ 选择 exact CONNECTED account
+→ 创建 Execution Request
+→ 第二次显式 Execute
+→ provider result
+→ SUCCEEDED / FAILED / BLOCKED audit
+```
+
+这只表示**执行边界已实现**。默认仍无真实 provider/account；没有 adapter + credential + exact capability 时无法产生 SUCCEEDED。
+
+---
+
+# 12.5 Profile-specific Playbook Runtime
+
+六个 Conversation Profile 不再只区别于名称、default mode 与 Guidance allowlist。
+
+每个 Profile 现在都有冻结的 `Profile Playbook`：
+
+- success conditions；
+- priority truth types；
+- Prepare prompts；
+- closing objective；
+- explicit boundaries。
+
+Runtime 闭环：
+
+```text
+Template Picker
+→ Prepare Playbook
+→ Frozen Session Pack
+→ Live Session Pulse
+→ Continue Reviewed Outcome Evidence
+```
+
+Continue 只统计各 Profile priority truth type 中**经过 review 的真实输出**，并显式声明：
+
+```text
+reviewed output evidence
+!= meeting-quality score
+!= success score
+!= real-user validation
+```
+
+当前 Playbook：
+
+- Project Sync：Status / Commitment / Task / Risk / OpenQuestion / Deadline / Decision；
+- Design Review：Decision / Proposal / Objection / Risk / Assumption / OpenQuestion / Metric；
+- Presentation / Q&A：Metric / Status / Decision / OpenQuestion / Commitment；
+- 1:1：Commitment / OpenQuestion / Status / Risk / Decision；
+- Client Call：OpenQuestion / Commitment / Risk / Decision / Status / Metric；
+- Negotiation：Proposal / Objection / Decision / Commitment / Risk / OpenQuestion。
+
+这关闭了“模板只是共享 runtime 名字不同”的纯仓库设计缺口，但仍不等于 profile-specific real-user behavior validated。
+
+---
+
+# 13. Profile Maturity
+
+| Profile | Shared runtime | Launch wedge | Specialized behavior validated | Stable v2 release | Real-user validated |
+| --- | --- | --- | --- | --- | --- |
+| Project Sync | YES | YES | NO | NO | NO |
+| Design Review | YES | YES | NO | NO | NO |
+| Presentation / Q&A | YES | NO | NO | NO | NO |
+| 1:1 | YES | NO | NO | NO | NO |
+| Client Call | YES | NO | NO | NO | NO |
+| Negotiation | YES | NO | NO | NO | NO |
+
+`runtime available != specialized behavior validated`。
+
+在没有真实用户前，不因为共享 runtime 能跑就把六种模板都标成“已验证产品”。
+
+---
+
+# 14. 当前明确 blocked / future-runtime 项
+
+以下不是“忘了实现”，而是当前证据边界要求不能假装已生效：
+
+| 能力 | 当前状态 | 为什么不伪装 |
+| --- | --- | --- |
+| Conversation Manual Screen Context | RUNTIME_AVAILABLE | 独立 Conversation namespace；单次用户触发；raw image 不持久化；提取文本为 OBSERVED_NOT_CONFIRMED；vision route/fingerprint 冻结并受 processing policy 约束 |
+| Conversation AUTO Screen Context | RUNTIME_AVAILABLE | policy 允许 ≠ 自动启动；Live 二次显式 start；ACTIVE/OFF THE RECORD 可见；consent/transparency user-report gate；同帧去重/限频/连续错误 fail-stop；raw image 不持久化；frozen vision route；Session/Space lifecycle 强制 stop |
+| Conversation Human Coach | RUNTIME_AVAILABLE | Conversation-specific session kind/target + frozen HUMAN_ALLOWED policy + transparency gate + per-field permissions + helper-side session scoping + Interview Resume/JD isolation + advice-only audit + lifecycle revoke；beta.2 public prerelease / real-session evidence 仍是独立发布/用户证据门禁 |
+| Conversation Private Overlay / Share Privacy | RUNTIME_AVAILABLE_DESKTOP | 复用 Electron `setContentProtection`，但由 Conversation Session Policy 显式请求；Start 前临时启用并验证 runtime proof，Pack 冻结 verified state，Live 显示 ACTIVE/UNKNOWN，End 后恢复会话前全局默认；Web fallback fail-closed；best-effort only，不声称安全/隐身/不可检测 |
+| Connector capability contract / registry | RUNTIME_AVAILABLE · NO PROVIDER BY DEFAULT | capability registry 默认空且 fail-closed；只回答 capability truth |
+| Local scheduled Conversation reminder | RUNTIME_AVAILABLE_DESKTOP | 只读取 Chengzhu 内手工排期的 UPCOMING Session；用户显式 opt-in；默认提前 10 分钟；通知不泄露 Session/Space 标题；点击进入对应 Space Prepare；不等于 Calendar connector |
+| External Integration Boundary | RUNTIME_AVAILABLE | PR #61 已合入 main：schema v9、opaque credential ref、CONNECTED account、Space-scoped immutable snapshot、canonical hash、per-capability cursor、exact grant、retention/export、Execution Request / audit、UNKNOWN_OUTCOME reconciliation |
+| GitHub project tracker / issue provider | RUNTIME_AVAILABLE_OPT_IN · REAL TEST-ACCOUNT REPLAY PASS | project.read + issue.create；默认不注册，需 CHENGZHU_GITHUB_CONNECTOR_ENABLE=1；token 仅经 env credential reference 解析；2026-10-11 已在专用私有测试仓库完成真实账号 snapshot → frozen Pack → reviewed issue.create → second Execute → exactly one issue replay；该证据不代表任意用户账户已连接 |
+| Google Calendar provider | RUNTIME_AVAILABLE_OPT_IN · REAL ACCOUNT EVIDENCE PENDING | read-only `calendar.read` concrete adapter；native sync token + 410 reset；immutable revision audit；latest-revision import；upstream drift 可见；默认关闭；没有真实 Google account replay 前不得声明 account connected |
+| Google Drive / Docs provider | RUNTIME_AVAILABLE_OPT_IN · REAL ACCOUNT EVIDENCE PENDING | read-only `docs.read` concrete adapter；显式 folder FULL_TARGET_REFRESH；Docs/Slides text export、Sheets first-sheet CSV partial truth、binary metadata-only truth；默认关闭；没有真实 Google account replay 前不得声明 account connected |
+| Gmail send-only provider | RUNTIME_AVAILABLE_OPT_IN · REAL ACCOUNT / OAUTH VERIFICATION EVIDENCE PENDING | 只实现 reviewed `email.send`；OIDC identity = `openid + email`，mailbox scope = `gmail.send`；不实现 mail.read/inbox sync；`gmail.send` 属 Google Sensitive scope，公共/稳定 provider 仍需适用的 OAuth app verification；没有真实 Gmail account replay 前不得声明邮件已发出 |
+| Microsoft To Do provider | RUNTIME_AVAILABLE_OPT_IN · REAL ACCOUNT EVIDENCE PENDING | 只实现 reviewed `task.create`；delegated `Tasks.ReadWrite`；opaque env credential；default/显式 task-list target；无 Outlook/Calendar/Files/read sync；没有真实 Microsoft account replay 前不得宣称真实 Task 已创建 |
+| Local Markdown / Obsidian Decision Log provider | RUNTIME_AVAILABLE_OPT_IN · LOCAL EVIDENCE | reviewed `decision_log.write` concrete adapter；root 只经 env ref 解析；relative .md only；symlink/root-escape fail-closed；atomic replace + execution marker idempotency；不读取 vault |
+| MCP provider | NOT CONFIGURED | capability contract 已定义；没有 concrete adapter/auth/account/runtime evidence 就不能宣称可用 |
+| Reviewed write-back execution boundary | RUNTIME_AVAILABLE | reviewed Draft → exact connection → Execution Request → second Execute → provider result；GitHub `issue.create`、Gmail `email.send`、Microsoft To Do `task.create` 与 Local Markdown `decision_log.write` 均有 concrete adapter；UNKNOWN_OUTCOME 仍只能经 provider-side reconciliation |
+| Real external action evidence | PARTIAL · GITHUB TEST-ACCOUNT PASS | GitHub 已有 2026-10-11 专用测试账号真实 issue.create evidence；Google Calendar / Drive / Gmail / Microsoft To Do 仍缺本机真实账号 replay；mock/FakeAdapter 仍只证明边界逻辑 |
+| 自动 participant chat notice / watermark | NOT WIRED | 当前只记录 user transparency plan |
+| Organization / shared team truth registry | FUTURE | 必须在个人 v2 真实验证后再做 |
+
+---
+
+# 14.5 Derived Conversation State
+
+Conversation State 已有真实 runtime read model，但不是独立可写数据库真值：
+
+- Session status → PREPARE / PARTICIPATE / CONTINUE；
+- session state → current topic / user speaking / audience context / last guidance；
+- current Session Items；
+- reviewed longitudinal Open Threads。
+
+Live Session Pulse 可读取该状态。
+
+规则：
+
+```text
+derived state view
+!= Conversation Item truth
+!= Open Thread truth
+!= new persistence authority
+```
+
+这避免 Expression Planner / UI / diagnostics 各自维护一套可漂移状态。
+
+---
+
+# 15. Evaluation Boundary
+
+可由本地工程事实直接测量：
+
+- source attribution coverage；
+- guidance shown / used / dismissed / suppressed；
+- duplicate suppression；
+- suggestion budget；
+- review queue；
+- draft approval；
+- latency / recovery；
+- export/delete integrity；
+- connector snapshot Space isolation / canonical hash / Pack freeze；
+- per-capability incremental sync cursor isolation；
+- execution idempotency / single-call concurrency / UNKNOWN_OUTCOME reconciliation；
+- value-level secret redaction / secret-safe export；
+- Pack immutability；
+- provenance/tombstone integrity。
+
+必须真人标注：
+
+- Recall Precision；
+- Direct Question Detection quality；
+- Opportunity Precision；
+- Interruption Regret；
+- Useful Silence Rate；
+- Decision/Commitment State Precision；
+- real Continue write-back accuracy；
+- real cross-session value；
+- cognitive load；
+- willingness to reuse same Space。
+
+禁止：
+
+```text
+synthetic success → PMF
+adoption → precision
+test coverage → user value
+```
+
+Settings > Diagnostics 现已把 Conversation 子系统拆成：
+
+- database；
+- capture；
+- Session Pack / Context；
+- retrieval；
+- state engine；
+- Guidance Arbiter；
+- export/delete integrity；
+- processing policy；
+- speaker/diarization boundary；
+- external connector / screen / coach / write-back execution。
+
+普通 UI 只显示“可用 / 受限 / 需要处理”；raw JSON 二级展开。
+
+---
+
+# 16. Competitive Boundary
+
+2026 竞品已经把以下能力商品化：
+
+- transcript / summary；
+- in-meeting Q&A；
+- catch-up；
+- action items；
+- botless capture；
+- real-time coaching；
+- agenda / pacing；
+- task/doc creation；
+- cross-session context。
+
+因此 Chengzhu 不把这些单点能力本身定义成 moat。
+
+冻结差异：
+
+```text
+Contribution Opportunity
++ Provenance-aware Continuity
++ Stakeholder-aware Expression
++ Silence / Interruption Control
++ Review-first Truth Promotion
+```
+
+详见：
+
+- `docs/research/Chengzhu_v2.0_Conversation_Competitive_Research_2026-10-06.md`
+
+---
+
+# 17. CI / Release Truth
+
+PR #19 的 CI 必须同时通过：
+
+- backend；
+- frontend；
+- desktop；
+- Playwright；
+- visual；
+- packaged smoke；
+- shared Interview regressions；
+- ci-gate。
+
+代码闭环 checkpoint：
+
+```text
+CODE_CLOSURE_HEAD = 873e92f98e357f49358fd6b04a4c440ec43f6750
+CODE_CLOSURE_CI_RUN = 37571903716
+CODE_CLOSURE_CI_GATE = PASS
+```
+
+该 run 已通过：
+
+- backend；
+- frontend；
+- desktop；
+- Playwright functional；
+- visual；
+- e2e-smoke；
+- packaged-smoke；
+- ci-gate。
+
+任何后续文档/证据提交都会形成新的 PR HEAD，因此 **最终 merge 仍必须以实际最终 HEAD 的 CI 全绿为准**，不能拿旧 checkpoint 给新 HEAD 背书。
+
+PR #19 已合并到 main。post-merge 对象闭环由 PR #24 承接；PR #24 只包含 Open Thread Resolve / derived Conversation State / Expression Plan truth-boundary 及其测试/文档增量。它必须以自己的 final-head CI 作为合并证据。
+
+PR #19 之后，main 已继续补齐：
+
+- Conversation Beta packaged smoke；
+- Windows packaged Conversation UI evidence；
+- 独立 Conversation screenshot evidence；
+- clean-install / installed-layout release gate；
+- human-label evaluation tooling；
+- schema v7 Manual Screen Context；
+- long-lived Open Thread provenance correctness。
+
+因此当前发布层允许升级为：
+
+```text
+V2_BETA_PACKAGED_ENGINEERING_EVIDENCE = TRUE
+V2_BETA_PRERELEASE_CANDIDATE = TRUE
+V2_PRODUCTIZED_RELEASE = FALSE
+REAL_CONVERSATION_USER_EVIDENCE_PENDING = TRUE
+PMF_PROVEN = FALSE
+```
+
+`v2.0.0-beta.2` 已通过 public prerelease 发布门禁并以 GitHub `prerelease=true` 发布；tag/source SHA 精确等于 `cac605edf413ec248babf02ea9f73da708d156f8`，Stable Latest 仍为 v1.4.2。允许写 `V2_BETA_PRERELEASE_PUBLISHED = TRUE`。Stable v2 仍保留独立门禁。
+
+Public prerelease provenance：`docs/releases/V2_0_0_BETA_2_PUBLICATION_PROVENANCE.md`。
+
+---
+
+# 17.5 Final Pure-repo Audit
+
+PR #19 合并后的最终仓库审计只关闭**不依赖外部系统、Windows 新打包证据或真实用户**的剩余 canonical gap：
+
+- grounded global Item search；
+- Ctrl+K find Decision / Commitment / Open Question；
+- current Session categorized local export；
+- ad-hoc 统一为 Space-backed continuity truth，不再设计第二套 standalone truth；
+- schema v6 temporal provenance + Deadline ambiguity review gate；
+- subsystem-level Conversation Diagnostics；
+- privacy-first local scheduled Conversation reminder（非 Calendar discovery）；
+- stale Reality Report / historical Goal truth sync。
+
+以下仍保持 external/productization gate，不得为了“全做完”伪实现：
+
+- MCP adapter + server/auth runtime；Microsoft To Do adapter 已存在，但真实 Microsoft account replay 仍是 external gate；
+- Google Calendar / Google Drive / Gmail / Microsoft To Do 的真实账户 authorization / real provider replay；GitHub 专用测试账号 replay 已 PASS，但任意用户连接仍必须逐账户验证；
+- external Calendar/meeting discovery；
+- Human Coach real-session evidence；
+- cross-provider real external action evidence（GitHub test-account issue.create 已有真实证据；其余 provider success 仍必须来自各自真实 adapter/account）；
+- participant auto chat notice / watermark；
+- Windows v2 stable packaged release；
+- real-user validation。
+
+# 17.8 Post-beta.2 Stable Promotion Gate
+
+beta.2 之后不再用 synthetic/packaged evidence 单独推动 stable 状态。
+
+新增机器可执行产品证据门禁：
+
+- `docs/evals/V2_CONVERSATION_STABLE_PROMOTION_POLICY.json`
+- `scripts/v2_conversation_stable_readiness.py`
+- `docs/evals/v2_conversation_real_pilot_manifest.template.json`
+- `docs/canonical/Chengzhu_v2.0-R1_STABLE_PROMOTION_GATE.md`
+
+它要求 Project Sync / Design Review 的真实 pilot floor、human-label metric sample floor 与质量阈值、授权/隐私/数据丢失 attestations。
+
+PASS 只允许：
+
+```text
+PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW = TRUE
+```
+
+明确不允许自动升级：
+
+```text
+V2_STABLE_RELEASE = TRUE
+PMF_PROVEN = TRUE
+```
+
+stable packaged/release/security/public-truth review 仍是独立门禁。
+
+---
+
+# 18. 本 PR 的闭环定义
+
+PR #19 可以被称为 **v2 Design/Runtime Closure**，仅当：
+
+- canonical 与 runtime truth 一致；
+- 本矩阵每个 `RUNTIME_AVAILABLE` 项都有代码/测试证据；
+- 不存在“表存在但没有生命周期语义”的一等对象；
+- AI candidate 与 reviewed continuity 明确分层；
+- mutable Space 与 frozen Session Pack 明确分层；
+- external/unwired 能力 fail-closed；
+- README 不夸大 release / validation；
+- CI 全绿。
+
+这之后的下一阶段已经从“是否有 packaged evidence”推进为 **Conversation Beta public prerelease / dogfood / real-user evidence**。packaged evidence 与 human-eval tooling 已进入 main；剩余成熟度只能由公开 prerelease provenance、真实 dogfood 和真实用户研究继续推进，不能继续靠文档把状态写高。
+
+## Google Calendar read-only provider closure · 2026-10-10
+
+当前 branch 新增第二个 concrete Conversation provider：
+
+```text
+GOOGLE_CALENDAR_ADAPTER_CODE = TRUE
+CALENDAR_READ_ONLY = TRUE
+NATIVE_SYNC_TOKEN = TRUE
+SYNC_TOKEN_410_RESET = TRUE
+CALENDAR_TARGET_BOUND_CURSOR = TRUE
+CALENDAR_EVENT_SNAPSHOT = TRUE
+EXPLICIT_EVENT_TO_NEXT_SESSION = TRUE
+CALENDAR_WRITE = FALSE
+REAL_GOOGLE_ACCOUNT_EVIDENCE_PENDING = TRUE
+```
+
+工程证据允许证明 adapter / fake transport / pagination / cursor / immutable snapshot / product flow；没有真实 Google OAuth/account 时不得声明真实 Calendar 已连接或真实 event 已同步。
+
+## Google Drive read-only provider closure · 2026-10-10
+
+当前 branch 新增第三个 concrete Conversation provider：
+
+```text
+GOOGLE_DRIVE_ADAPTER_CODE = TRUE
+DOCS_READ_ONLY = TRUE
+EXPLICIT_FOLDER_TARGET = TRUE
+FULL_TARGET_REFRESH = TRUE
+COMPLETE_PAGINATION = TRUE
+IMMUTABLE_DOCUMENT_SNAPSHOT = TRUE
+DOCS_SLIDES_TEXT_EXPORT = TRUE
+SHEETS_FIRST_SHEET_PARTIAL_TRUTH = TRUE
+BINARY_METADATA_ONLY_TRUTH = TRUE
+DRIVE_WRITE = FALSE
+REAL_GOOGLE_DRIVE_ACCOUNT_EVIDENCE_PENDING = TRUE
+```
+
+工程证据只证明 adapter / fake transport / folder target / pagination / export semantics / immutable snapshot / product flow；没有真实 Google OAuth/account replay 时不得声明真实 Drive 已连接或真实文档已同步。
+
+## Gmail send-only provider closure · 2026-10-10
+
+当前 branch 新增第四个 concrete Conversation provider，也是第二个真实 write adapter：
+
+```text
+GOOGLE_MAIL_ADAPTER_CODE = TRUE
+EMAIL_SEND_ONLY = TRUE
+OIDC_IDENTITY_SCOPES = openid + email
+GMAIL_SCOPE = gmail.send
+MAIL_READ = FALSE
+INBOX_SYNC = FALSE
+SINGLE_EXPLICIT_RECIPIENT = TRUE
+REVIEWED_TWO_STEP_EXECUTION = TRUE
+PROVIDER_SIDE_IDEMPOTENCY = FALSE
+AMBIGUOUS_OUTCOME = UNKNOWN_OUTCOME
+REAL_GMAIL_ACCOUNT_EVIDENCE_PENDING = TRUE
+```
+
+工程证据只证明 adapter / fake transport / OIDC identity contract / RFC message construction / reviewed execution / failure ambiguity / product flow。没有真实 Google OAuth/account replay 时不得声明真实 Gmail 已连接或真实邮件已发出。
+
+另外，`gmail.send` 的 Google Sensitive-scope OAuth verification 是独立 public-release gate；本 PR 不伪造该审批状态。
+
+## Microsoft To Do task-create provider closure · 2026-10-10
+
+当前 branch 新增第五个 concrete Conversation provider，也是第三个真实 write adapter：
+
+```text
+MICROSOFT_TODO_ADAPTER_CODE = TRUE
+TASK_CREATE_ONLY = TRUE
+DELEGATED_PERMISSION = Tasks.ReadWrite
+OUTLOOK_MAIL = FALSE
+OUTLOOK_CALENDAR = FALSE
+ONEDRIVE = FALSE
+TASK_READ_SYNC = FALSE
+REVIEWED_TWO_STEP_EXECUTION = TRUE
+DEFAULT_OR_EXPLICIT_LIST_TARGET = TRUE
+PROVIDER_SIDE_IDEMPOTENCY = FALSE
+AMBIGUOUS_OUTCOME = UNKNOWN_OUTCOME
+REAL_MICROSOFT_ACCOUNT_EVIDENCE_PENDING = TRUE
+```
+
+工程证据只证明 adapter / fake transport / least-privilege scope / list target resolution / reviewed execution / failure ambiguity / product flow。没有真实 Microsoft delegated token/account replay 时不得声明真实 Microsoft To Do 已连接或真实 Task 已创建。
+
+
+
+## Local Markdown Decision Log provider closure · 2026-10-11
+
+当前新增第六个 concrete Conversation provider，并关闭最后一种 DraftAction 的 provider execution 空洞：
+
+```text
+LOCAL_MARKDOWN_DECISION_LOG_ADAPTER_CODE = TRUE
+DECISION_LOG_WRITE_ONLY = TRUE
+LOCAL_ROOT_FROM_ENV_REFERENCE = TRUE
+ROOT_PATH_NOT_PERSISTED = TRUE
+RELATIVE_MD_TARGET_ONLY = TRUE
+SYMLINK_AND_ROOT_ESCAPE_GUARD = TRUE
+ATOMIC_REPLACE = TRUE
+PROVIDER_LEVEL_MARKER_IDEMPOTENCY = TRUE
+VAULT_READ = FALSE
+GENERIC_FILESYSTEM_ACCESS = FALSE
+```
+
+该 provider 不需要云账号，因此不存在“真实账号 OAuth replay”门槛；但它仍要求用户本机显式 opt-in、真实可写 root、APPROVED Decision Log Draft 与第二次显式 Execute。工程测试只证明 provider/runtime 边界，不提升 v2 stable / real-user / PMF 状态。
+
+---
+
+## 2026-10-11 本地全量收口结论（Local Full Closure）
+
+完整事实见 [`docs/evidence/V2_LOCAL_FULL_CLOSURE_2026-10-11.md`](../evidence/V2_LOCAL_FULL_CLOSURE_2026-10-11.md)。
+基线 = `origin/main c581c0d764cf6dd4f59a254957b90dd7eb409f45`，分支
+`chore/v2-local-full-closure-2026-10-11`，在隔离 worktree 中执行（原 checkout 未被改动）。
+
+```text
+V2_DESIGN_COMPLETE      = TRUE
+V2_CONTRACT_COMPLETE    = TRUE
+V2_RUNTIME_AVAILABLE    = TRUE
+V2_ENGINEERING_EVIDENCE = TRUE   (backend 1337 passed · frontend 428 passed · desktop 38 passed ·
+                                  Playwright 65 + visual + a11y · e2e smoke · packaged smoke ·
+                                  migration matrix additive · secret scan 0 blocking)
+V2_PACKAGED_WINDOWS     = TRUE   (installer + portable 重新构建 + SHA256SUMS +
+                                  clean-install replay，PATH 中无 Python/Node)
+V2_CONNECTOR_RUNTIME    = PARTIAL (GitHub 真实账号 replay PASS；Google Calendar / Drive /
+                                  Gmail / Microsoft To Do = BLOCKED_ACCOUNT，本机无凭据)
+V2_PUBLIC_BETA           = v2.0.0-beta.5 @ 3c29112b6256d78f26c7d70670b558c6c24d6a3b
+V2_PRODUCTIZED_RELEASE  = FALSE  (只有 prerelease；stable promotion 需要真实用户证据)
+REAL_USER_VALIDATED     = FALSE  (BLOCKED_HUMAN_EVIDENCE · PMF_PROVEN = FALSE)
+```
+
+收口期间发现并修复三个真实缺陷：打包版 Windows 应用因 `build.files` 漏掉 `overlayLayout.js`
+而完全无法启动（已修复 + packaging 回归测试）；grounded retrieval 把 `3 days` 错误命中到
+`30 days`（已修复 + 4 组判别 token 回归测试）；一个负载相关的单元测试假红（按真实契约修正同步条件）。
+
+公开 Beta 已推进到 `v2.0.0-beta.5` prerelease；beta.5 继承 beta.4 已发布的 schema v10–v12 Pilot Evidence Bridge、Direct Question provenance、feedback retention integrity 与 auto-runtime Guidance/SILENT evidence，并进一步打包 dependency-security hardening 与 Stable Promotion Policy v4 authorized-cohort binding。下一阶段不再通过继续堆 Beta 功能冒充验证，而应优先获取 Project Sync / Design Review 真实用户证据与 Google / Microsoft real-account evidence。仍不声明 stable。
+
+---
+
+## Pilot Evidence Bridge closure · 2026-10-11
+
+beta.3 公开后，下一阶段工程目标从“继续增加 Conversation 功能”切换为“可信地采集真实 pilot 证据”。下列闭环最初在 beta.3 之后的源码阶段完成；它们现已随 `v2.0.0-beta.4` 进入公开 packaged prerelease：
+
+```text
+PRODUCT_SCHEMA_VERSION = 10
+IMMUTABLE_AI_PREDICTION_SNAPSHOT = TRUE
+POST_REVIEW_LABEL_LEAKAGE_GUARD = TRUE
+LOCAL_EXPLICIT_SELF_REPORT = TRUE
+REMOTE_PILOT_TELEMETRY = OFF
+PIN_USED_DISMISS_AS_QUALITY_LABEL = FORBIDDEN
+MULTI_SOURCE_HUMAN_EVAL = TRUE
+LABEL_SOURCE_AWARE_STABLE_GATE = TRUE
+REAL_USER_VALIDATED = FALSE
+PMF_PROVEN = FALSE
+```
+
+### Prediction truth
+
+AI_EXTRACTED Conversation Item 创建时冻结 `prediction_json`；后续 Continue CONFIRM / EDIT / REJECT / DONE / SUPERSEDE 只能改变当前 truth row，不能改写原始 prediction。pre-v10 已审核 row 若没有可恢复 prediction，则 label seed 输出 `prediction_unavailable=true`，不允许拿审核后的 type/state 冒充预测。
+
+### Explicit feedback truth
+
+Continue 会后面板可显式记录：
+
+- Guidance usefulness / interruption regret / source correctness / Recall correctness；
+- SILENT / suppression correctness；
+- Continue write-back accuracy；
+- cognitive-load delta；
+- same-Space reuse intent。
+
+这些 row 只写本机 `conversation_human_feedback`，Product API 固定 reviewer provenance 为 `SELF_USER`。它们不会从 Pin / Used / Dismissed 推断，不会自动上传，也不会自动改变 release maturity。
+
+### Stable evidence-source truth
+
+Stable Promotion Policy v3 对每个指标同时冻结可接受 `allowed_label_sources` 与 metric population contract。用户感知指标允许 `LOCAL_IN_PRODUCT_EXPLICIT_SELF_REPORT`；Recall / Source Attribution / Direct Question / Decision-State / Continue Accuracy 等客观质量指标要求 `INDEPENDENT_HUMAN_REVIEW`。聚合总分、`UNSPECIFIED` labels 或大量 self-report 不能替代需要独立复核的指标。
+
+因此当前状态仍为：
+
+```text
+V2_PUBLIC_BETA = v2.0.0-beta.5
+PILOT_EVIDENCE_CAPTURE_RUNTIME = PACKAGED_BETA_AVAILABLE
+PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW = FALSE
+V2_STABLE_RELEASE = FALSE
+REAL_USER_VALIDATED = FALSE
+PMF_PROVEN = FALSE
+```
+
+
+
+---
+
+## Direct Question evaluation provenance closure · 2026-10-11
+
+Pilot Evidence Bridge 继续审计后发现：Stable Promotion Policy 已要求 Direct Question Precision / Recall，但 pre-v11 runtime 只在命中直接问题时持久化 `TRANSCRIPT_DIRECT_QUESTION` Guidance，没有冻结每条 final transcript 的 detector true/false prediction。这样无法可靠构造 recall 的 predicted=false 分母，而且未来 detector 规则变化会导致历史预测漂移。
+
+当前源码已收口：
+
+```text
+PRODUCT_SCHEMA_VERSION = 11
+DIRECT_QUESTION_DETECTOR_VERSION = heuristic-v1
+CAPTURE_TIME_DQ_PREDICTION_SNAPSHOT = TRUE
+PRIMARY_AUDIO_TRUE_AND_FALSE_PREDICTIONS = FROZEN_WHEN_RUNTIME_ELIGIBLE
+AI_LIMITED_OR_FORBIDDEN_DQ_EVAL_ELIGIBLE = FALSE
+SELF_MIC_DQ_EVAL_ELIGIBLE = FALSE
+PRE_V11_RECLASSIFICATION = FORBIDDEN
+PRE_V11_MISSING_PREDICTION = prediction_unavailable
+DIRECT_QUESTION_REVIEW_QUEUE = SOURCE_READY
+DIRECT_QUESTION_STABLE_LABEL_SOURCE = INDEPENDENT_HUMAN_REVIEW
+REAL_USER_VALIDATED = FALSE
+PMF_PROVEN = FALSE
+```
+
+链路为：
+
+```text
+final transcript
+→ analysis.direct_question {eligible,predicted,detector_version,channel,ai_assistance}
+→ immutable product.db row
+→ v2_conversation_label_seed.py
+→ independent reviewer actual
+→ v2_conversation_human_eval.py
+→ source-aware stable readiness
+```
+
+这关闭的是 **evaluation reproducibility / provenance gap**，不是产品价值证据。schema v10/v11 的 Pilot Evidence Bridge 已随 `v2.0.0-beta.4` 进入公开下载；Stable v2 / REAL_USER_VALIDATED / PMF 状态不变。
+
+
+---
+
+## Pilot feedback retention integrity closure · 2026-10-11
+
+在 Pilot Evidence Bridge 收口后继续审计发现：schema v10 的 `conversation_human_feedback` 对 Guidance 使用逻辑 `target_id`，而旧 retention 只删除过期 `conversation_guidance_event`，不会同步删除对应 `GUIDANCE/SILENCE` feedback。结果可能出现：
+
+```text
+feedback row exists
+target Guidance missing
+→ exporter must skip
+→ local evidence becomes orphaned / unauditable
+```
+
+当前源码修复为：
+
+```text
+GUIDANCE_RETENTION_DELETE = TARGET + DEPENDENT_FEEDBACK
+LEGACY_ORPHAN_DETECTION = TRUE
+LEGACY_ORPHAN_EXPLICIT_PREVIEW = TRUE
+LEGACY_ORPHAN_CONFIRMED_CLEANUP = TRUE
+SESSION_LEVEL_FEEDBACK_RETENTION = PRESERVED
+DIAGNOSTIC_ORPHAN_COUNT = TRUE
+REMOTE_TELEMETRY = OFF
+REAL_USER_VALIDATED = FALSE
+PMF_PROVEN = FALSE
+```
+
+`retention_preview` 会分别显示 `dependent_human_feedback` 和 `orphan_human_feedback`。只有显式确认后才删除；不会为了评测永久保留已经按用户 retention 到期的 Guidance，也不会让失去目标事件的反馈继续冒充可审计证据。
+
+该修复不需要新的 schema migration；它修复的是 v10/v11 数据生命周期语义与本机 pilot evidence integrity。
+
+
+---
+
+## Auto-runtime Stable evidence closure · 2026-10-11
+
+继续审计 Pilot Evidence Bridge 后发现两个会污染真实 Stable Gate 的问题：
+
+1. pre-v12 的自动 transcript 路径只在“显示提示”时持久化 Guidance，多数“不提示”直接 `return None`，因此 Useful Silence 缺少真实自动运行分母；高级手工 Guidance Lab 反而会产生 SUPPRESSED event。
+2. `decision_commitment_state_precision` 旧聚合器把所有 truth item 都放进分母，OpenQuestion / Risk / Proposal 等非目标类会稀释 Decision / Commitment / Task precision。
+
+当前源码收口为：
+
+```text
+PRODUCT_SCHEMA_VERSION = 12
+GUIDANCE_ORIGIN_JSON = IMMUTABLE
+AUTO_RUNTIME_ORIGIN_KIND = TRANSCRIPT_AUTO
+AUTO_TURN_DECISION_EVIDENCE = SHOWN_OR_SILENT
+EXACT_TRANSCRIPT_SEGMENT_LINK = REQUIRED
+MANUAL_GUIDANCE_LAB_STABLE_ELIGIBLE = FALSE
+PRE_V12_GUIDANCE_RECLASSIFICATION = FORBIDDEN
+
+USEFUL_SILENCE_POPULATION = TRANSCRIPT_AUTO + ARBITER
+FORCED_SILENCE_STABLE_USEFUL_SILENCE = FALSE
+
+DECISION_COMMITMENT_PRECISION_PREDICTED_TYPES =
+  Decision + Commitment + Task
+OTHER_TRUTH_ITEM_DENOMINATOR_DILUTION = FORBIDDEN
+
+STABLE_PROMOTION_POLICY = v2.0-R1-stable-promotion-3
+NUMERICAL_THRESHOLDS_CHANGED_FROM_V2 = FALSE
+REAL_USER_VALIDATED = FALSE
+PMF_PROVEN = FALSE
+```
+
+真实 capture 链：
+
+```text
+final PRIMARY_AUDIO transcript
+→ transcript row
+→ exact auto Guidance decision
+→ origin {TRANSCRIPT_AUTO, transcript_segment_id, policy/mode, decision_class}
+→ local review queue / label seed
+→ allowed label source
+→ policy-v3 metric population
+→ Stable readiness
+```
+
+这次修改只修复证据来源与分母定义，不代表已经有真实用户证据。schema v10/v11/v12 的 Pilot Evidence Bridge 已随公开 `v2.0.0-beta.4` packaged prerelease 发布；现在可以开始真实、授权的 Project Sync / Design Review pilot，但仍必须满足 independent human review 与 Stable Promotion Policy v3，不能因此宣称 stable / REAL_USER_VALIDATED / PMF。
+
+
+---
+
+## Beta.4 publication closure · 2026-10-11
+
+`v2.0.0-beta.4` 已完成公开 prerelease 发布，publication provenance 见
+[`docs/releases/V2_0_0_BETA_4_PUBLICATION_PROVENANCE.md`](../releases/V2_0_0_BETA_4_PUBLICATION_PROVENANCE.md)。
+
+```text
+PUBLIC_BETA_TAG = v2.0.0-beta.4
+PUBLIC_BETA_SOURCE_SHA = 0e1d89ad381a93c1dcd9725418d9cbd5b3c71fcc
+PUBLIC_BETA_PRERELEASE = TRUE
+PUBLIC_BETA_DRAFT = FALSE
+STABLE_LATEST = v1.4.2
+RELEASE_RUN_304 = SUCCESS
+MAIN_CI_894 = SUCCESS
+TAG_SOURCE_INVARIANT = PASS
+DOWNLOAD_BACK_SHA256 = PASS
+DOWNLOADED_INSTALLER_REPLAY = PASS
+PACKAGED_SMOKE = PASS
+POST_PUBLISH_METADATA_REGRESSION = PASS
+
+PRODUCT_SCHEMA_VERSION = 12
+PILOT_EVIDENCE_CAPTURE_RUNTIME = PACKAGED_BETA_AVAILABLE
+PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW = FALSE
+V2_STABLE_RELEASE = FALSE
+REAL_USER_VALIDATED = FALSE
+PMF_PROVEN = FALSE
+```
+
+beta.4 的工程意义是：**真实 pilot 的采集与评估链已经进入用户可下载的 Windows Beta**。它不是 Stable promotion，也不是用户价值结论。
+
+下一阶段产品主线应从继续扩功能切换为：
+
+```text
+authorized Project Sync / Design Review pilot
+→ explicit local self-report
+→ independent human review
+→ policy-v3 metric populations
+→ stable-readiness evaluator
+→ human release review
+```
+
+同时继续补齐 Google Calendar / Drive / Gmail / Microsoft To Do 的适用 real-account evidence，以及 Gmail OAuth sensitive-scope/publication external gate。GitHub provider 的真实账号 replay evidence 保持独立记录。
+
+任何 beta.4 之后的源码提交都不得移动或重写 `v2.0.0-beta.4` tag；新的可下载代码必须使用新的版本和全新的 exact-SHA release cycle。
+
+
+---
+
+## Stable evidence cohort-binding closure · 2026-10-12
+
+继续审计 policy-v3 evaluator 后发现：旧 pilot manifest 只保存手填的 `distinct_users / sessions / cross_session_spaces` 数字，而 human-report 没有可供 Stable Gate 交叉验证的 Session cohort；同时 metrics 总分可包含首发目标之外的 Conversation Profile。两份各自“看起来有效”的证据理论上可以被错误拼接。
+
+当前源码 evaluator 收口为：
+
+```text
+STABLE_PROMOTION_POLICY = v2.0-R1-stable-promotion-4
+NUMERICAL_THRESHOLDS_CHANGED_FROM_V3 = FALSE
+
+HUMAN_REPORT_CONTRACT = v2.0-R1-human-eval-4
+PILOT_MANIFEST_CONTRACT = v2.0-R1-pilot-cohort-2
+
+HAND_ENTERED_PROFILE_COUNTS = FORBIDDEN
+PROFILE_COUNTS = DERIVED_FROM_ENUMERATED_SESSIONS
+LOCAL_PSEUDONYMOUS_USER_REF = REQUIRED
+TIMEZONE_AWARE_PILOT_PERIOD = REQUIRED
+
+HUMAN_LABEL_SESSION_MEMBERSHIP =
+  exact session_id + profile + space_id match
+
+STABLE_METRIC_PROFILES =
+  PROJECT_SYNC + DESIGN_REVIEW
+EACH_STABLE_METRIC_REQUIRES_BOTH_LAUNCH_PROFILES = TRUE
+
+OUT_OF_SCOPE_PROFILE_SCORE_INFLATION = FORBIDDEN
+REAL_USER_IDENTITY_SYSTEM_VERIFIED = FALSE
+REAL_USER_VALIDATED = FALSE
+PMF_PROVEN = FALSE
+```
+
+manifest 的 `user_ref` 只是本地匿名代号；这条链提高的是 evidence consistency / auditability，不把 Chengzhu 变成身份认证系统，也不替代 `AUTHORIZED_REAL_USE` attestation。
+
+公开 `v2.0.0-beta.4` 的 publication provenance 仍然正确记录其发布时的 Stable Promotion Policy v3。policy v4 最初是 **post-beta.4 evaluator hardening**，现已随 `v2.0.0-beta.5` 进入公开 packaged prerelease；仍不得倒写成 beta.4 binary/source 已包含的能力。
+
+因此成熟度仍保持：
+
+```text
+V2_PUBLIC_BETA = v2.0.0-beta.5
+PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW = FALSE
+V2_STABLE_RELEASE = FALSE
+REAL_USER_VALIDATED = FALSE
+PMF_PROVEN = FALSE
+```
+
+
+---
+
+## Beta.5 publication closure · 2026-10-12
+
+beta.4 publication 后完成的 dependency-security 与 Stable evaluator cohort-binding hardening 已经通过新的 exact-SHA release cycle 进入公开 Beta：
+
+```text
+PUBLIC_BETA_TAG = v2.0.0-beta.5
+PUBLIC_BETA_SOURCE_SHA = 3c29112b6256d78f26c7d70670b558c6c24d6a3b
+PUBLIC_BETA_PRERELEASE = TRUE
+PUBLIC_BETA_DRAFT = FALSE
+STABLE_LATEST = v1.4.2
+
+MAIN_CI_923 = SUCCESS
+RELEASE_RUN_316 = SUCCESS
+TAG_SOURCE_INVARIANT = PASS
+DOWNLOAD_BACK_SHA256 = PASS
+DOWNLOADED_INSTALLER_REPLAY = PASS
+PACKAGED_SMOKE = PASS
+POST_PUBLISH_METADATA_REGRESSION = PASS
+DOWNLOAD_BACK_VERIFICATION_ARTIFACT = PASS
+
+FRONTEND_PRODUCTION_HIGH_CRITICAL = 0
+DESKTOP_FULL_HIGH_CRITICAL = 0
+ELECTRON_RUNTIME_BLOCKING = 0
+ELECTRON_BUILDER = 26.17.0
+VITE = 6.4.4
+
+STABLE_PROMOTION_POLICY = v2.0-R1-stable-promotion-4
+HUMAN_REPORT_CONTRACT = v2.0-R1-human-eval-4
+PILOT_MANIFEST_CONTRACT = v2.0-R1-pilot-cohort-2
+HAND_ENTERED_PROFILE_COUNTS = FORBIDDEN
+AUTHORIZED_COHORT_SESSION_BINDING = REQUIRED
+OUT_OF_SCOPE_PROFILE_SCORE_INFLATION = FORBIDDEN
+
+PRODUCT_FEATURE_SCOPE_CHANGE = NONE
+PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW = FALSE
+V2_STABLE_RELEASE = FALSE
+REAL_USER_VALIDATED = FALSE
+PMF_PROVEN = FALSE
+```
+
+Publication provenance:
+[`docs/releases/V2_0_0_BETA_5_PUBLICATION_PROVENANCE.md`](../releases/V2_0_0_BETA_5_PUBLICATION_PROVENANCE.md).
+
+beta.5 的目的已经完成：后续真实 Project Sync / Design Review pilot 可以使用与当前 hardened runtime、scope-aware dependency-security gate 和 Stable Promotion Policy v4 cohort contract 一致的 Windows prerelease。
+
+从这里开始，**新增 Beta 功能不是主线**。没有新的真实 pilot 证据、real-account connector evidence 或明确 runtime defect 时，不应继续通过版本号递增制造“进展”。beta.5 tag/source/provenance 必须保持不可变；后续源码提交若改变可下载代码，必须使用新的版本和全新的 exact-SHA release cycle。
+
+
+
+---
+
+## Post-beta.5 Stable cross-session qualification correction · 2026-10-12
+
+在 beta.5 发布后继续做 pre-pilot evaluator 审计时发现一个 cohort denominator bug：
+
+```text
+Canonical:
+cross-session Space = same Space has >= 3 authorized Sessions
+
+policy-v4 evaluator implementation:
+cross-session Space = same Space has >= 2 authorized Sessions
+```
+
+这意味着一个仍未达到 canonical “跨场连续使用”定义的 2-Session Space，可能被错误计入 `cross_session_spaces`，从而放松每个 launch profile 必须至少有 3 个 cross-session Spaces 的 Stable pilot floor。
+
+当前源码修复为：
+
+```text
+STABLE_PROMOTION_POLICY = v2.0-R1-stable-promotion-5
+NUMERICAL_QUALITY_THRESHOLDS_CHANGED_FROM_V4 = FALSE
+PROFILE_USER_FLOOR_CHANGED = FALSE
+PROFILE_SESSION_FLOOR_CHANGED = FALSE
+REQUIRED_CROSS_SESSION_SPACES_CHANGED = FALSE
+
+CROSS_SESSION_SPACE_MIN_SESSIONS = 3
+POLICY_VALUE_BELOW_3 = FAIL_CLOSED
+TWO_SESSION_SPACE_COUNTS_AS_CROSS_SESSION = FALSE
+THREE_OR_MORE_SESSION_SPACE_COUNTS_AS_CROSS_SESSION = TRUE
+
+HUMAN_REPORT_CONTRACT = v2.0-R1-human-eval-4
+PILOT_MANIFEST_CONTRACT = v2.0-R1-pilot-cohort-2
+REAL_USER_VALIDATED = FALSE
+PMF_PROVEN = FALSE
+```
+
+新增 negative regression 专门构造：
+
+```text
+20 Sessions
+5 pseudonymous users
+3 repeated Spaces
+2 Sessions in each repeated Space
+```
+
+旧实现会把它错误算成 `cross_session_spaces = 3`；policy v5 必须算成 0 并返回 `NO_GO`。
+
+该修复是 **post-beta.5 source truth**。公开 `v2.0.0-beta.5` 仍然不可变地包含发布时的 policy-v4 evaluator；不得把 policy v5 倒写进 beta.5 provenance。若要把该 evaluator 修复提供为新的可下载版本，必须使用新的版本号和全新的 exact-SHA release cycle。
+
+这仍不是用户价值证据：
+
+```text
+PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW = FALSE
+V2_STABLE_RELEASE = FALSE
+REAL_USER_VALIDATED = FALSE
+PMF_PROVEN = FALSE
+```
+
+---
+
+## Post-beta.5 pilot-operator manifest tooling · 2026-10-12
+
+在 beta.5 已公开发布之后，policy v4 的最后一个纯仓库操作摩擦是：authorized pilot cohort 虽然要求逐 Session 枚举，但 operator 仍需手抄 `session_id / space_id / profile / period` 到 manifest，容易产生 cohort mismatch。
+
+当前源码增加本地、fail-closed 的：
+
+```text
+scripts/v2_conversation_pilot_manifest.py
+```
+
+边界：
+
+```text
+SOURCE_TOOLING_AFTER_BETA5 = TRUE
+PACKAGED_IN_BETA5_BINARY = FALSE
+
+DEFAULT_MANIFEST_MODE = DRAFT
+DRAFT_STABLE_EVALUATOR_ELIGIBLE = FALSE
+
+SESSION_ID = EXPLICIT_OPERATOR_SELECTION
+USER_REF = EXPLICIT_LOCAL_PSEUDONYM
+SPACE_ID / PROFILE / PERIOD = DERIVED_FROM_PRODUCT_DB
+
+SESSION_STATUS_REQUIRED = ENDED
+SESSION_CONSENT_ACK_REQUIRED = TRUE
+FROZEN_SESSION_PACK_REQUIRED = TRUE
+ALLOWED_PROFILES = PROJECT_SYNC + DESIGN_REVIEW
+
+TRANSCRIPT_CONTENT_EXPORTED = FALSE
+PARTICIPANT_NAME_EXPORTED = FALSE
+SPACE_TITLE_EXPORTED = FALSE
+
+AUTHORIZED_REAL_USE_AUTO_INFERRED = FALSE
+IDENTITY_SYSTEM_VERIFIED = FALSE
+PARTICIPANT_CONSENT_SYSTEM_VERIFIED = FALSE
+
+FINALIZE_REQUIRES_ALL_ATTESTATIONS = TRUE
+FINALIZE_REQUIRES_EXPLICIT_CRITICAL_INCIDENT_COUNT = TRUE
+
+REAL_USER_VALIDATED = FALSE
+PMF_PROVEN = FALSE
+```
+
+静态 manifest template 同步改为 DRAFT / 空 attestations / `critical_incidents=null`，避免复制模板本身就携带授权与零事故结论。
+
+这项工具只减少 pilot operator 的抄录错误并把 DB 可验证 runtime provenance 与人为 attestation 分开；它不是新的 Conversation 用户功能，也不构成 beta.6 的理由。只有未来真实 pilot 结果、外部 provider evidence 或 runtime defect 需要改变可下载产品时，才进入新的 release cycle。
+
+
+---
+
+## Real Pilot operator-workspace closure · 2026-10-12
+
+After the policy-v5 authorized cohort builder landed, the remaining source-side operator gap was procedural: real pilot evidence still required manually coordinating label seed, self-report export, cohort manifest, human aggregation and Stable readiness.
+
+Current source adds a fail-closed orchestration layer:
+
+```text
+PILOT_WORKSPACE_CONTRACT = v2.0-R1-pilot-workspace-1
+SELECTED_SESSION_ONLY_EXPORT = TRUE
+FROZEN_POLICY_SNAPSHOT = TRUE
+SOURCE_DB_SHA256_RECORDED = TRUE
+FROZEN_INPUT_HASH_DRIFT = FAIL_CLOSED
+DRAFT_MANIFEST_DEFAULT = TRUE
+FINALIZE_REQUIRES_EXPLICIT_ATTESTATIONS = TRUE
+UNLABELED_SEED_AS_EVIDENCE = FORBIDDEN
+EXISTING_WORKSPACE_OVERWRITE = FORBIDDEN
+EXISTING_EVALUATION_OVERWRITE = FORBIDDEN
+REMOTE_UPLOAD = FALSE
+REAL_USER_IDENTITY_SYSTEM_VERIFIED = FALSE
+REAL_WORLD_AUTHORIZATION_SYSTEM_VERIFIED = FALSE
+PARTICIPANT_CONSENT_SYSTEM_VERIFIED = FALSE
+PMF_PROVEN = FALSE
+```
+
+Recommended flow:
+
+```text
+init workspace
+→ independent review
+→ explicit finalize
+→ aggregate self-report + reviewer labels
+→ policy-v5 stable readiness
+```
+
+This is post-beta.5 source-side operator tooling. It does not change the already-published beta.5 binaries and does not justify beta.6 by itself. Its purpose is to make the first real Project Sync / Design Review pilot reproducible without manual JSON assembly.
+
+Current truth remains:
+
+```text
+V2_PUBLIC_BETA = v2.0.0-beta.5
+PRODUCT_EVIDENCE_READY_FOR_STABLE_RELEASE_REVIEW = FALSE
+V2_STABLE_RELEASE = FALSE
+REAL_USER_VALIDATED = FALSE
+PMF_PROVEN = FALSE
+```

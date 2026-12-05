@@ -1,6 +1,6 @@
 {
   "name": "cheng-zhu-desktop",
-  "version": "1.2.2",
+  "version": "2.0.0-beta.6",
   "license": "MIT",
   "description": "成竹 Chengzhu - Electron 桌面端技术面试工作台",
   "appDisplayName": "成竹",
@@ -14,7 +14,7 @@
   },
   "devDependencies": {
     "electron": "^41.10.7",
-    "electron-builder": "^25.1.8"
+    "electron-builder": "26.17.0"
   },
   "productName": "Chengzhu",
   "author": "huangdi97",
@@ -35,7 +35,9 @@
       "windowOptions.js",
       "multiScreenBatch.js",
       "sharePrivacy.js",
+      "conversationReminders.js",
       "backendLauncher.js",
+      "overlayLayout.js",
       "app-title.json",
       "icon.png",
       "package.json"

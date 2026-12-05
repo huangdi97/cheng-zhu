@@ -16,6 +16,8 @@ Goal → Next Focus → Prepare → Practice → Preflight → Live → Reflecti
 
 v2 方向已经正式收敛为 **Personal Conversation Intelligence**：一个 Core 下保留 Interview Profile，并新增 Conversation Profile。Project Sync / Design Review 是首发验证楔子，Presentation / Q&A、1:1、Client Call、Negotiation 作为共享 runtime 的 Profile Template；它们不会变成六个一级导航。v2 的核心差异不是“会议纪要”或“有一张实时提示卡”，而是 **Contribution Opportunity + Provenance-aware Continuity + Stakeholder-aware Expression + Silence / Interruption Control**。当前公开 Conversation Beta 是 `v2.0.0-beta.10`，source/tag SHA 为 `a6a673326f64e1b6b78e06992e1e2a196bab9076`。它继承 beta.9 的 Stable Policy v8、完整 eligible-population coverage 与 evaluator-toolchain freeze，并进一步把 schema v13 packaged runtime provenance、Workspace v7、Runtime Baseline v2、exact Python 3.13.16 environment、exact wheel artifact-set SHA256 replay、Stable handoff / human GO / current-green-main publication controls打进公开下载。**新的 Stable-readiness pilot 应从 beta.10（或以后显式保留同等/更严格 contracts 的 prerelease）初始化；pre-beta.10 pilot/runtime 不能事后重构为 Workspace v7 artifact-provenance baseline。** beta.10 仍不构成 Stable、真实用户或 PMF 证据。Beta 表示可安装、可审计、可回滚的公开测试通道，不等于 stable v2，也不等于真实用户价值已验证。六个模板继续共享同一 runtime 与 frozen Profile Playbook；profile-specific real-user validation 仍待真实 pilot。
 
+> **Source / package truth**：当前 `main` 已前进到 pure-repo closure baseline `383978fa480aac35d214dce3fa4e9fa5ebb17118`（CI run `37901753321` = PASS），因此**当前源码能力多于公开 beta.2 安装包**。beta.2 只代表 tag `cac605ed...` 当时的 packaged 能力；其后的 connector capability registry、stable promotion evaluator、privacy-safe local Conversation reminders 等属于 post-beta.2 main，不能反向写成“beta.2 已包含”。
+
 > v1.4 已完成 **Product Validation Hardening** 的工程闭环：Goal 复用、Reflection→Next Focus、Fast Cue 有效性、Practice transfer、Fact Inbox burden、Quick Notes / Pin Moment 价值都进入 local-first 可验证链路；7-day / 30-session / 100-session synthetic continuity 与 packaged release gate 已落地。自动化和 synthetic dogfood 仍然只是工程证据，`REAL_USER_EVIDENCE_PENDING` 不变。
 
 > **2026-10-11 本地全量收口（源码 + packaged + 真实账号）**：在本机连续执行了完整收口，并把事实写入 [V2 Local Full Closure Report](docs/evidence/V2_LOCAL_FULL_CLOSURE_2026-10-11.md)。已验证：backend `ruff` / `pytest`（1337 passed）/ 严格 intelligence eval / r2 eval gate / release-version 与 third-party-notice gate 全绿；frontend typecheck + unit（428 passed）+ build + Playwright functional（65 passed）/ visual / a11y / 390px 全绿；desktop `node --test` 38 passed；真实 e2e smoke 与真实 packaged sidecar smoke 通过；Windows installer + portable 从当前候选源码重新构建（SHA256SUMS 已记录），clean-install replay 在移除 Python/Node 的 PATH 下通过（安装 → 首次启动 7.1s → Frozen Pack → Fast Cue before Deep → 重启持久化 → 卸载 → portable）；本机真实音频设备 + 本地 whisper 的 capture/ASR 主链零丢段（`max_segment_dropped 0`、`max_loopback_discontinuity_count 0`、3/3 preflight 识别命中）；Product DB 迁移矩阵 fresh/v1/v2/v4/v7/v8/v9 全部 additive、行保留、幂等重开；secret scan 0 blocking。**GitHub provider 已完成真实测试账号 replay（PASS）**：真实只读 snapshot + reviewed `CREATE_ISSUE_DRAFT` → approve → 显式 target → 第二次 execute，在专用私有测试仓库中**恰好创建一个** issue，正文与 reviewed 内容一致并带审计幂等标记，全程无 token 泄露。收口过程中还发现并修复了三个真实缺陷：① **打包版 Windows 应用此前完全无法启动**（`build.files` 漏掉 `overlayLayout.js`，main 进程在加载期抛错并被错误对话框阻塞）— 已修复并加入 packaging 回归测试；② grounded retrieval 中 `3 days` 会被 `30 days` 的错误命中 — 已修复并补 4 组判别 token 回归测试；③ 一个负载相关的单元测试假红 — 已按真实契约修正同步条件。仍然 blocked：**Google Calendar / Drive / Gmail 与 Microsoft To Do 的真实账号 replay**（本机无对应凭据，adapter 与 fail-closed 已由测试覆盖）、**Google OAuth sensitive-scope 审核**、**真实用户/PMF 证据**（`REAL_USER_EVIDENCE_PENDING`，stable promotion evaluator 对空人工标签返回 `false`）。该段记录的是 beta.3 发布前的本地全量收口结论；后续仓库已继续完成 pilot evidence / provenance / retention hardening、依赖安全 hardening、Stable evaluator cohort binding 与完整 eligible-population coverage，并已继续发布到 `v2.0.0-beta.10` prerelease。**stable v2 仍未声明，真实用户/PMF gate 不变**。
@@ -137,7 +139,7 @@ Conversation Home
 - Participant consent status + transparency plan（均为用户报告，不声称系统自动通知）；
 - Session Pack 冻结来源、Quick Notes、confirmed items、Goals、participants、我的表达、policy 与 resolved processing data path；
 - Conversation-owned TRANSCRIPT capture；
-- opt-in 本地桌面提醒：只读取成竹内已排期 Session，默认提前 10 分钟，通知不显示会话标题，不等于 Calendar connector；
+
 - grounded global Decision / Commitment / Open Question search + Ctrl+K entry；
 - categorized current Session / Space local export；
 - schema v6 temporal provenance：original text / normalized datetime / timezone / ambiguity；
@@ -146,18 +148,19 @@ Conversation Home
 - retention / export / deletion provenance；
 - reviewed local DraftActions。
 
+**post-beta.2 current main 新增（尚未回溯进入 beta.2 安装包）**：
+- fail-closed Connector Capability Registry 与 frozen connector grants contract；
+- stable promotion evidence evaluator / policy / real-pilot manifest template；
+- opt-in 本地桌面提醒：只读取成竹内已排期 Session，默认提前 10 分钟，通知不显示会话标题，不等于 Calendar connector。
+
 当前能力边界：
 - Conversation MANUAL + explicit-start AUTO Screen Context 已实现；AUTO 不随 Session 静默启动，并要求用户报告 consent/allowance + transparency plan；
 - Conversation `PRIVATE_OVERLAY` 已有桌面 runtime：Start 时验证 Electron content protection，Live 可见，End 恢复会话前默认；Web fallback fail-closed；best-effort only，不承诺“不可检测”；
 - Conversation Human Coach 已有真实 runtime：仅在 frozen policy = `HUMAN_ALLOWED` 且记录 transparency plan 时允许；Live 中显式生成一次性、session-scoped 教练链接，逐项授权 transcript / AI Guidance / frozen Session Context；helper 不读取 Interview Resume/JD；建议标记为 `HUMAN_COACH` 且 `is_evidence=false`，Session 结束/删除自动 revoke；runtime 可用且已进入 beta.2 public prerelease，仍不等于 stable v2 或真实用户验证；
 - beta.2 public prerelease 已包含 frozen Profile Playbooks、auditable Expression Plan、explicit-start AUTO Screen Context、verified desktop Share Privacy 与 Conversation Human Coach；release tag 精确指向 `cac605edf413ec248babf02ea9f73da708d156f8`，且 Stable Latest 仍为 v1.4.2；
-- GitHub project tracker / issue provider：真实 adapter code 已存在，默认关闭；需 `CHENGZHU_GITHUB_CONNECTOR_ENABLE=1` + opaque env credential ref；`project.read` 可 Sync immutable issue snapshots，reviewed `CREATE_ISSUE_DRAFT` 可进入两阶段 `issue.create`；2026-10-11 已在专用私有测试仓库完成真实账号 replay（read snapshot → frozen Pack → reviewed draft → second Execute → exactly one issue），但这不代表任意用户账户已连接；
-- Google Calendar provider：真实只读 adapter code 已存在，默认关闭；需 `CHENGZHU_GOOGLE_CALENDAR_CONNECTOR_ENABLE=1` + opaque env credential ref；native sync token / immutable snapshots / explicit Next Session import 已实现；历史 revision 仅审计、上游改期/取消显式显示 drift；没有真实 Google account/runtime replay 前不得宣称已连接；
-- Google Drive / Docs provider：真实只读 adapter code 已存在，默认关闭；需 `CHENGZHU_GOOGLE_DRIVE_CONNECTOR_ENABLE=1` + opaque env credential ref；显式 folder full refresh、immutable DOCUMENT snapshots、content availability / partial-content truth 已实现；没有真实 Google account/runtime replay 前不得宣称已连接；
-- Gmail send-only provider：真实 adapter code 已存在，默认关闭；需 `CHENGZHU_GOOGLE_MAIL_CONNECTOR_ENABLE=1` + opaque env credential ref；最小 scope = `openid + email + gmail.send`，只支持 reviewed `FOLLOWUP_EMAIL_DRAFT → email.send`，不读 inbox、不实现 `mail.read`；`gmail.send` 属 Google Sensitive scope，公共/稳定 provider 仍需适用的 OAuth consent / app verification；没有真实 Google account/runtime replay 前不得宣称邮件已发出；
-- Microsoft To Do provider：真实 `task.create` adapter code 已存在，默认关闭；需 `CHENGZHU_MICROSOFT_TODO_CONNECTOR_ENABLE=1` + opaque env credential ref；最小 delegated permission = `Tasks.ReadWrite`，只支持 reviewed `CREATE_TASK_DRAFT → task.create`，不读 Outlook Mail / Calendar / OneDrive、不做 To Do background sync；没有真实 Microsoft account/runtime replay 前不得宣称已连接或已创建真实 Task；
-- MCP provider 仍未配置真实 adapter/auth/account runtime；
-- Local Markdown / Obsidian Decision Log provider：opt-in `decision_log.write` concrete adapter；root 只通过 `provider:local-markdown:env:<ENV_VAR>` 解析且不持久化绝对路径；只允许 canonical relative `.md` target，traversal/backslash/symlink escape fail-closed；APPROVED Draft 仍必须经过 Execution Request 与第二次显式 Execute；
+- Connector Capability Registry 已存在，但 Calendar / Docs / Mail / project tracker **真实 provider/auth/read runtime 仍未接线**；
+- actual external email/task/issue/decision-log write-back execution；
+- post-beta.2 main 尚未发布新的 Conversation prerelease 安装包；
 - v2 packaged stable release；
 - real-user / PMF evidence。
 

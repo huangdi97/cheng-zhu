@@ -7,7 +7,6 @@ import { navigate, paths } from '@/lib/router'
 import { ErrorState, Field, Loading, Page, PageHeader, PrimaryButton, SecondaryButton, StatusBadge, inputCls, useAsync } from '@/components/os/ui'
 import CoachPanel from '@/components/coach/CoachPanel'
 import CoachCues from '@/components/coach/CoachCues'
-import ConversationPilotFeedbackPanel from './ConversationPilotFeedbackPanel'
 
 type AudioDevice = { id: number; name: string; is_loopback?: boolean }
 type DevicePayload = { devices?: AudioDevice[] }
@@ -523,6 +522,10 @@ export default function ConversationLivePage({ sessionId }: { sessionId: string 
               </div>
             </div>
           </div> : null}
+
+          {s.policy?.human_assistance === 'HUMAN_ALLOWED'
+            ? <CoachPanel sessionKind="conversation" targetSessionId={sessionId} />
+            : null}
 
           {liveContext.data?.screen_runtime?.mode === 'MANUAL' ? <div className="rounded-2xl border border-bg-tertiary p-4" data-testid="conversation-screen-context">
             <div className="flex items-start justify-between gap-3">

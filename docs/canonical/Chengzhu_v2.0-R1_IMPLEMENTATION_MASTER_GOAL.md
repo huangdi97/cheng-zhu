@@ -592,7 +592,7 @@ AUTO 仍然 blocked：不能直接假设 Interview screenshot pipeline 或定时
 - 无键鼠远控；
 - public relay 未配置时继续 BLOCKED-EXTERNAL。
 
-当前允许声明 `RUNTIME_AVAILABLE`，且该能力已经进入公开发布的 `v2.0.0-beta.2` packaged Beta（tag/source SHA = `cac605edf413ec248babf02ea9f73da708d156f8`）。这只证明真实 runtime 与发布 provenance 成立；Human Coach 的真实会话价值仍需独立用户证据。
+当前允许声明 `RUNTIME_AVAILABLE`；只有 beta.2 exact-SHA Windows Release gate 与 public prerelease 完成后，才允许声明该能力已进入已发布的 packaged Beta。真实会话价值仍需独立用户证据。
 
 ## Conversation Private Overlay / Share Privacy
 已实现桌面 runtime：Conversation Session Policy 可请求 `PRIVATE_OVERLAY`；Preflight 只声明“Start 时验证”，点击开始前前端通过 Electron bridge 临时启用 `setContentProtection` 并再次读取状态，随后把 runtime proof 交给 backend。proof 缺失/无效时 Start fail-closed。verified state 冻结进 Session Pack，Live 显示保护状态；会话正常结束后恢复开始前的全局 Share Privacy 默认。Web fallback 没有 Electron bridge 时不得开始该 policy。该能力只降低受支持捕获路径中的意外暴露，不是安全、隐身或“不可检测”保证。
@@ -904,8 +904,7 @@ PR #19 后，以下已经进入 main，不再列为未来项：
 3. 真实 Project Sync / Design Review 小规模使用；
 4. 收集 human-labeled Guidance / missed-moment / continuity evidence；
 5. 根据真实证据再决定是否继续投入：
-   - AUTO Screen Context；
-   - Human Coach；
+   - Human Coach 的 packaged/real-session evidence；
    - Private Overlay；
    - Calendar / Docs / Mail / project-tracker connectors；
    - actual external write-back；

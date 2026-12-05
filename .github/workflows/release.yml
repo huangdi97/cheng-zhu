@@ -12,10 +12,13 @@ on:
   pull_request:
     paths:
       - ".github/workflows/release.yml"
-      - "desktop/package.json"
+      - "desktop/**"
       - "packaging/**"
       - "scripts/build_sidecar.py"
       - "scripts/packaged_smoke.py"
+      - "frontend/scripts/capture-v13-packaged-window-evidence.mjs"
+      - "frontend/scripts/capture-v13-packaged-web-evidence.mjs"
+      - "frontend/scripts/capture-v20-conversation-packaged-evidence.mjs"
       - "backend/requirements.txt"
   workflow_dispatch:
     inputs:
@@ -23,9 +26,20 @@ on:
         description: "Publish a GitHub Release (false = build artifacts only)"
         required: false
         default: "false"
+      source_sha:
+        description: "Exact CI-proven commit SHA to build and tag. Empty = workflow event SHA."
+        required: false
+        default: ""
 
 permissions:
   contents: write
+
+# A PR that changes release engineering is rebuilt on every new commit.
+# Cancel superseded PR builds so the Windows runner validates only the newest
+# v1.3 head instead of burning time on obsolete packaged-app evidence.
+concurrency:
+  group: release-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   windows:
@@ -33,6 +47,20 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.source_sha || github.sha }}
+
+      - name: Pin release source SHA
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $actual = (git rev-parse HEAD).Trim()
+          $requested = "${{ github.event_name == 'workflow_dispatch' && github.event.inputs.source_sha || github.sha }}"
+          if ($requested -and $actual -ne $requested) {
+            throw "checked out $actual but release source requested $requested"
+          }
+          "CHENGZHU_RELEASE_SOURCE_SHA=$actual" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "release source SHA: $actual"
 
       - uses: actions/setup-python@v5
         with:
@@ -49,6 +77,9 @@ jobs:
           pip install -r requirements.txt pytest httpx ruff
           ruff check .
           python -m pytest -q
+
+      - name: Release version consistency
+        run: python scripts/check_release_version.py
 
       - name: License gate
         run: python scripts/generate_third_party_notices.py --check
@@ -81,6 +112,131 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
         run: npm run dist:win
 
+      - name: Install Playwright Chromium for hosted-runner evidence fallback
+        working-directory: frontend
+        run: npx playwright install chromium
+
+      - name: Capture packaged runtime UI evidence
+        working-directory: frontend
+        shell: pwsh
+        run: |
+          node scripts/capture-v13-packaged-window-evidence.mjs
+          if ($LASTEXITCODE -ne 0) {
+            Write-Warning "Hosted Windows runner could not reach Electron BrowserWindow evidence mode; falling back to packaged sidecar + packaged frontend-dist in headless Chromium. The manifest records this limitation explicitly."
+            node scripts/capture-v13-packaged-web-evidence.mjs
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Validate Conversation Beta packaged UI evidence contract
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content desktop/package.json -Raw | ConvertFrom-Json).version
+          $manifestPath = "artifacts/release-evidence/v$version/manifest.json"
+          if (-not (Test-Path $manifestPath)) { throw "missing packaged UI evidence manifest: $manifestPath" }
+          $manifest = Get-Content $manifestPath -Raw | ConvertFrom-Json
+          if (-not $manifest.conversation_beta) { throw "packaged UI evidence missing conversation_beta block" }
+          foreach ($field in @('space_id','prior_session_id','live_session_id')) {
+            if (-not $manifest.conversation_beta.$field) { throw "conversation_beta missing $field" }
+          }
+          if ($manifest.conversation_beta.evidence_boundary -ne 'PACKAGED_BETA_ENGINEERING_EVIDENCE_NOT_REAL_USER_VALIDATION') {
+            throw "Conversation Beta evidence boundary drifted"
+          }
+          $entries = @($manifest.entries)
+          $conversationEntries = @($entries | Where-Object { $_.name -match 'conversation' })
+          if ($conversationEntries.Count -lt 9) {
+            throw "expected >= 9 Conversation packaged UI captures, got $($conversationEntries.Count)"
+          }
+          Write-Host "Conversation Beta packaged UI evidence OK: $($conversationEntries.Count) captures"
+
+      - name: Capture independent Conversation packaged evidence
+        working-directory: frontend
+        run: node scripts/capture-v20-conversation-packaged-evidence.mjs
+
+      - name: Upload failed Conversation visual diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: chengzhu-conversation-blocked-visual
+          path: artifacts/release-evidence/v*/conversation-beta/*-BLOCKED.png
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Upload packaged runtime UI evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: chengzhu-runtime-ui-evidence
+          path: artifacts/release-evidence
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Clean installer replay on fresh Windows runner
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = (Resolve-Path "dist/desktop/Chengzhu-Setup-x64.exe").Path
+          New-Item -ItemType Directory -Force dist/release | Out-Null
+
+          # NSIS occasionally exits with 0xC0000005 on hosted Windows runners
+          # before writing the target directory (Defender/runner timing). Do
+          # not weaken the gate: retry into a fresh directory, then still
+          # require the installed resources and packaged smoke to pass.
+          $attempts = @()
+          $installDir = $null
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            Get-Process Chengzhu, chengzhu-backend -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds ([Math]::Min(2 * $attempt, 5))
+
+            $candidate = Join-Path $env:RUNNER_TEMP "Chengzhu-CleanInstall-$attempt"
+            if (Test-Path $candidate) { Remove-Item -Recurse -Force $candidate -ErrorAction SilentlyContinue }
+            New-Item -ItemType Directory -Force $candidate | Out-Null
+
+            $started = Get-Date
+            $proc = Start-Process -FilePath $installer -ArgumentList @('/S', "/D=$candidate") -Wait -PassThru
+            $attempts += [pscustomobject]@{
+              attempt = $attempt
+              install_dir = $candidate
+              exit_code = $proc.ExitCode
+              duration_ms = [int]((Get-Date) - $started).TotalMilliseconds
+            }
+
+            if ($proc.ExitCode -eq 0) {
+              $installDir = $candidate
+              break
+            }
+
+            Write-Warning "NSIS attempt $attempt failed with exit code $($proc.ExitCode); retrying with a fresh target."
+          }
+
+          $attempts | ConvertTo-Json -Depth 4 | Set-Content dist/release/nsis-clean-install-attempts.json -Encoding utf8
+          if (-not $installDir) {
+            Get-Content dist/release/nsis-clean-install-attempts.json
+            throw "NSIS clean install failed after 3 isolated attempts"
+          }
+
+          $appExe = Join-Path $installDir "Chengzhu.exe"
+          $resources = Join-Path $installDir "resources"
+          $backendExe = Join-Path $resources "backend/chengzhu-backend.exe"
+          $frontendDist = Join-Path $resources "frontend-dist"
+          foreach ($required in @($appExe, $backendExe, $frontendDist)) {
+            if (-not (Test-Path $required)) { throw "clean install missing: $required" }
+          }
+
+          python scripts/packaged_smoke.py --exe $backendExe --frontend-dist $frontendDist --resources $resources --report dist/release/clean-install-smoke.json
+
+          $smoke = Get-Content dist/release/clean-install-smoke.json -Raw | ConvertFrom-Json
+          if (-not $smoke.passed) { throw "clean-install packaged smoke did not pass" }
+
+          @{
+            installer = $installer
+            install_dir = $installDir
+            app_exe = $appExe
+            backend_exe = $backendExe
+            frontend_dist = $frontendDist
+            app_version = (Get-Content desktop/package.json -Raw | ConvertFrom-Json).version
+            smoke_passed = $smoke.passed
+          } | ConvertTo-Json -Depth 4 | Set-Content dist/release/clean-install-replay.json -Encoding utf8
+
       - name: Installed-layout smoke (unpacked app resources)
         run: python scripts/packaged_smoke.py --exe dist/desktop/win-unpacked/resources/backend/chengzhu-backend.exe --frontend-dist dist/desktop/win-unpacked/resources/frontend-dist --resources dist/desktop/win-unpacked/resources --report dist/release/installed-layout-smoke.json
 
@@ -109,7 +265,7 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
-      - name: Publish GitHub Release
+      - name: Create draft GitHub Release for verification
         if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -119,12 +275,222 @@ jobs:
           $tag = "${{ github.ref_name }}"
           if (-not $tag.StartsWith('v')) { $tag = "v$version" }
           if ($tag -ne "v$version") { throw "tag $tag does not match app version $version" }
-          gh release create $tag `
-            dist/release/Chengzhu-Setup-x64.exe `
-            dist/release/Chengzhu-Portable-x64.zip `
-            dist/release/SHA256SUMS.txt `
-            dist/release/LICENSE.txt `
-            dist/release/THIRD_PARTY_NOTICES.md `
-            "dist/release/RELEASE_NOTES_v$version.md" `
-            --title "成竹 Chengzhu $tag" `
-            --notes-file "dist/release/RELEASE_NOTES_v$version.md"
+          # A previous failed verification may have left a draft. Replace only
+          # drafts; never overwrite an already-published release.
+          gh release view $tag --json isDraft --jq '.isDraft' *> $null
+          if ($LASTEXITCODE -eq 0) {
+            $isDraft = gh release view $tag --json isDraft --jq '.isDraft'
+            if ($isDraft -ne 'true') { throw "release $tag is already published; refusing to replace it" }
+            gh release delete $tag --yes --cleanup-tag
+          }
+          $sourceSha = $env:CHENGZHU_RELEASE_SOURCE_SHA
+          if (-not $sourceSha) { throw "CHENGZHU_RELEASE_SOURCE_SHA is empty" }
+          $isPrerelease = $version.Contains('-')
+          if ($isPrerelease) {
+            gh release create $tag `
+              dist/release/Chengzhu-Setup-x64.exe `
+              dist/release/Chengzhu-Portable-x64.zip `
+              dist/release/SHA256SUMS.txt `
+              dist/release/LICENSE.txt `
+              dist/release/THIRD_PARTY_NOTICES.md `
+              "dist/release/RELEASE_NOTES_v$version.md" `
+              --target $sourceSha `
+              --draft `
+              --prerelease `
+              --latest=false `
+              --title "成竹 Chengzhu $tag" `
+              --notes-file "dist/release/RELEASE_NOTES_v$version.md"
+          } else {
+            gh release create $tag `
+              dist/release/Chengzhu-Setup-x64.exe `
+              dist/release/Chengzhu-Portable-x64.zip `
+              dist/release/SHA256SUMS.txt `
+              dist/release/LICENSE.txt `
+              dist/release/THIRD_PARTY_NOTICES.md `
+              "dist/release/RELEASE_NOTES_v$version.md" `
+              --target $sourceSha `
+              --draft `
+              --title "成竹 Chengzhu $tag" `
+              --notes-file "dist/release/RELEASE_NOTES_v$version.md"
+          }
+
+          # Important GitHub behavior: a draft Release does not create the
+          # refs/tags/<tag> git ref yet. Therefore validating the git ref here
+          # will always 404. Validate the draft's target commit instead; the
+          # actual tag ref is created only when the verified draft is published
+          # and is checked immediately after publish below.
+          $draftTarget = (gh release view $tag --json targetCommitish --jq '.targetCommitish').Trim()
+          if ($draftTarget -ne $sourceSha) {
+            throw "draft release $tag targets $draftTarget but binaries were built from $sourceSha"
+          }
+          Write-Host "draft release target/source invariant: $tag -> $draftTarget"
+
+      - name: Download-back verification from verified draft GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content desktop/package.json -Raw | ConvertFrom-Json).version
+          $tag = "${{ github.ref_name }}"
+          if (-not $tag.StartsWith('v')) { $tag = "v$version" }
+          $sourceSha = $env:CHENGZHU_RELEASE_SOURCE_SHA
+          # The Release is still a draft at this stage, so there is no git tag
+          # ref yet. Verify the authenticated draft Release points at the exact
+          # CI-proven source SHA, then download the assets from that draft.
+          $draftTarget = (gh release view $tag --json targetCommitish,isDraft --jq 'select(.isDraft == true) | .targetCommitish').Trim()
+          if (-not $draftTarget) {
+            throw "download-back refused: $tag is not the expected draft release"
+          }
+          if ($draftTarget -ne $sourceSha) {
+            throw "download-back refused: draft $tag targets $draftTarget but release build source is $sourceSha"
+          }
+          $download = Join-Path $env:RUNNER_TEMP "chengzhu-download-back-$version"
+          if (Test-Path $download) { Remove-Item -Recurse -Force $download }
+          New-Item -ItemType Directory -Force $download | Out-Null
+
+          $downloaded = $false
+          for ($i = 1; $i -le 5; $i++) {
+            try {
+              gh release download $tag --dir $download --clobber --pattern "Chengzhu-Setup-x64.exe" --pattern "Chengzhu-Portable-x64.zip" --pattern "SHA256SUMS.txt"
+              $downloaded = $true
+              break
+            } catch {
+              if ($i -eq 5) { throw }
+              Start-Sleep -Seconds (3 * $i)
+            }
+          }
+          if (-not $downloaded) { throw "release assets were not downloadable" }
+
+          $sums = Get-Content (Join-Path $download "SHA256SUMS.txt")
+          foreach ($line in $sums) {
+            if ($line -notmatch '^([0-9a-fA-F]{64})\s+(.+)$') { continue }
+            $expected = $Matches[1].ToLower()
+            $name = $Matches[2].Trim()
+            $file = Join-Path $download $name
+            if (-not (Test-Path $file)) { throw "download-back missing asset: $name" }
+            $actual = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
+            if ($actual -ne $expected) { throw "SHA256 mismatch for $name" }
+          }
+
+          $installDir = Join-Path $env:RUNNER_TEMP "Chengzhu-DownloadBackInstall"
+          if (Test-Path $installDir) { Remove-Item -Recurse -Force $installDir }
+          New-Item -ItemType Directory -Force $installDir | Out-Null
+          $installer = Join-Path $download "Chengzhu-Setup-x64.exe"
+          $proc = Start-Process -FilePath $installer -ArgumentList @('/S', "/D=$installDir") -Wait -PassThru
+          if ($proc.ExitCode -ne 0) { throw "download-back installer failed: $($proc.ExitCode)" }
+
+          $resources = Join-Path $installDir "resources"
+          $backendExe = Join-Path $resources "backend/chengzhu-backend.exe"
+          $frontendDist = Join-Path $resources "frontend-dist"
+          foreach ($required in @((Join-Path $installDir "Chengzhu.exe"), $backendExe, $frontendDist)) {
+            if (-not (Test-Path $required)) { throw "download-back install missing: $required" }
+          }
+
+          python scripts/packaged_smoke.py --exe $backendExe --frontend-dist $frontendDist --resources $resources --report dist/release/download-back-smoke.json
+          $smoke = Get-Content dist/release/download-back-smoke.json -Raw | ConvertFrom-Json
+          if (-not $smoke.passed) { throw "download-back packaged smoke did not pass" }
+
+          @{
+            tag = $tag
+            source = "verified draft GitHub Release download"
+            source_sha = $sourceSha
+            draft_target_sha = $draftTarget
+            tag_sha = $null
+            installer_sha256 = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLower()
+            portable_sha256 = (Get-FileHash (Join-Path $download "Chengzhu-Portable-x64.zip") -Algorithm SHA256).Hash.ToLower()
+            smoke_passed = $smoke.passed
+          } | ConvertTo-Json -Depth 4 | Set-Content dist/release/download-back-verification.json -Encoding utf8
+
+      - name: Publish verified GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $version = (Get-Content desktop/package.json -Raw | ConvertFrom-Json).version
+          $tag = "${{ github.ref_name }}"
+          if (-not $tag.StartsWith('v')) { $tag = "v$version" }
+          $sourceSha = $env:CHENGZHU_RELEASE_SOURCE_SHA
+          $draftTarget = (gh release view $tag --json targetCommitish,isDraft --jq 'select(.isDraft == true) | .targetCommitish').Trim()
+          if (-not $draftTarget) {
+            throw "refusing to publish: $tag is not the expected verified draft"
+          }
+          if ($draftTarget -ne $sourceSha) {
+            throw "refusing to publish: draft $tag targets $draftTarget but binaries were built from $sourceSha"
+          }
+
+          # Publishing the draft is the operation that materializes the git tag.
+          # SemVer prereleases are public Beta artifacts, never the stable Latest.
+          $isPrerelease = $version.Contains('-')
+          if ($isPrerelease) {
+            gh release edit $tag --draft=false --prerelease --latest=false --target $sourceSha
+          } else {
+            gh release edit $tag --draft=false --latest --target $sourceSha
+          }
+          $releaseState = gh release view $tag --json isDraft,isPrerelease --jq '{isDraft: .isDraft, isPrerelease: .isPrerelease}' | ConvertFrom-Json
+          if ($releaseState.isDraft) { throw "verified release $tag did not publish" }
+          if ([bool]$releaseState.isPrerelease -ne $isPrerelease) {
+            throw "release channel mismatch for ${tag}: expected prerelease=$isPrerelease"
+          }
+          if ($isPrerelease) {
+            $latestStable = (gh api "repos/${{ github.repository }}/releases/latest" --jq '.tag_name').Trim()
+            if ($latestStable -eq $tag) {
+              throw "prerelease $tag incorrectly replaced the stable Latest release"
+            }
+            Write-Host "prerelease channel invariant: $tag is prerelease; stable Latest remains $latestStable"
+          }
+
+          $tagSha = (gh api "repos/${{ github.repository }}/git/ref/tags/$tag" --jq '.object.sha').Trim()
+          if ($tagSha -ne $sourceSha) {
+            throw "published release provenance failure: tag $tag points to $tagSha but binaries were built from $sourceSha"
+          }
+
+          # Rewrite the downloadable verification artifact with the now-real
+          # public tag SHA so downstream provenance can be audited directly.
+          $verificationPath = "dist/release/download-back-verification.json"
+          if (Test-Path $verificationPath) {
+            $releaseChannel = $(if ($isPrerelease) { "PRERELEASE" } else { "STABLE" })
+            & scripts/enrich_release_verification.ps1 `
+              -Path $verificationPath `
+              -TagSha $tagSha `
+              -ReleaseChannel $releaseChannel `
+              -IsPrerelease $isPrerelease
+          }
+          Write-Host "published release tag/source invariant: $tag -> $tagSha"
+
+
+      - name: Release verification metadata regression
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $fixture = Join-Path $env:RUNNER_TEMP "chengzhu-release-verification-fixture.json"
+          @{
+            tag = "v0.0.0-test"
+            source_sha = "0123456789abcdef"
+            tag_sha = $null
+            smoke_passed = $true
+          } | ConvertTo-Json -Depth 4 | Set-Content $fixture -Encoding utf8
+
+          & scripts/enrich_release_verification.ps1 `
+            -Path $fixture `
+            -TagSha "fedcba9876543210" `
+            -ReleaseChannel "PRERELEASE" `
+            -IsPrerelease $true
+
+          $roundTrip = Get-Content $fixture -Raw | ConvertFrom-Json
+          if ($roundTrip.tag_sha -ne "fedcba9876543210") { throw "tag_sha enrichment regression" }
+          if ($roundTrip.release_channel -ne "PRERELEASE") { throw "release_channel enrichment regression" }
+          if (-not [bool]$roundTrip.is_prerelease) { throw "is_prerelease enrichment regression" }
+
+      - name: Upload download-back verification
+        if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.publish == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: chengzhu-download-back-verification
+          path: |
+            dist/release/download-back-smoke.json
+            dist/release/download-back-verification.json
+          retention-days: 30
+          if-no-files-found: error

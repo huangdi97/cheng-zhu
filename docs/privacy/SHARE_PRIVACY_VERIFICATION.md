@@ -96,19 +96,14 @@ unwrap. Measured on this machine:
 
 What it does not do, and the code says so in `status()`:
 
-- **The resume text columns are protected too** (`resume_entries.resume_summary`,
-  `preview`), measured by scanning the database and its WAL for a marker string: it
-  does not appear, and the UI still renders the text. The other stores (Goal fields,
-  transcripts, knowledge base) stay plaintext — the knowledge base needs FTS, so
-  encrypting it is a search problem, not a crypto one.
+- **SQLite text columns stay plaintext.** The parsed resume text, Goal fields and
+  transcripts are readable in the `.db` files; encrypting them needs a key story for
+  search and migrations, so it is a separate change.
 - **It does not stop a process running as the same user** — that process can call
   `CryptUnprotectData` too. It closes the "profile copied to another machine or into a
   synced folder" case, not a compromised account.
 - **Non-Windows platforms get no protection.** `protect()` returns `None`, writes
   stay plaintext, and `status()` reports `scheme: none` rather than pretending.
-  macOS has the right home for a key (Keychain) but no cipher in the standard
-  library, and this environment cannot reach PyPI to add `cryptography`, so the macOS
-  path stays unimplemented rather than hand-rolled.
 
 Reads stay backward compatible: anything without the marker is returned untouched, so
 an existing plaintext directory keeps working and is protected from the next write.
